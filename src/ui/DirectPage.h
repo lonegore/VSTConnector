@@ -1,0 +1,69 @@
+#pragma once
+
+#include "app/DirectRoutes.h"
+#include "app/Strings.h"
+#include "ui/CatalogPanel.h"
+#include "ui/DevicePanels.h"
+#include "ui/NoticeBox.h"
+#include "ui/Workspace.h"
+
+/** The device chains and the shared plugin catalogue on the cable-free page. */
+class DirectPage final : public juce::Component
+{
+public:
+    DirectPage (AppController& controller, DirectRoutes& routes);
+    ~DirectPage() override;
+
+    /** "recheck" also asks Windows for the formats of the devices. */
+    void refresh (bool recheck = false);
+    void updateMetrics();
+    void importEqualizer();
+    DirectRoute* selectedRoute() const;
+    void chooseProfile (const juce::String& id);
+    std::function<void()> onProfileChanged;
+    void resized() override;
+    bool cancelDrag();
+    CatalogPanel& catalog() noexcept { return plugins; }
+
+    /** Asks the user before something that concerns other programs too. */
+    std::function<void (Text heading, const juce::String& question, Text confirmation, std::function<void()> accept)> onQuestion;
+
+private:
+    class Group;
+    struct Devices final : GroupPanel
+    {
+        explicit Devices (DirectPage& page) : owner (page) {}
+        void resized() override;
+        DirectPage& owner;
+    };
+    void addRoute (EndpointDirection direction, DeviceChoice device = {});
+    void removeRoute (const DirectRoute& route);
+    Group& addGroup (DirectRoute& route);
+    void layoutGroups (bool animate = false);
+    void dragGroup (Group& group, int pointer);
+    bool slideGroups (double seconds, double share);
+    void endGroupDrag (bool commit);
+    void select (Group* group);
+    void updateHint();
+
+    AppController& controller;
+    DirectRoutes& routes;
+    CatalogPanel plugins;
+    Devices devicesPanel { *this };
+    Workspace workspace;
+    NoticeBox notice;
+    TextLabel hint { theme::secondaryText };
+    PushButton input { theme::Icon::plus }, output { theme::Icon::plus }, sound;
+    std::unique_ptr<juce::FileChooser> chooser;
+    PushButton mute { theme::Icon::microphoneOff };
+    juce::Component content;
+    juce::Viewport viewport;
+    GroupAnimation unrolling { theme::panel };
+    juce::OwnedArray<Group> groups;
+    RowMotion motion { *this, [this] (double seconds, double share) { return slideGroups (seconds, share); } };
+    std::unique_ptr<LiftedRow> liftedRow;
+    Group* dragged = nullptr;
+    int dragPointer = 0, dropIndex = 0;
+    Group* selected = nullptr;
+    bool initialised = false;
+};

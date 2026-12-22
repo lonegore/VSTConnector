@@ -26,8 +26,8 @@ std::pair<size_t, size_t> positionOf (const Workspace::Columns& columns, int ite
 
 } // namespace
 
-Workspace::Workspace (const std::array<Item, numPanels>& panels, const juce::String& standardArrangement)
-    : items (panels), standard (parse (standardArrangement).value()), columns (standard)
+Workspace::Workspace (std::vector<Item> panels, const juce::String& standardArrangement)
+    : items (std::move (panels)), standard (parse (standardArrangement).value()), columns (standard), shown (items.size())
 {
     for (const auto& item : items)
     {
@@ -42,12 +42,18 @@ Workspace::Workspace (const std::array<Item, numPanels>& panels, const juce::Str
     }
 }
 
+Workspace::~Workspace()
+{
+    for (const auto& item : items)
+        item.panel->removeMouseListener (this);
+}
+
 // --- Arrangement -------------------------------------------------------------------------------
 
 std::optional<Workspace::Columns> Workspace::parse (const juce::String& text) const
 {
     Columns result;
-    std::array<bool, numPanels> used {};
+    std::vector<int> used (items.size());
 
     for (const auto& column : juce::StringArray::fromTokens (text, "|", {}))
     {
@@ -58,7 +64,7 @@ std::optional<Workspace::Columns> Workspace::parse (const juce::String& text) co
             const auto found = std::find_if (items.begin(), items.end(), [&name] (const Item& item) { return name == item.name; });
             const auto index = static_cast<size_t> (found - items.begin());
 
-            if (found == items.end() || std::exchange (used[index], true))
+            if (found == items.end() || std::exchange (used[index], 1))
                 return {};
 
             rows.push_back (static_cast<int> (index));
@@ -68,7 +74,7 @@ std::optional<Workspace::Columns> Workspace::parse (const juce::String& text) co
             return {};
     }
 
-    const auto isComplete = std::all_of (used.begin(), used.end(), [] (bool isUsed) { return isUsed; });
+    const auto isComplete = std::find (used.begin(), used.end(), 0) == used.end();
     return isComplete && result.size() <= maxColumns ? std::optional (std::move (result)) : std::nullopt;
 }
 
@@ -120,6 +126,7 @@ void Workspace::use (Columns arrangement)
 Workspace::Geometry Workspace::arrange (const Columns& arrangement, const std::array<int, maxColumns>& offsets) const
 {
     Geometry result;
+    result.slots.resize (items.size());
     std::vector<int> widths;
     auto spare = getWidth() - scrollBarSpace - theme::gap * (static_cast<int> (arrangement.size()) - 1);
 
@@ -388,7 +395,7 @@ std::vector<Workspace::Columns> Workspace::possibilities (int item) const
         }
 
     // Changing places with another panel.
-    for (int other = 0; other < numPanels; ++other)
+    for (int other = 0; other < static_cast<int> (items.size()); ++other)
         if (other != item)
         {
             auto& next = result.emplace_back (columns);

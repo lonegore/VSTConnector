@@ -54,6 +54,7 @@ struct Settings
     bool trayHintShown = false;
     juce::String windowState;
     juce::String panelArrangement; // written by the Workspace; empty: the standard one
+    juce::String directPanelArrangement;
 
     /** Identifies a route and profile for confirmedStart. */
     juce::String startSignature() const;

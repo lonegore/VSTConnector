@@ -1,5 +1,6 @@
 #include "TestSupport.h"
 #include "app/AppController.h"
+#include "app/DirectRoutes.h"
 #include "app/Strings.h"
 
 #include <windows.h>
@@ -36,12 +37,15 @@ public:
             plugins.push_back (*found.getFirst());
         }
 
+        verifySlowFactory();
         verifyChainAndRestart();
         verifyEditors();
         verifyProfiles();
         verifyMissingPlugin();
         verifyRejectedState();
         verifySafeStart();
+        verifyIndependentChains();
+        verifySaveIsRepeated();
         verifyUnattendedDecisions();
         verifyWaitingForDevices();
         verifyStartupEntry();
@@ -71,6 +75,40 @@ private:
 
         std::unique_ptr<AppController> controller;
     };
+
+    void verifySlowFactory()
+    {
+        beginTest ("The message loop can switch profiles during a slow VST3 factory call");
+        const test::TemporaryFolder folder;
+        const AppPaths paths { folder.path.getChildFile ("data") };
+        const ProfileStore store (paths.profiles());
+        Profile slow, replacement;
+        slow.name = "Slow";
+        slow.effects.emplace_back().plugin = plugins[1];
+        replacement.name = "Replacement";
+        replacement.effects.emplace_back().plugin = plugins[0];
+        expect (store.save (slow).wasOk() && store.save (replacement).wasOk());
+        Settings settings;
+        settings.activeProfileId = slow.id;
+        expect (settings.save (paths.settings()).wasOk());
+
+        const auto suffix = juce::String (static_cast<int> (GetCurrentProcessId()));
+        auto started = CreateEventW (nullptr, TRUE, FALSE, ("Local\\VstcFactoryStarted-" + suffix).toWideCharPointer());
+        auto resume = CreateEventW (nullptr, TRUE, FALSE, ("Local\\VstcFactoryContinue-" + suffix).toWideCharPointer());
+        AppController app ({ paths, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH) });
+        app.launch();
+        expect (test::pumpUntil ([&] { return WaitForSingleObject (started, 0) == WAIT_OBJECT_0; }, 2500));
+        expect (! app.chain()[0].isLoaded());
+        expectEquals (app.preparingPlugin(), plugins[1].name);
+        const auto interrupted = SessionGuard (paths.session()).previousInterruption();
+        expect (interrupted && interrupted->effectId == slow.effects[0].id);
+        app.switchProfile (replacement.id);
+        SetEvent (resume);
+        CloseHandle (resume);
+        CloseHandle (started);
+        expect (test::pumpUntil ([&] { return app.preparingPlugin().isEmpty() && app.chain()[0].isLoaded(); }, 5000));
+        expectEquals (app.chain()[0].record.id, replacement.effects[0].id);
+    }
 
     void verifyChainAndRestart()
     {
@@ -194,11 +232,11 @@ private:
         App app (folder.path);
         app->addEffect (plugins[0], 0);
         app.gain (0).setValueNotifyingHost (0.3f);
-        app->renameProfile ("One");
+        app->renameProfile (app->activeProfileId(), "One");
             expectEquals (app->activeProfileName(), juce::String ("One"));
-            app->renameProfile ("ONE");
+            app->renameProfile (app->activeProfileId(), "ONE");
             expectEquals (app->activeProfileName(), juce::String ("ONE"), "its own name is free");
-            app->renameProfile ("One");
+            app->renameProfile (app->activeProfileId(), "One");
         const auto one = app->activeProfileId();
         app->saveProfileAs ("Two");
         const auto two = app->activeProfileId();
@@ -229,7 +267,7 @@ private:
         expectWithinAbsoluteError (app.gain (0).getValue(), 0.9f, 0.001f);
         switchTo (three);
         expect (app->chain().size() == 1 && app->chain()[0].record.plugin.pluginFormatName == PluginHost::vst3FormatName);
-        app->deleteActiveProfile();
+        app->deleteProfile (app->activeProfileId());
         test::pumpMessages (100);
         switchTo (two);
 
@@ -238,11 +276,11 @@ private:
         expect (! app->hasUnsavedChanges() && app->notice().has_value() && ! app->notice()->isError);
         app.gain (0).setValueNotifyingHost (0.9f);
         app->saveProfile();
-        app->deleteActiveProfile();
+        app->deleteProfile (app->activeProfileId());
         test::pumpMessages (100);
         expectEquals (app->profiles().size(), size_t { 1 });
         expectEquals (app->activeProfileName(), juce::String ("One"));
-        app->deleteActiveProfile();
+        app->deleteProfile (app->activeProfileId());
         test::pumpMessages (100);
         expect (app->profiles().empty() && app->activeProfileId().isEmpty() && app->chain().size() == 0);
     }
@@ -287,7 +325,7 @@ private:
         App app (folder.path);
         app->addEffect (plugins[0], 0);
         app.gain (0).setValueNotifyingHost (0.6f);
-        app->renameProfile ("Source");
+        app->renameProfile (app->activeProfileId(), "Source");
         auto good = app->chain()[0].record;
         expect (! good.state.isEmpty());
         good.verifyState = true;
@@ -358,6 +396,86 @@ private:
             app->reloadEffect (suspect);
             expect (app->chain()[1].isLoaded());
         }
+    }
+
+    void verifyIndependentChains()
+    {
+        beginTest ("A chain copied for a device takes the current settings and is a chain of its own");
+        const test::TemporaryFolder folder;
+        juce::String cable, first, second;
+        {
+            App app (folder.path);
+            app->addEffect (plugins[0], 0);
+            app.gain (0).setValueNotifyingHost (0.3f);
+            auto& routes = app->directRoutes();
+            const auto& one = routes.add (EndpointDirection::capture, { "one", "One" });
+            const auto& two = routes.add (EndpointDirection::capture, { "two", "Two" });
+            juce::MemoryBlock current;
+            app->chain()[0].processor()->getStateInformation (current);
+            expect (one.chain()[0].record.state == current && two.chain()[0].record.state == current);
+            cable = app.id (0);
+            first = one.chain()[0].record.id;
+            second = two.chain()[0].record.id;
+            expect (cable != first && cable != second && first != second);
+        }
+
+        beginTest ("Leaving out an effect after a crash concerns one chain and is on the disk at once");
+        folder.path.getChildFile ("data").getChildFile ("session.json")
+            .replaceWithText ("{\"stage\": \"loading\", \"effectId\": \"" + first + "\", \"effectName\": \"Suspect\"}");
+        App app (folder.path);
+        expect (app->safeStartOffer().has_value());
+        app->resolveSafeStart (Choice::withoutSuspect);
+        std::vector<DirectDraft> saved;
+        expect (DirectDrafts::load (app->paths().directDrafts(), saved) == DirectDrafts::Status::loaded && saved.size() == 2);
+        expect (saved.size() == 2 && saved[0].effects[0].suspended && ! saved[1].effects[0].suspended);
+        expect (! app->chain()[0].record.suspended && ! app->hasUnsavedChanges());
+    }
+
+    /** Another program, for example a virus scanner or a backup, holds a file. */
+    struct Locked
+    {
+        explicit Locked (const juce::File& file)
+            : handle (CreateFileW (file.getFullPathName().toWideCharPointer(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)) {}
+        ~Locked() { CloseHandle (handle); }
+        const HANDLE handle;
+    };
+
+    void verifySaveIsRepeated()
+    {
+        beginTest ("What could not be saved is reported once and saved as soon as that is possible");
+        const test::TemporaryFolder folder;
+        App app (folder.path);
+        app->addEffect (plugins[0], 0);
+        app->directRoutes().add (EndpointDirection::capture, { "one", "One" });
+        app->saveProfile();
+        app->directRoutes().save();
+        app->setBufferFrames (480);
+        app->dismissNotice();
+        const auto profile = app->paths().profiles().getChildFile (app->activeProfileId() + ".vcprofile");
+        const auto settings = app->paths().settings(), drafts = app->paths().directDrafts();
+        const auto isSaved = [&]
+        {
+            std::vector<DirectDraft> groups;
+            DirectDrafts::load (drafts, groups);
+            return juce::JSON::parse (settings)["muted"] && groups.size() == 1 && groups[0].bypassed
+                && static_cast<bool> (juce::JSON::parse (profile)["effects"][0]["bypassed"]);
+        };
+        expect (profile.existsAsFile() && settings.existsAsFile() && drafts.existsAsFile() && ! isSaved());
+        {
+            const Locked locks[] { Locked (profile), Locked (settings), Locked (drafts) };
+            app->setMuted (true);
+            app->setBypassed (app.id (0), true);
+            app->directRoutes().all().front()->setAllBypassed (true);
+            test::pumpMessages (2000);
+            expect (app->notice().has_value() && app->notice()->isError, "also with the page of the chains closed");
+            const auto serial = app->notice().has_value() ? app->notice()->serial : 0;
+            test::pumpMessages (3000);
+            expect (app->notice().has_value() && app->notice()->serial == serial, "one notice, not one for every attempt");
+            expect (! isSaved());
+        }
+        expect (test::pumpUntil (isSaved, 4000));
+        test::pumpMessages (300);
+        expect (! app->notice().has_value(), "the notice is no longer true");
     }
 
     void verifyUnattendedDecisions()

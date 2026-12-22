@@ -2,16 +2,8 @@
 
 #include "app/Strings.h"
 
-#include <cmath>
-
 namespace
 {
-
-constexpr auto slideSeconds = 0.065; // time constant: a row has settled after about three of them
-constexpr auto dragThreshold = 4;
-constexpr auto scrollZone = 32;
-constexpr auto scrollRowsPerSecond = 12.0;
-constexpr auto liftMargin = 10; // room for the shadow
 
 juce::String secondaryTextFor (const EffectInstance& effect, bool isLoading)
 {
@@ -112,9 +104,10 @@ public:
         effectId = record.id;
         name = record.plugin.name;
         format = PluginHost::displayFormat (record.plugin);
-        isActive = effect.isLoaded() && ! record.bypassed;
-        secondary = record.bypassed ? tr (Text::bypassed) : secondaryTextFor (effect, panel.controller.loadingEffect().isNotEmpty());
-        isWarning = ! record.bypassed && (! effect.isLoaded() || effect.stateTransfer != EffectInstance::StateTransfer::unchecked)
+        const auto available = panel.controller.canOpen (effect);
+        isActive = available && ! record.bypassed;
+        secondary = record.bypassed ? tr (Text::bypass) : secondaryTextFor (effect, available || panel.controller.loadingEffect().isNotEmpty());
+        isWarning = ! record.bypassed && (! available || effect.stateTransfer != EffectInstance::StateTransfer::unchecked)
                  && effect.stateTransfer != EffectInstance::StateTransfer::confirmed;
 
         enabledButton.setToggleState (! record.bypassed, juce::dontSendNotification);
@@ -122,7 +115,7 @@ public:
         enabledButton.setTooltip (tr (Text::enableEffect, { name }));
         openButton.setButtonText (tr (Text::open));
         openButton.setTitle (tr (Text::open) + " " + name);
-        openButton.setEnabled (effect.isLoaded());
+        openButton.setEnabled (available);
         menuButton.setTitle (tr (Text::effectMenu, { name }));
         problem = effect.problem;
         layoutTexts();
@@ -158,16 +151,7 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        // Opaque, because rows pass over each other while the order changes.
-        g.fillAll (isSelected ? theme::selectedRow : theme::panel);
-
-        if (isSelected)
-        {
-            g.setColour (theme::accent);
-            g.fillRect (0, 0, 2, getHeight());
-        }
-
-        theme::drawIcon (g, theme::Icon::dragHandle, { 3.0f, static_cast<float> (getHeight()) * 0.5f - 8.0f, 16.0f, 16.0f }, theme::secondaryText);
+        RowMotion::paint (g, getLocalBounds(), isSelected);
         const auto nameWidth = juce::GlyphArrangement::getStringWidthInt (theme::font(), shownName);
         g.setFont (theme::font());
         g.setColour (isActive ? theme::text : theme::disabledText.brighter (0.2f));
@@ -176,9 +160,6 @@ public:
         g.drawText (secondary, nameArea.withTrimmedLeft (nameWidth + 11), juce::Justification::centredLeft, true);
         if (! badge.isEmpty())
             drawFormatBadge (g, badge, format);
-
-        g.setColour (theme::separator);
-        g.fillRect (0, getHeight() - 1, getWidth(), 1);
     }
 
     void mouseDown (const juce::MouseEvent& event) override
@@ -195,7 +176,7 @@ public:
         if (! event.mods.isLeftButtonDown())
             return;
 
-        if (! panel.drag.has_value() && ! wasDragged && event.getDistanceFromDragStart() > dragThreshold)
+        if (! panel.drag.has_value() && ! wasDragged && event.getDistanceFromDragStart() > RowMotion::dragThreshold)
         {
             wasDragged = true;
             panel.beginDrag (*this, event.getMouseDownY());
@@ -246,128 +227,17 @@ private:
     IconButton menuButton { theme::Icon::dots };
 };
 
-/** The picture of a row that follows the mouse. */
-class ChainPanel::LiftedRow final : public juce::Component
-{
-public:
-    explicit LiftedRow (Row& row)
-    {
-        const auto scale = juce::Component::getApproximateScaleFactorForComponent (&row)
-                         * static_cast<float> (row.getPeer() != nullptr ? row.getPeer()->getPlatformScaleFactor() : 1.0);
-        picture = row.createComponentSnapshot (row.getLocalBounds(), true, scale);
-        setSize (row.getWidth() + 2 * liftMargin, row.getHeight() + 2 * liftMargin);
-        setInterceptsMouseClicks (false, false);
-        setBufferedToImage (true); // it only moves
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const auto card = getLocalBounds().reduced (liftMargin);
-        juce::DropShadow (juce::Colours::black.withAlpha (0.7f), liftMargin, { 0, 2 }).drawForRectangle (g, card);
-        g.setOpacity (1.0f); // the shadow leaves its own
-        g.drawImage (picture, card.toFloat());
-        g.setColour (theme::popupBorder);
-        g.drawRect (card);
-    }
-
-private:
-    juce::Image picture;
-};
-
-/** The last message with the one action that helps. */
-class ChainPanel::NoticeBox final : public juce::Component, public juce::SettableTooltipClient
-{
-public:
-    explicit NoticeBox (AppController& appController) : controller (appController)
-    {
-        addAndMakeVisible (actionButton);
-        addAndMakeVisible (closeButton);
-        actionButton.onClick = [this] { controller.runNoticeAction(); };
-        closeButton.onClick = [this] { controller.dismissNotice(); };
-        closeButton.iconSize = 13.0f;
-    }
-
-    void refresh()
-    {
-        const auto& notice = controller.notice();
-        setVisible (notice.has_value());
-
-        if (! notice.has_value())
-            return;
-
-        text = notice->text;
-        colour = notice->isError ? theme::danger : notice->isConfirmation ? theme::accent : theme::warning;
-        setTooltip (text);
-        closeButton.setTitle (tr (Text::dismiss));
-        closeButton.setTooltip (tr (Text::dismiss));
-
-        switch (notice->action)
-        {
-            case AppController::NoticeAction::none:        actionButton.setButtonText ({}); break;
-            case AppController::NoticeAction::start:       actionButton.setButtonText (tr (Text::start)); break;
-            case AppController::NoticeAction::startAnyway: actionButton.setButtonText (tr (Text::startAnyway)); break;
-            case AppController::NoticeAction::loadPlugins: actionButton.setButtonText (tr (Text::retryEffect)); break;
-        }
-
-        actionButton.setVisible (notice->action != AppController::NoticeAction::none);
-        resized();
-        repaint();
-    }
-
-    int heightFor (int width) const
-    {
-        juce::TextLayout layout;
-        layout.createLayout (attributedText(), static_cast<float> (textArea (width, 1000).getWidth()));
-        return juce::jlimit (44, 120, static_cast<int> (std::ceil (layout.getHeight())) + 18);
-    }
-
-    void resized() override
-    {
-        auto area = getLocalBounds().reduced (8, 0);
-        closeButton.setBounds (area.removeFromRight (24).withSizeKeepingCentre (24, 24));
-        actionButton.setBounds (area.removeFromRight (buttonWidth()).withSizeKeepingCentre (buttonWidth(), 27).translated (-6, 0));
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        theme::drawControl (g, getLocalBounds(), theme::fieldBottom, theme::fieldBottom, theme::border);
-        g.setColour (colour);
-        g.fillRect (0, 0, 3, getHeight());
-        const auto area = textArea (getWidth(), getHeight()).toFloat();
-        juce::TextLayout layout;
-        layout.createLayout (attributedText(), area.getWidth());
-        layout.draw (g, area.withTrimmedTop (juce::jmax (0.0f, (area.getHeight() - layout.getHeight()) * 0.5f)));
-    }
-
-private:
-    int buttonWidth() const
-    {
-        return actionButton.isVisible() ? juce::GlyphArrangement::getStringWidthInt (theme::font(), actionButton.getButtonText()) + 26 : 0;
-    }
-
-    juce::Rectangle<int> textArea (int width, int height) const
-    {
-        return juce::Rectangle<int> (width, height).withTrimmedLeft (14).withTrimmedRight (46 + buttonWidth()).reduced (0, 6);
-    }
-
-    juce::AttributedString attributedText() const
-    {
-        juce::AttributedString result;
-        result.append (text, theme::font (13.0f), theme::text);
-        return result;
-    }
-
-    AppController& controller;
-    juce::String text;
-    juce::Colour colour;
-    PushButton actionButton;
-    IconButton closeButton { theme::Icon::close };
-};
-
 ChainPanel::ChainPanel (AppController& appController)
-    : controller (appController), list (std::make_unique<List> (*this)), noticeBox (std::make_unique<NoticeBox> (appController))
+    : ChainPanel (static_cast<ChainController&> (appController))
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &countLabel, &bypassAllButton, list.get(), &emptyLabel, noticeBox.get() })
+    noticeBox = std::make_unique<NoticeBox> (appController);
+    addAndMakeVisible (*noticeBox);
+}
+
+ChainPanel::ChainPanel (ChainController& target)
+    : controller (target), list (std::make_unique<List> (*this))
+{
+    for (auto* child : std::initializer_list<juce::Component*> { &countLabel, &bypassAllButton, list.get(), &emptyLabel })
         addAndMakeVisible (child);
 
     list->setRowHeight (rowHeight);
@@ -378,6 +248,17 @@ ChainPanel::ChainPanel (AppController& appController)
 
 ChainPanel::~ChainPanel() = default;
 
+void ChainPanel::clearSelection()
+{
+    list->deselectAllRows();
+    list->getViewport()->setViewPosition (0, 0);
+}
+
+juce::MouseCursor ChainPanel::getMouseCursor()
+{
+    return noticeBox ? GroupPanel::getMouseCursor() : juce::MouseCursor::NormalCursor;
+}
+
 juce::var ChainPanel::describePlugin (const juce::PluginDescription& plugin)
 {
     return plugin.createXml()->toString();
@@ -387,7 +268,12 @@ void ChainPanel::refresh()
 {
     const auto& chain = controller.chain();
     setTitle (tr (Text::effectChain));
-    countLabel.setText (tr (Text::activeCount, { juce::String (chain.activeCount()), juce::String (chain.size()) }), juce::dontSendNotification);
+    auto active = 0;
+    if (! chain.isAllBypassed())
+        for (int i = 0; i < chain.size(); ++i)
+            if (! chain[i].record.bypassed && controller.canOpen (chain[i]))
+                ++active;
+    countLabel.setText (tr (Text::activeCount, { juce::String (active), juce::String (chain.size()) }), juce::dontSendNotification);
     bypassAllButton.setButtonText (tr (Text::bypassAll));
     bypassAllButton.setToggleState (chain.isAllBypassed(), juce::dontSendNotification);
     emptyLabel.setText (tr (Text::emptyChain), juce::dontSendNotification);
@@ -399,7 +285,8 @@ void ChainPanel::refresh()
         if (auto* component = dynamic_cast<Row*> (list->getComponentForRowNumber (row)))
             component->update (row, list->isRowSelected (row));
 
-    noticeBox->refresh();
+    if (noticeBox)
+        noticeBox->refresh();
     resized();
     updatePositions();
     repaint (footer);
@@ -407,15 +294,15 @@ void ChainPanel::refresh()
 
 void ChainPanel::resized()
 {
-    auto area = contentArea().withTrimmedTop (18);
+    auto area = noticeBox ? contentArea().withTrimmedTop (18) : getLocalBounds().reduced (theme::gap, 0).withTrimmedTop (embeddedHeader - 33);
     auto info = area.removeFromTop (24);
     bypassAllButton.setBounds (info.removeFromRight (juce::GlyphArrangement::getStringWidthInt (theme::font(), bypassAllButton.getButtonText()) + 24));
     countLabel.setBounds (info);
     area.removeFromTop (9); // the separator is painted at the bottom of this gap
 
-    footer = area.removeFromBottom (46);
+    footer = area.removeFromBottom (noticeBox ? 46 : 0);
 
-    if (noticeBox->isVisible())
+    if (noticeBox && noticeBox->isVisible())
     {
         noticeBox->setBounds (area.removeFromBottom (noticeBox->heightFor (area.getWidth())));
         area.removeFromBottom (6);
@@ -427,9 +314,13 @@ void ChainPanel::resized()
 
 void ChainPanel::paint (juce::Graphics& g)
 {
-    GroupPanel::paint (g);
+    if (noticeBox)
+        GroupPanel::paint (g);
     g.setColour (theme::border);
     g.fillRect (list->getX(), list->getY() - 1, list->getWidth(), 1);
+
+    if (footer.isEmpty())
+        return;
 
     auto row = footer;
     const auto output = tr (Text::chainOutput);
@@ -499,7 +390,7 @@ void ChainPanel::showMenu (int row)
     auto& target = controller;
     juce::PopupMenu menu;
 
-    if (effect.isLoaded())
+    if (controller.canOpen (effect))
         menu.addItem (tr (Text::open), [&target, id] { target.openEditor (id); });
     else
         menu.addItem (tr (Text::reload), [&target, id] { target.reloadEffect (id); });
@@ -513,7 +404,7 @@ void ChainPanel::showMenu (int row)
     menu.addItem (tr (Text::removeEffect), [&target, id] { target.removeEffect (id); });
 
     auto* component = list->getComponentForRowNumber (row);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (component).withTargetScreenArea (
+    menu.showMenuAsync (juce::PopupMenu::Options().withDeletionCheck (*this).withTargetComponent (component).withTargetScreenArea (
         component->localAreaToGlobal (component->getLocalBounds().removeFromRight (30))));
 }
 
@@ -584,11 +475,10 @@ void ChainPanel::beginDrag (Row& row, int grabbedAt)
 
 void ChainPanel::dragTo (int pointerInList)
 {
-    const auto highest = juce::jmax (0, juce::jmin (list->getHeight(), getNumRows() * rowHeight) - rowHeight);
-    const auto top = juce::jlimit (0, highest, pointerInList - drag->grabbedAt);
+    const auto top = RowMotion::visibleTop (pointerInList - drag->grabbedAt, rowHeight, getNumRows() * rowHeight, list->getHeight());
     drag->pointer = pointerInList;
     drag->top = top + list->getViewport()->getViewPositionY();
-    liftedRow->setTopLeftPosition (list->getX() - liftMargin, list->getY() + top - liftMargin);
+    liftedRow->moveTo (list->getX(), list->getY() + top);
     startSliding();
 }
 
@@ -611,19 +501,6 @@ void ChainPanel::endDrag (bool move)
         controller.moveEffect (id, target);
 
     selectEffect (id);
-}
-
-void ChainPanel::scrollWhileDragging (double seconds)
-{
-    auto& viewport = *list->getViewport();
-    const auto beyond = drag->pointer < scrollZone ? drag->pointer - scrollZone : juce::jmax (0, drag->pointer - (list->getHeight() - scrollZone));
-
-    if (beyond == 0 || ! list->getVerticalScrollBar().isVisible())
-        return;
-
-    const auto speed = juce::jlimit (-1.0, 1.0, static_cast<double> (beyond) / scrollZone) * scrollRowsPerSecond * rowHeight;
-    viewport.setViewPosition (0, viewport.getViewPositionY() + juce::roundToInt (speed * seconds));
-    dragTo (drag->pointer);
 }
 
 double ChainPanel::restingPosition (int row) const
@@ -684,48 +561,29 @@ void ChainPanel::placeRows()
         holder->setTopLeftPosition (0, juce::roundToInt (position->second));
         component->setAlpha (drag.has_value() && drag->id == position->first ? 0.0f : 1.0f);
 
-        if (isSliding && list->isRowSelected (row))
+        if (motion.active() && list->isRowSelected (row))
             holder->toFront (false);
     }
 }
 
 void ChainPanel::startSliding()
 {
-    if (! isShowing() || (! drag.has_value() && ! theme::animationsAreEnabled()))
-    {
-        slide (1.0);
-        return;
-    }
-
-    if (! isSliding)
-    {
-        isSliding = true;
-        lastFrame = 0.0;
-        frames = juce::VBlankAttachment (this, [this] (double now)
-        {
-            const auto seconds = lastFrame > 0.0 ? juce::jlimit (0.0, 0.05, now - lastFrame) : 0.0;
-            lastFrame = now;
-
-            if (isSliding)
-                slide (seconds);
-        });
-    }
-
-    placeRows();
+    motion.start (drag.has_value());
+    if (motion.active())
+        placeRows();
 }
 
-void ChainPanel::slide (double seconds)
+bool ChainPanel::slide (double seconds, double share)
 {
-    if (drag.has_value() && isSliding)
+    if (drag.has_value() && motion.active())
     {
-        if (isMouseButtonDownAnywhere())
-            scrollWhileDragging (seconds);
-        else
+        if (! isMouseButtonDownAnywhere())
             endDrag (false); // the release got lost, for example with the row itself
+        else if (RowMotion::scroll (*list->getViewport(), drag->pointer, seconds))
+            dragTo (drag->pointer);
     }
 
     const auto& chain = controller.chain();
-    const auto share = theme::animationsAreEnabled() ? 1.0 - std::exp (-seconds / slideSeconds) : 1.0;
     auto isMoving = drag.has_value();
 
     for (int row = 0; row < chain.size(); ++row)
@@ -735,22 +593,10 @@ void ChainPanel::slide (double seconds)
         if (position == positions.end())
             continue;
 
-        const auto distance = restingPosition (row) - position->second;
-        const auto hasArrived = std::abs (distance) < 0.5;
-        position->second += hasArrived ? distance : distance * share;
-        isMoving = isMoving || ! hasArrived;
+        isMoving |= RowMotion::approach (position->second, restingPosition (row), share);
     }
 
     placeRows();
 
-    if (isSliding && ! isMoving)
-    {
-        // The attachment is calling this function, so it is released afterwards.
-        isSliding = false;
-        juce::MessageManager::callAsync ([self = juce::Component::SafePointer<ChainPanel> (this)]
-        {
-            if (self != nullptr && ! self->isSliding)
-                self->frames = {};
-        });
-    }
+    return isMoving;
 }

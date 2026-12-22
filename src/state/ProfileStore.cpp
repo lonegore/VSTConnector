@@ -4,6 +4,7 @@
 #include "state/AtomicFile.h"
 
 #include <algorithm>
+#include <set>
 
 namespace
 {
@@ -165,19 +166,23 @@ juce::String ProfileStore::uniqueName (const juce::String& wanted) const
     return name;
 }
 
-juce::String ProfileStore::serialise (const Profile& profile)
+juce::var ProfileStore::encodeEffects (const std::vector<EffectRecord>& records)
 {
     juce::Array<juce::var> effects;
 
-    for (const auto& effect : profile.effects)
+    for (const auto& effect : records)
         effects.add (toJson (effect));
+    return effects;
+}
 
+juce::String ProfileStore::serialise (const Profile& profile)
+{
     auto* object = new juce::DynamicObject();
     object->setProperty ("format", formatName);
     object->setProperty ("version", formatVersion);
     object->setProperty ("id", profile.id);
     object->setProperty ("name", profile.name);
-    object->setProperty ("effects", effects);
+    object->setProperty ("effects", encodeEffects (profile.effects));
     return juce::JSON::toString (juce::var (object));
 }
 
@@ -195,19 +200,34 @@ juce::Result ProfileStore::parse (const juce::String& text, Profile& profile)
     loaded.id = json["id"].toString();
     loaded.name = json["name"].toString();
 
-    if (loaded.id.isEmpty() || loaded.name.isEmpty() || ! json["effects"].isArray())
+    if (loaded.id.isEmpty() || loaded.name.isEmpty())
         return juce::Result::fail (tr (Text::profileDamaged));
 
-    for (const auto& item : *json["effects"].getArray())
+    if (auto result = decodeEffects (json["effects"], loaded.effects); result.failed())
+        return result;
+    profile = std::move (loaded);
+    return juce::Result::ok();
+}
+
+juce::Result ProfileStore::decodeEffects (const juce::var& data, std::vector<EffectRecord>& effects)
+{
+    if (! data.isArray())
+        return juce::Result::fail (tr (Text::profileDamaged));
+
+    std::vector<EffectRecord> loaded;
+    std::set<juce::String> ids;
+    for (const auto& item : *data.getArray())
     {
         EffectRecord effect;
 
         if (const auto result = fromJson (item, effect); result.failed())
             return result;
+        if (! ids.insert (effect.id).second)
+            return juce::Result::fail (tr (Text::profileDamaged));
 
-        loaded.effects.push_back (std::move (effect));
+        loaded.push_back (std::move (effect));
     }
 
-    profile = std::move (loaded);
+    effects = std::move (loaded);
     return juce::Result::ok();
 }

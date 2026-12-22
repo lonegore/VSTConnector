@@ -1,6 +1,9 @@
 #include "app/AppController.h"
 
+#include "app/DirectRoutes.h"
 #include "app/Strings.h"
+#include "audio/Wasapi.h"
+#include "plugins/Vst3Factory.h"
 #include "state/LightHostImport.h"
 
 #include <algorithm>
@@ -13,6 +16,7 @@ namespace
 constexpr int pollIntervalMs = 250;
 constexpr int confirmationMs = 3000;
 constexpr int loadingPauseMs = 20; // lets the window paint between two plugins
+constexpr DWORD factoryExitTimeoutMs = 60000; // a cold factory can take tens of seconds
 constexpr auto quietSecondsBeforeCapture = 0.7;
 constexpr juce::uint32 captureIntervalMs = 5000;
 constexpr juce::uint32 writeIntervalMs = 1000;
@@ -45,7 +49,7 @@ double nowSeconds()
 AppController::AppController (Options appOptions)
     : options (std::move (appOptions)), log (options.paths.log()), guard (options.paths.session()),
       settings (loadSettings (options.paths.settings(), settingsWarning)), store (options.paths.profiles()),
-      startup (options.startupFolder, options.executable), audio (settings, engine, endpointCatalog, rack),
+      startup (options.startupFolder, options.executable), endpointCatalog (options.devices), audio (settings, engine, endpointCatalog, rack),
       unattendedStart (options.deviceWaitSeconds), pluginCatalog (PluginCatalog::load (options.paths.catalog())),
       scanner (options.executable)
 {
@@ -56,13 +60,7 @@ AppController::AppController (Options appOptions)
         flushProfile();
         sendChangeMessage();
     };
-    rack.onRiskyStage = [this] (const char* stage, const EffectInstance* effect)
-    {
-        if (effect != nullptr)
-            guard.enter (stage, effect->record.id, effect->record.plugin.name);
-        else
-            guard.settled();
-    };
+    rack.onRiskyStage = [this] (const char* stage, const EffectInstance* effect) { watchForCrash (stage, effect); };
 
     scanner.onProgress = [this]
     {
@@ -81,26 +79,37 @@ AppController::AppController (Options appOptions)
 
     if (settingsWarning.isNotEmpty())
         report (settingsWarning);
+
+    direct = std::make_unique<DirectRoutes> (*this, options.captureSetup, options.capturePrefix);
+    direct->onChange = [this] { sendChangeMessage(); };
+    direct->onRiskyStage = rack.onRiskyStage;
 }
 
 AppController::~AppController()
 {
     stopTimer();
     ++loadingTicket;
-    const auto hasStopped = audio.stop();
+    const auto directHasStopped = direct->stop();
+    const auto hasStopped = audio.stop() && directHasStopped;
     flushProfile();
+    direct->save();
 
     if (settingsChanged)
         saveSettings();
 
-    if (! hasStopped)
+    if (! hasStopped || (factoryThread.joinable() && WaitForSingleObject (factoryThread.native_handle(), factoryExitTimeoutMs) != WAIT_OBJECT_0))
     {
-        // The audio thread is caught inside a plugin and can never be joined. The session stays
+        // A worker is caught inside a plugin and cannot be joined. The session stays
         // marked as interrupted, so the next start offers to leave plugins out.
         log.write ("A plugin does not return; ending the process");
         TerminateProcess (GetCurrentProcess(), 1);
     }
 
+    if (factoryThread.joinable())
+        factoryThread.join();
+    cancelPendingUpdate();
+    factoryTask = {};
+    direct.reset();
     rack.setRecords ({});
     guard.finishedCleanly();
     log.write ("Exit");
@@ -114,7 +123,11 @@ void AppController::launch()
     if (settings.activeProfileId.isNotEmpty() && ! loadProfile (settings.activeProfileId))
         settings.activeProfileId.clear();
 
-    if (guard.previousInterruption().has_value() && rack.size() > 0)
+    direct->open (true);
+    // Keep the cable profile available without loading a second copy of every plugin at login.
+    cableDeferred = cableInUseByApo();
+
+    if (guard.previousInterruption().has_value() && (rack.size() > 0 || direct->hasEnabled()))
     {
         safeStart = guard.previousInterruption();
         loadingPaused = true;
@@ -123,9 +136,10 @@ void AppController::launch()
     else
     {
         guard.settled();
+        direct->setPaused (false);
     }
 
-    if (settings.startProcessing)
+    if (settings.startProcessing && ! cableDeferred)
     {
         if (safeStart.has_value())
             report (tr (Text::startAfterCrash));
@@ -162,6 +176,26 @@ void AppController::report (const juce::String& text, NoticeAction action, bool 
     sendChangeMessage();
 }
 
+bool AppController::noteSaved (const juce::Result& result, juce::String& problem, bool isRetry)
+{
+    const auto previous = std::exchange (problem, result.getErrorMessage());
+
+    if (result.failed())
+    {
+        if (! isRetry || previous != problem)
+            report (tr (Text::saveFailed, { problem }));
+        return false;
+    }
+
+    if (previous.isNotEmpty())
+    {
+        log.write ("Saved after a failure");
+        if (currentNotice.has_value() && currentNotice->text == tr (Text::saveFailed, { previous }))
+            dismissNotice();
+    }
+    return true;
+}
+
 void AppController::dismissNotice()
 {
     currentNotice.reset();
@@ -183,9 +217,10 @@ void AppController::runNoticeAction()
         case NoticeAction::start:       start(); break;
         case NoticeAction::startAnyway: startNow(); break;
         case NoticeAction::loadPlugins:
-            loadingPaused = false;
+            setLoadingPaused (false);
             scheduleLoading();
             break;
+        case NoticeAction::repairMicrophones: direct->repair(); break;
     }
 }
 
@@ -196,9 +231,18 @@ juce::String AppController::loadingEffect() const
 
 // --- Audio -------------------------------------------------------------------------------------
 
+bool AppController::cableInUseByApo() const
+{
+    return direct->uses (settings.input.id) || direct->uses (settings.output.id);
+}
+
 void AppController::start()
 {
     unattendedStart.cancel();
+    if (cableInUseByApo())
+        return report (tr (Text::captureTwice));
+    if (std::exchange (cableDeferred, false))
+        scheduleLoading();
 
     if (isLoading())
     {
@@ -220,6 +264,11 @@ void AppController::startNow()
 {
     startAfterLoading = false;
     audio.refreshRoute();
+    if (direct->isChangingSetup() || cableInUseByApo())
+    {
+        report (tr (Text::captureTwice));
+        return;
+    }
 
     if (const auto result = audio.start(); result.failed())
     {
@@ -275,6 +324,7 @@ void AppController::audioHasFailed (const juce::String& text)
 void AppController::setMuted (bool muted)
 {
     audio.setMuted (muted);
+    direct->applyMute();
     saveSettings();
     sendChangeMessage();
 }
@@ -298,6 +348,11 @@ void AppController::setMonitorLevel (float decibels)
 
 void AppController::chooseDevice (EndpointDirection direction, const Endpoint& endpoint)
 {
+    if (audio.isRunning() && (direct->isChangingSetup() || direct->uses (endpoint.id)))
+    {
+        report (tr (Text::captureTwice));
+        return;
+    }
     if (const auto result = direction == EndpointDirection::capture ? audio.chooseInput (endpoint) : audio.chooseOutput (endpoint);
         result.failed())
         report (result.getErrorMessage());
@@ -339,6 +394,12 @@ void AppController::setChannels (ChannelChoice input, ChannelChoice output)
 void AppController::devicesChanged()
 {
     audio.refreshRoute();
+    direct->refresh();
+    if (audio.isRunning() && cableInUseByApo())
+    {
+        stop();
+        report (tr (Text::captureTwice));
+    }
 
     if (audioFailed && audio.devicesAreReady())
     {
@@ -408,10 +469,11 @@ void AppController::timerCallback()
         sendChangeMessage();
     }
 
-    if (settingsChanged)
-        saveSettings();
+    if (settingsChanged && (settingsProblem.isEmpty() || now - lastSettingsWriteMs > saveRetryMs))
+        saveSettings (true);
 
     saveWhenQuiet();
+    direct->saveWhenQuiet();
 }
 
 // --- Chain -------------------------------------------------------------------------------------
@@ -437,6 +499,16 @@ void AppController::chainEdited (bool succeeded)
 
 void AppController::addEffect (const juce::PluginDescription& plugin, int index)
 {
+    if (cableDeferred || (factoryTask && plugin.pluginFormatName == PluginHost::vst3FormatName))
+    {
+        EffectRecord record;
+        record.plugin = plugin;
+        rack.insertRecord (std::move (record), index);
+        if (! cableDeferred)
+            scheduleLoading();
+        return chainEdited (true);
+    }
+
     juce::String error;
 
     if (rack.insert (plugin, index, error))
@@ -468,15 +540,52 @@ void AppController::setAllBypassed (bool bypassed)
     sendChangeMessage();
 }
 
-void AppController::reloadEffect (const juce::String& id)
+void AppController::openEditor (const juce::String& id)
 {
     const auto index = rack.indexOf (id);
-
-    if (index < 0)
+    if (index < 0 || ! canOpen (rack[index]))
         return;
 
-    const auto& effect = rack[index];
+    if (! rack[index].isLoaded())
+    {
+        if (! prepareFactory (rack[index], [this, id, ticket = loadingTicket]
+            {
+                if (ticket == loadingTicket)
+                    openEditor (id);
+            }))
+            return;
+
+        // Use the same saved position as Start, leaving the rest of the cable chain asleep.
+        rack.reload (id, rack[index].record.plugin);
+        if (! rack[index].isLoaded())
+            report (tr (Text::pluginLoadFailed, { rack[index].record.plugin.name, rack[index].problem }));
+        sendChangeMessage();
+    }
+    rack.openEditor (id);
+}
+
+void AppController::reloadEffect (const juce::String& id)
+{
+    if (rack.indexOf (id) < 0)
+        return;
+
+    if (const auto result = loadFromCatalog (rack, id); result.failed())
+        report (result.getErrorMessage());
+
+    chainEdited (true);
+}
+
+juce::Result AppController::loadFromCatalog (EffectRack& target, const juce::String& id) const
+{
+    const auto index = target.indexOf (id);
+
+    if (index < 0)
+        return juce::Result::fail (tr (Text::pluginNotScanned));
+
+    const auto& effect = target[index];
     const auto original = effect.record.plugin;
+    if (factoryTask && original.pluginFormatName == PluginHost::vst3FormatName)
+        return juce::Result::fail (tr (Text::loadingEffect, { factoryName }));
 
     // An imported profile can name any file. Only what a scan has found may be loaded.
     const auto match = lighthost::match ({ .original = original }, pluginCatalog);
@@ -485,12 +594,73 @@ void AppController::reloadEffect (const juce::String& id)
                               || match.candidates.front().fileOrIdentifier.equalsIgnoreCase (original.fileOrIdentifier));
 
     if (isInstalled)
-        rack.reload (id, match.candidates.front());
+        target.reload (id, match.candidates.front());
 
     if (! effect.isLoaded())
-        report (tr (Text::pluginLoadFailed, { original.name, isInstalled ? effect.problem : tr (Text::pluginNotScanned) }));
+        return juce::Result::fail (tr (Text::pluginLoadFailed, { original.name, isInstalled ? effect.problem : tr (Text::pluginNotScanned) }));
 
-    chainEdited (true);
+    return juce::Result::ok();
+}
+
+void AppController::setLoadingPaused (bool paused)
+{
+    loadingPaused = paused;
+    direct->setPaused (paused);
+}
+
+/** Loading a plugin or opening its window may end the process. The next start then names it. */
+void AppController::watchForCrash (const char* stage, const EffectInstance* effect)
+{
+    if (effect != nullptr)
+        guard.enter (stage, effect->record.id, effect->record.plugin.name);
+    else if (factoryTask)
+        guard.enter ("loading", factoryId, factoryName);
+    else
+        guard.settled();
+}
+
+// Only GetPluginFactory runs on the worker. JUCE owns the DLL cache, instances, editors
+// and state on the message thread. Both chains must wait before accessing a pending factory.
+bool AppController::prepareFactory (const EffectInstance& effect, std::function<void()> resume)
+{
+    if (effect.record.plugin.pluginFormatName != PluginHost::vst3FormatName
+        || effect.record.plugin.fileOrIdentifier == readyFactoryPath)
+        return true;
+
+    if (! factoryTask)
+    {
+        watchForCrash ("loading", &effect);
+        factoryTask = prepareVst3Factory (effect.record.plugin.fileOrIdentifier);
+        if (! factoryTask)
+            return true;
+
+        factoryId = effect.record.id;
+        factoryName = effect.record.plugin.name;
+        factoryPath = effect.record.plugin.fileOrIdentifier;
+        factoryThread = std::thread ([this]
+        {
+            {
+                const wasapi::ComScope com (COINIT_APARTMENTTHREADED);
+                factoryTask();
+            }
+            triggerAsyncUpdate();
+        });
+        sendChangeMessage();
+    }
+
+    afterFactory.push_back (std::move (resume));
+    return false;
+}
+
+void AppController::handleAsyncUpdate()
+{
+    factoryThread.join();
+    auto keepModuleLoaded = std::exchange (factoryTask, {});
+    const juce::ScopedValueSetter<juce::String> ready (readyFactoryPath, factoryPath);
+    guard.settled();
+    for (auto& resume : std::exchange (afterFactory, {}))
+        resume();
+    sendChangeMessage();
 }
 
 void AppController::scheduleLoading()
@@ -505,7 +675,7 @@ void AppController::scheduleLoading()
 
 void AppController::continueLoading()
 {
-    if (loadingPaused)
+    if (loadingPaused || cableDeferred)
         return;
 
     if (rack.nextToLoad() == nullptr)
@@ -518,8 +688,16 @@ void AppController::continueLoading()
     while (rack.nextIsSpare())
         rack.loadNext();
 
-    if (rack.nextToLoad() != nullptr)
+    if (auto* next = rack.nextToLoad())
+    {
+        if (! prepareFactory (*next, [this, ticket = loadingTicket]
+            {
+                if (ticket == loadingTicket)
+                    continueLoading();
+            }))
+            return;
         rack.loadNext();
+    }
 
     scheduleLoading();
 }
@@ -583,16 +761,16 @@ void AppController::saveWhenQuiet()
     const auto now = juce::Time::getMillisecondCounter();
     const auto isGoodMoment = ! audio.isRunning() || settings.muted || engine.quietSeconds() > quietSecondsBeforeCapture;
 
-    if (rack.hasUncapturedChanges() && isGoodMoment && now - lastCaptureMs > captureIntervalMs)
+    if (profileProblem.isEmpty() && rack.hasUncapturedChanges() && isGoodMoment && now - lastCaptureMs > captureIntervalMs)
     {
         lastCaptureMs = now;
         flushProfile();
         sendChangeMessage();
     }
-    else if (structureChanged && now - lastWriteMs > writeIntervalMs)
+    else if (structureChanged && now - lastWriteMs > (profileProblem.isEmpty() ? writeIntervalMs : saveRetryMs))
     {
         // Order and bypass are known without asking the plugins.
-        writeProfile();
+        writeProfile (true);
         sendChangeMessage();
     }
 }
@@ -608,15 +786,21 @@ bool AppController::flushProfile()
     return ! structureChanged || writeProfile();
 }
 
-bool AppController::writeProfile()
+std::vector<EffectRecord> AppController::currentEffects()
 {
+    if (rack.captureStates())
+        structureChanged = true;
+
+    return rack.records();
+}
+
+bool AppController::writeProfile (bool isRetry)
+{
+    const auto result = store.save ({ settings.activeProfileId, profileName, rack.records() });
     lastWriteMs = juce::Time::getMillisecondCounter();
 
-    if (const auto result = store.save ({ settings.activeProfileId, profileName, rack.records() }); result.failed())
-    {
-        report (tr (Text::saveFailed, { result.getErrorMessage() }));
+    if (! noteSaved (result, profileProblem, isRetry))
         return false;
-    }
 
     structureChanged = false;
 
@@ -669,7 +853,9 @@ bool AppController::activate (const Profile& profile)
     settings.activeProfileId = profile.id;
     profileName = profile.name;
     structureChanged = false;
+    profileProblem.clear();
     loadingPaused = false;
+    cableDeferred = false;
     safeStart.reset();
     saveSettings();
     scheduleLoading();
@@ -687,32 +873,43 @@ void AppController::switchProfile (const juce::String& id)
     sendChangeMessage();
 }
 
-void AppController::createProfile (const juce::String& name, std::vector<EffectRecord> effects)
+juce::String AppController::createProfile (const juce::String& name, std::vector<EffectRecord> effects, ProfileUse use)
 {
-    if (! flushProfile())
-        return;
+    if (use == ProfileUse::cable && ! flushProfile())
+        return {};
 
     // Imported settings have to be checked by the user before anyone hears them.
-    if (! effects.empty())
+    if (use == ProfileUse::cable && ! effects.empty())
     {
         stop();
 
         if (audio.isRunning())
-            return;
+            return {};
     }
 
     Profile profile;
     profile.name = store.uniqueName (name);
     profile.effects = std::move (effects);
 
+    if (! storeProfile (profile) || (use == ProfileUse::cable && ! activate (profile)))
+        return {};
+    return profile.id;
+}
+
+bool AppController::storeProfile (const Profile& profile)
+{
+    // The cable rack owns its active file and autosaves to it.
+    if (profile.id == activeProfileId())
+        return false;
     if (const auto result = store.save (profile); result.failed())
     {
         report (tr (Text::saveFailed, { result.getErrorMessage() }));
-        return;
+        return false;
     }
 
-    activate (profile);
     refreshProfiles();
+    sendChangeMessage();
+    return true;
 }
 
 void AppController::saveProfile()
@@ -726,9 +923,14 @@ void AppController::saveProfile()
     if (! flushProfile())
         return; // the reason has been reported
 
+    confirmProfileSaved (profileName);
+}
+
+void AppController::confirmProfileSaved (const juce::String& name)
+{
     // The confirmation goes away by itself and gives way to a question that is still open.
     const auto previous = currentNotice;
-    report (tr (Text::profileSaved, { profileName }), NoticeAction::none, false);
+    report (tr (Text::profileSaved, { name }), NoticeAction::none, false);
     currentNotice->isConfirmation = true;
     juce::Timer::callAfterDelay (confirmationMs, [self = juce::WeakReference<AppController> (this), previous, serial = noticeSerial]
     {
@@ -753,30 +955,51 @@ void AppController::saveProfileAs (const juce::String& name)
     sendChangeMessage();
 }
 
-void AppController::renameProfile (const juce::String& name)
+void AppController::renameProfile (const juce::String& id, const juce::String& name)
 {
+    if (id.isEmpty())
+        return;
+    if (id != activeProfileId())
+    {
+        Profile profile;
+        juce::String warning;
+        if (const auto result = store.load (id, profile, warning); result.failed())
+            return report (result.getErrorMessage());
+        if (warning.isNotEmpty())
+            return report (warning);
+        profile.name = name.equalsIgnoreCase (profile.name) ? name : store.uniqueName (name);
+        storeProfile (profile);
+        return;
+    }
+
     // Its own name is not taken, also when only the case changes.
     profileName = name.equalsIgnoreCase (profileName) ? name : store.uniqueName (name);
     chainEdited (true);
     flushProfile();
 }
 
-void AppController::deleteActiveProfile()
+void AppController::deleteProfile (juce::String id)
 {
-    stop();
-
-    if (audio.isRunning())
+    if (id.isEmpty())
         return;
+    const auto active = id == activeProfileId();
+    if (active)
+    {
+        stop();
+        if (audio.isRunning())
+            return;
+    }
 
-    if (const auto result = store.remove (settings.activeProfileId); result.failed())
+    if (const auto result = store.remove (id); result.failed())
     {
         report (result.getErrorMessage());
         return;
     }
 
     refreshProfiles();
+    direct->forgetProfile (id);
 
-    if (profileList.empty() || ! loadProfile (profileList.front().id))
+    if (active && (profileList.empty() || ! loadProfile (profileList.front().id)))
         activate ({ {}, {}, {} });
 
     sendChangeMessage();
@@ -799,11 +1022,18 @@ void AppController::resolveSafeStart (SafeStartChoice choice)
 
     if (choice == SafeStartChoice::withoutSuspect)
     {
-        rack.suspend (suspect);
-        chainEdited (true);
+        // On the disk before the next plugin is loaded: that one may end the program too.
+        direct->suspendEffect (suspect);
+
+        if (rack.indexOf (suspect) >= 0)
+        {
+            rack.suspend (suspect);
+            chainEdited (true);
+            flushProfile();
+        }
     }
 
-    loadingPaused = false;
+    setLoadingPaused (false);
     scheduleLoading();
 }
 
@@ -832,22 +1062,20 @@ void AppController::setFolders (std::vector<PluginFolder> folders)
 
 bool AppController::installUpdate (const updates::Result& result)
 {
-    if (isScanning() || isLoading())
+    if (isScanning() || isLoading() || factoryTask || direct->isChangingSetup())
         return false;
     rack.markAllChanged();
-    if (! flushProfile() || hasUnsavedChanges() || settings.save (options.paths.settings()).failed())
+    if (! direct->save() || ! flushProfile() || hasUnsavedChanges() || settings.save (options.paths.settings()).failed())
         return false;
 
     const auto testFolder = options.paths.root == AppPaths::forCurrentUser().root ? juce::File() : options.paths.root.getParentDirectory();
     return updates::install (result, options.executable, testFolder);
 }
 
-void AppController::saveSettings()
+void AppController::saveSettings (bool isRetry)
 {
-    settingsChanged = false;
-
-    if (const auto result = settings.save (options.paths.settings()); result.failed())
-        report (tr (Text::saveFailed, { result.getErrorMessage() }));
+    settingsChanged = ! noteSaved (settings.save (options.paths.settings()), settingsProblem, isRetry);
+    lastSettingsWriteMs = juce::Time::getMillisecondCounter();
 }
 
 void AppController::setLanguage (Language language)
@@ -895,5 +1123,11 @@ void AppController::setWindowState (const juce::String& state)
 void AppController::setPanelArrangement (const juce::String& arrangement)
 {
     settings.panelArrangement = arrangement;
+    saveSettings();
+}
+
+void AppController::setDirectPanelArrangement (const juce::String& arrangement)
+{
+    settings.directPanelArrangement = arrangement;
     saveSettings();
 }

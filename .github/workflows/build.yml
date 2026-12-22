@@ -22,6 +22,7 @@ jobs:
         shell: powershell
         run: .\build.ps1 -Preset ${{ matrix.preset }} -Test
       - name: Package
+        id: package
         if: matrix.preset == 'release'
         shell: powershell
         run: .\build.ps1 -Preset release -Package
@@ -29,5 +30,5 @@ jobs:
         if: matrix.preset == 'release'
         with:
           name: vst-connector-x64
-          path: build/release/VST-Connector-*.zip
+          path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error

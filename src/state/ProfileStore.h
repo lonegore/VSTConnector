@@ -38,6 +38,8 @@ public:
 
     static juce::String serialise (const Profile& profile);
     static juce::Result parse (const juce::String& text, Profile& profile);
+    static juce::var encodeEffects (const std::vector<EffectRecord>& effects);
+    static juce::Result decodeEffects (const juce::var& data, std::vector<EffectRecord>& effects);
 
 private:
     juce::File fileFor (const juce::String& id) const;

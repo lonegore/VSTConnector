@@ -14,12 +14,13 @@
 class SignalPath
 {
 public:
+    /** While no audio thread runs, or within a safe ScopedEdit. The sound fades in afterwards. */
     void prepare (double sampleRateHz, int maxBlockFrames);
 
     /** Audio thread: processes two channels in place. */
     void process (juce::AudioBuffer<float>& stereo) noexcept;
 
-    /** Audio thread: called instead of process() when the device delivers nothing. */
+    /** Audio thread: called instead of process() when there is nothing to hear. The sound fades in afterwards. */
     void idle() noexcept;
 
     /** Message thread. While this object exists the audio thread does not use the chain. */

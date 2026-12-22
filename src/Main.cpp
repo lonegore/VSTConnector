@@ -1,4 +1,6 @@
 #include "app/AppController.h"
+#include "app/CaptureSetup.h"
+#include "apo/CaptureSession.h"
 #include "app/Strings.h"
 #include "plugins/ScanProcess.h"
 #include "ui/MainWindow.h"
@@ -45,7 +47,8 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
         const auto folder = testFolder();
         const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         controller = std::make_unique<AppController> (
-            folder == juce::File() ? AppController::Options { AppPaths::forCurrentUser(), StartupEntry::userStartupFolder(), executable }
+            folder == juce::File() ? AppController::Options { AppPaths::forCurrentUser(), StartupEntry::userStartupFolder(), executable, 60.0,
+                                                              CaptureSetup::Places::ofWindows(), apo::systemPrefix }
                                    : AppController::Options { { folder.getChildFile ("data") }, folder.getChildFile ("startup"), executable });
         window = std::make_unique<MainWindow> (*controller);
         trayIcon = std::make_unique<TrayIcon> (*controller);
@@ -58,6 +61,8 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
 
         controller->addChangeListener (this);
         controller->launch();
+        if (controller->cableInUseByApo())
+            window->view().showDirectPage (true);
 
         if (! controller->appSettings().startMinimised || ! trayIcon->isAvailable())
             window->showOnTop();
@@ -132,6 +137,13 @@ JUCE_MAIN_FUNCTION
     const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
     if (arguments[0] == scanprocess::commandLineSwitch)
         return scanprocess::runChild (arguments);
+
+    // A mistyped test run must never fall back to the real settings of the user.
+    if (arguments.joinIntoString (" ").contains (testFolderSwitch) && testFolder() == juce::File())
+        return 1;
+
+    if (arguments[0] == CaptureSetup::commandLineSwitch)
+        return CaptureSetup::runElevated (arguments);
 
     updates::waitForPreviousInstance (arguments);
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;

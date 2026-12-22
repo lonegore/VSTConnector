@@ -15,11 +15,17 @@
 *.wav
 *.settings
 *.vcprofile
+apo-drafts.json*
 
 # Pictures of the interface may show private device names.
 *.png
+!/docs/icon.png
+!/docs/download-en.png
+!/docs/download-ru.png
 !/docs/screenshots/main-en.png
 !/docs/screenshots/main-ru.png
+!/docs/screenshots/direct-en.png
+!/docs/screenshots/direct-ru.png
 !/docs/screenshots/folders-en.png
 !/docs/screenshots/folders-ru.png
 !/docs/screenshots/import-en.png

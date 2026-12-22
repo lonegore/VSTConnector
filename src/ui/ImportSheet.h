@@ -8,7 +8,7 @@
 class ImportSheet final : public Sheet, private juce::TableListBoxModel
 {
 public:
-    explicit ImportSheet (AppController& controller);
+    explicit ImportSheet (AppController& controller, AppController::ProfileUse use = AppController::ProfileUse::cable);
 
     void refresh() override;
     void resized() override;
@@ -36,6 +36,7 @@ private:
     juce::String matchText (const Item& item) const;
 
     AppController& controller;
+    const AppController::ProfileUse use;
     juce::String sourceText;
     juce::String error;
     std::vector<Item> items;

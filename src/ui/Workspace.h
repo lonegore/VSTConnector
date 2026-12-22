@@ -5,7 +5,7 @@
 #include <array>
 #include <optional>
 
-/** The four panels in up to three columns. A panel is moved by its title.
+/** A page's panels in up to three columns. A panel is moved by its title.
 
     While it follows the mouse, the others already slide to where they would be after dropping it.
     A column that does not fit into the window scrolls on its own.
@@ -22,12 +22,13 @@ public:
         bool growsInHeight;
     };
 
-    static constexpr int numPanels = 4, maxColumns = 3;
+    static constexpr int maxColumns = 3;
 
     /** The panels of each column from top to bottom, as indices of the items. */
     using Columns = std::vector<std::vector<int>>;
 
-    Workspace (const std::array<Item, numPanels>& panels, const juce::String& standardArrangement);
+    Workspace (std::vector<Item> panels, const juce::String& standardArrangement);
+    ~Workspace() override;
 
     /** The user has arranged the panels differently. */
     std::function<void()> onArranged;
@@ -52,7 +53,7 @@ public:
 private:
     struct Geometry
     {
-        std::array<juce::Rectangle<int>, numPanels> slots;
+        std::vector<juce::Rectangle<int>> slots;
         std::vector<juce::Rectangle<int>> columns;
         std::vector<int> contentHeights;
     };
@@ -81,13 +82,13 @@ private:
     void setScroll (int column, int offset);
     void scrollBarMoved (juce::ScrollBar* bar, double start) override;
 
-    const std::array<Item, numPanels> items;
+    const std::vector<Item> items;
     const Columns standard;
     Columns columns;
     Geometry geometry;
     std::array<int, maxColumns> scroll {};
     std::array<juce::ScrollBar, maxColumns> scrollBars { juce::ScrollBar (true), juce::ScrollBar (true), juce::ScrollBar (true) };
-    std::array<juce::Rectangle<float>, numPanels> shown; // where each panel is now, on its way to its slot
+    std::vector<juce::Rectangle<float>> shown; // where each panel is now, on its way to its slot
     std::optional<Drag> drag;
 
     juce::VBlankAttachment frames;

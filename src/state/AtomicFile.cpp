@@ -7,6 +7,8 @@
 namespace
 {
 
+constexpr int replaceAttempts = 4, replacePauseMs = 25;
+
 juce::Result failure (const juce::File& file)
 {
     const auto code = GetLastError();
@@ -37,7 +39,7 @@ juce::File backupOf (const juce::File& target)
     return target.getSiblingFile (target.getFileName() + ".bak");
 }
 
-juce::Result writeFileAtomically (const juce::File& target, const juce::String& text)
+juce::Result writeFileAtomically (const juce::File& target, const juce::String& text, bool preserveBackup)
 {
     if (const auto result = target.getParentDirectory().createDirectory(); result.failed())
         return result;
@@ -64,10 +66,21 @@ juce::Result writeFileAtomically (const juce::File& target, const juce::String& 
     const auto to = target.getFullPathName();
     const auto backup = backupOf (target).getFullPathName();
 
-    const auto replaced = target.existsAsFile()
-                            ? ReplaceFileW (to.toWideCharPointer(), from.toWideCharPointer(), backup.toWideCharPointer(),
-                                            REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr)
-                            : MoveFileExW (from.toWideCharPointer(), to.toWideCharPointer(), MOVEFILE_WRITE_THROUGH);
+    const auto replace = [&]
+    {
+        return target.existsAsFile()
+                 ? ReplaceFileW (to.toWideCharPointer(), from.toWideCharPointer(), preserveBackup ? nullptr : backup.toWideCharPointer(),
+                                 REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr, nullptr) != FALSE
+                 : MoveFileExW (from.toWideCharPointer(), to.toWideCharPointer(), MOVEFILE_WRITE_THROUGH) != FALSE;
+    };
+
+    // Virus scanners and backups hold a file for a moment.
+    auto replaced = replace();
+    for (int attempt = 1; ! replaced && attempt < replaceAttempts; ++attempt)
+    {
+        juce::Thread::sleep (replacePauseMs);
+        replaced = replace();
+    }
 
     if (! replaced)
     {

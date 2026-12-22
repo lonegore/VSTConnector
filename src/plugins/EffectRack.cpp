@@ -5,11 +5,11 @@
 
 #include <algorithm>
 
-EffectRack::EffectRack (AudioEngine& audioEngine) : engine (audioEngine) {}
+EffectRack::EffectRack (ChainRunner& audioEngine) : engine (audioEngine) {}
 
 EffectRack::~EffectRack()
 {
-    jassert (! engine.isRunning());
+    jassert (! engine.isProcessing());
 }
 
 template <typename Edit>
@@ -107,7 +107,7 @@ bool EffectRack::discardSpare()
     return true;
 }
 
-const EffectInstance* EffectRack::nextToLoad() const
+EffectInstance* EffectRack::nextToLoad() const
 {
     const auto next = std::find_if (effects.begin(), effects.end(), [] (const auto& effect)
                                     { return ! effect->isLoaded() && effect->problem.isEmpty() && ! effect->record.suspended; });
@@ -116,8 +116,8 @@ const EffectInstance* EffectRack::nextToLoad() const
 
 void EffectRack::loadNext()
 {
-    if (const auto* next = nextToLoad())
-        load (*find (next->record.id));
+    if (auto* next = nextToLoad())
+        load (*next);
 }
 
 void EffectRack::suspend (const juce::String& id)
@@ -192,6 +192,38 @@ void EffectRack::restoreState (EffectInstance& effect)
                                                          : EffectInstance::StateTransfer::unconfirmed;
             }
         }
+        else if (auto parameters = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
+                 effect.record.plugin.pluginFormatName == PluginHost::vst2FormatName && parameters && parameters->hasTagName ("EqualizerParameters"))
+        {
+            std::vector<std::pair<juce::AudioProcessorParameter*, float>> changes;
+            for (auto* entry : parameters->getChildIterator())
+            {
+                juce::AudioProcessorParameter* match = nullptr;
+                for (auto* parameter : processor.getParameters())
+                    if (parameter->getName (256) == entry->getStringAttribute ("name"))
+                    {
+                        if (match)
+                        {
+                            match = nullptr;
+                            break;
+                        }
+                        match = parameter;
+                    }
+                const auto value = static_cast<float> (entry->getDoubleAttribute ("value", -1));
+                if (! match || ! std::isfinite (value) || value < 0 || value > 1)
+                {
+                    effect.stateTransfer = EffectInstance::StateTransfer::rejected;
+                    processor.getStateInformation (effect.factoryState);
+                    effect.record.bypassed = true;
+                    effect.problem = tr (Text::apoParametersFailed);
+                    effect.takeChanged();
+                    return;
+                }
+                changes.emplace_back (match, value);
+            }
+            for (const auto& [parameter, value] : changes)
+                parameter->setValueNotifyingHost (value);
+        }
         else
         {
             effect.stateTransfer = EffectInstance::StateTransfer::rejected;
@@ -203,13 +235,19 @@ void EffectRack::restoreState (EffectInstance& effect)
     effect.takeChanged();
 }
 
+void EffectRack::insertRecord (EffectRecord record, int index)
+{
+    const auto position = effects.begin() + juce::jlimit (0, size(), index);
+    effects.insert (position, std::make_unique<EffectInstance> (std::move (record)));
+}
+
 bool EffectRack::insert (const juce::PluginDescription& plugin, int index, juce::String& error)
 {
     EffectRecord record;
     record.plugin = plugin;
     const auto id = record.id;
-    const auto position = effects.begin() + juce::jlimit (0, size(), index);
-    auto& effect = **effects.insert (position, std::make_unique<EffectInstance> (std::move (record)));
+    insertRecord (std::move (record), index);
+    auto& effect = *find (id);
     load (effect);
 
     if (effect.isLoaded())
@@ -291,24 +329,24 @@ bool EffectRack::setAllBypassed (bool bypassed)
 
 void EffectRack::prepare (double newSampleRateHz, int newBlockFrames)
 {
-    jassert (! engine.isRunning());
     sampleRateHz = newSampleRateHz;
     blockFrames = newBlockFrames;
     prepared = true;
 
-    for (const auto& effect : effects)
-        if (effect->isLoaded())
-        {
-            effect->processor()->setRateAndBufferSizeDetails (sampleRateHz, blockFrames);
-            effect->processor()->prepareToPlay (sampleRateHz, blockFrames);
-        }
-
-    change ([] {});
+    change ([this]
+    {
+        for (const auto& effect : effects)
+            if (effect->isLoaded())
+            {
+                effect->processor()->setRateAndBufferSizeDetails (sampleRateHz, blockFrames);
+                effect->processor()->prepareToPlay (sampleRateHz, blockFrames);
+            }
+    });
 }
 
 void EffectRack::release()
 {
-    jassert (! engine.isRunning());
+    jassert (! engine.isProcessing());
 
     if (prepared)
         for (const auto& effect : effects)
@@ -378,16 +416,6 @@ void EffectRack::openEditor (const juce::String& id)
     }
 
     effect->editorWindow->toFront (true);
-}
-
-void EffectRack::closeEditors()
-{
-    for (const auto& effect : effects)
-        if (effect->editorWindow != nullptr)
-        {
-            effect->editorWindow.reset();
-            effect->markChanged();
-        }
 }
 
 void EffectRack::markAllChanged()

@@ -8,7 +8,8 @@
 class NameSheet final : public Sheet
 {
 public:
-    NameSheet (Text heading, Text confirmation, const juce::String& initialName, std::function<void (const juce::String&)> accept);
+    NameSheet (Text heading, Text confirmation, const juce::String& initialName, std::function<void (const juce::String&)> accept,
+               Text prompt = Text::profileName);
 
     void refresh() override;
     void resized() override;
@@ -16,7 +17,7 @@ public:
 private:
     void accept();
 
-    Text headingText, confirmText;
+    Text headingText, confirmText, promptText;
     std::function<void (const juce::String&)> onAccept;
     TextLabel label { theme::secondaryText };
     juce::TextEditor editor;
@@ -59,7 +60,7 @@ private:
 class DetailsSheet final : public Sheet, private juce::Timer
 {
 public:
-    explicit DetailsSheet (AppController& controller);
+    explicit DetailsSheet (AppController& controller, bool showDirect = false);
 
     void refresh() override;
     void resized() override;
@@ -76,10 +77,13 @@ private:
     };
 
     void timerCallback() override { refresh(); }
+    std::vector<Line> cableLines() const;
+    std::vector<Line> directLines() const;
     juce::Rectangle<int> lineArea (int index) const;
     void pointAt (juce::Point<int> position);
 
     AppController& controller;
+    const bool direct;
     std::vector<Line> lines;
     int pointedLine = -1;
     TextLabel hint { theme::secondaryText, juce::Justification::topLeft };

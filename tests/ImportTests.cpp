@@ -1,6 +1,9 @@
 #include "TestSupport.h"
+#include "apo/CaptureHost.h"
+#include "plugins/EffectRack.h"
 #include "plugins/PluginHost.h"
 #include "state/LightHostImport.h"
+#include "state/EqualizerImport.h"
 
 namespace
 {
@@ -92,6 +95,7 @@ public:
 
     void runTest() override
     {
+        verifyEqualizer();
         verifyOrder();
         verifyMissingValues();
         verifyKeys();
@@ -99,6 +103,39 @@ public:
         verifyMatching();
         verifyFileIsOnlyRead();
         verifyStateReachesTheSound();
+    }
+
+    void verifyEqualizer()
+    {
+        beginTest ("Equalizer APO: match devices and scanned modules, preserve order, bypass and settings");
+        const test::TemporaryFolder folder;
+        const auto file = folder.path.getChildFile ("config.txt");
+        const juce::String one = "{11111111-2222-3333-4444-555555555555}", two = "{11111111-2222-3333-4444-555555555556}";
+        const auto text = "# Device: old " + two + "\n# VSTPlugin: Library x.dll\nDevice: A " + one + "; B " + two
+            + "\nVSTPlugin: Library \"Gain 1.dll\" ChunkData \"AQID\"\n# VSTPlugin: Library \"Gain 1.dll\" \"Input Gain\" 0.3"
+              "\nVSTPlugin: Library missing.dll\nVSTPlugin: Library invalid.dll ChunkData $$$\nInclude: more.txt\nVSTPlugin: Library ignored.dll";
+        expect (file.replaceWithText (text, false, false, "\n"));
+        const auto catalog = catalogOf ({ installed ("Gain", "VST", "1", "C:\\Test\\Gain 1.dll") });
+        const auto result = EqualizerImport::read (file, catalog, { { "render." + one, "Out A" }, { "render." + two, "Out B" } });
+        expect (file.loadFileAsString() == text);
+        expectEquals (result.groups, 1);
+        expectEquals (result.enabled, 2);
+        expectEquals (result.skipped, 3);
+        expect (result.drafts.size() == 2 && result.drafts[0].effects.size() == 3);
+        if (result.drafts.size() != 2 || result.drafts[0].effects.size() != 3)
+            return;
+        const auto& effects = result.drafts[0].effects;
+        expect (result.drafts[0].groupId.isNotEmpty() && result.drafts[0].groupId == result.drafts[1].groupId);
+        expect (effects[0].id != result.drafts[1].effects[0].id && effects[0].plugin.name == "Gain");
+        expect (effects[0].state.getSize() == 63 && PluginHost::isKnownState ("VST", effects[0].state));
+        expect (effects[1].bypassed && ! effects[1].state.isEmpty());
+        expect (effects[2].suspended && effects[2].plugin.fileOrIdentifier.isEmpty());
+
+        beginTest ("Conditional device selections never become unconditional chains");
+        expect (file.replaceWithText ("If: condition\nDevice: A " + one + "\nVSTPlugin: Library x.dll\nElse:\nDevice: B " + two
+                                      + "\nVSTPlugin: Library y.dll\nEndIf:\nDevice: B " + two + "\nVSTPlugin: Library \"Gain 1.dll\""));
+        const auto plain = EqualizerImport::read (file, catalog, { { "render." + one, "Out A" }, { "render." + two, "Out B" } });
+        expect (plain.drafts.size() == 1 && plain.drafts.front().device.id == "render." + two && plain.missing.isEmpty());
     }
 
 private:
@@ -259,6 +296,30 @@ private:
                 continue;
 
             const auto& description = *found.getFirst();
+            if (description.pluginFormatName == PluginHost::vst2FormatName)
+            {
+                beginTest ("Equalizer APO: apply named controls only when all names match");
+                const test::TemporaryFolder folder;
+                const auto file = folder.path.getChildFile ("config.txt");
+                const juce::String guid = "{11111111-2222-3333-4444-555555555555}";
+                expect (file.replaceWithText ("Device: Output " + guid + "\nVSTPlugin: Library TestGain.dll Amount 0.8125"
+                                              "\nVSTPlugin: Library TestGain.dll Amount 0.8125 Unknown 0.1"));
+                auto result = EqualizerImport::read (file, catalogOf ({ description }), { { "render." + guid, "Output" } });
+                CaptureHost engine ("Local\\ImportTest");
+                EffectRack rack (engine);
+                expect (result.drafts.size() == 1 && rack.setRecords (std::move (result.drafts.front().effects)) && rack.size() == 2);
+                if (rack.size() == 2)
+                {
+                    rack.loadNext();
+                    rack.loadNext();
+                    expect (rack[0].isLoaded() && rack[1].isLoaded());
+                    if (rack[0].isLoaded() && rack[1].isLoaded())
+                    {
+                        expectWithinAbsoluteError (rack[0].processor()->getParameters()[0]->getValue(), 0.8125f, 0.0001f);
+                        expect (rack[1].record.bypassed && rack[1].processor()->getParameters()[0]->getValue() != 0.8125f);
+                    }
+                }
+            }
             juce::String error;
             juce::MemoryBlock state;
 

@@ -1,6 +1,7 @@
 #include "ui/StatusBar.h"
 
 #include "app/Strings.h"
+#include "app/DirectRoutes.h"
 
 namespace
 {
@@ -51,8 +52,32 @@ StatusBar::StatusBar (AppController& appController) : controller (appController)
     setWantsKeyboardFocus (false);
 }
 
-void StatusBar::refresh()
+void StatusBar::refresh (bool showDirect)
 {
+    setTooltip (tr (Text::audioDetails));
+    russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
+    englishButton.setToggleState (currentLanguage() == Language::english, juce::dontSendNotification);
+
+    const auto display = [this] (std::vector<Item> next)
+    {
+        if (next != items)
+        {
+            items = std::move (next);
+            repaint();
+        }
+    };
+    if (showDirect)
+    {
+        const auto summary = controller.directRoutes().summary();
+        display ({
+            { {}, "Windows APO" },
+            { tr (Text::directEnabled), juce::String (summary.enabled) },
+            { tr (Text::directConnected), juce::String (summary.inputs + summary.outputs) },
+            { tr (Text::dropouts), juce::String (summary.lost), summary.lost > 0 },
+        });
+        return;
+    }
+
     const auto& route = controller.audioState().route();
     const auto isRunning = controller.audioState().isRunning();
     const auto rate = isRunning ? controller.audioEngine().sampleRateHz() : route.input.sampleRateHz;
@@ -62,23 +87,13 @@ void StatusBar::refresh()
     { return rate > 0.0 ? tr (Text::milliseconds, { formatNumber (1000.0 * count / rate, 1) }) : dash; };
     const auto dropouts = isRunning ? controller.counters().dropouts : 0;
 
-    std::vector<Item> next {
+    display ({
         { {}, "WASAPI Shared" },
         { {}, rate > 0.0 ? formatRate (rate) : dash },
         { tr (Text::buffer), milliseconds (frames) },
         { tr (Text::pluginLatency), milliseconds (controller.chain().latencySamples()) },
         { tr (Text::dropouts), juce::String (dropouts), dropouts > 0 },
-    };
-
-    if (next != items)
-    {
-        items = std::move (next);
-        repaint();
-    }
-
-    setTooltip (tr (Text::audioDetails));
-    russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
-    englishButton.setToggleState (currentLanguage() == Language::english, juce::dontSendNotification);
+    });
 }
 
 void StatusBar::resized()
@@ -129,6 +144,6 @@ void StatusBar::paint (juce::Graphics& g)
 
 void StatusBar::mouseUp (const juce::MouseEvent& event)
 {
-    if (event.x < itemsRight && getLocalBounds().contains (event.getPosition()))
+    if (event.x < itemsRight && getLocalBounds().contains (event.getPosition()) && onDetails)
         onDetails();
 }

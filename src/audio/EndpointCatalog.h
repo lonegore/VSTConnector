@@ -44,7 +44,14 @@ struct EndpointFormat
 class EndpointCatalog
 {
 public:
-    EndpointCatalog();
+    struct Source
+    {
+        virtual ~Source() = default;
+        virtual std::vector<Endpoint> list() const = 0;
+        virtual juce::Result format (const juce::String&, EndpointFormat&) const = 0;
+    };
+
+    explicit EndpointCatalog (Source* source = nullptr);
     ~EndpointCatalog();
 
     /** Called on the message thread after devices appeared, disappeared or were renamed. */
@@ -53,6 +60,7 @@ public:
     void refresh();
     const std::vector<Endpoint>& endpoints() const noexcept { return known; }
     const Endpoint* find (const juce::String& id, EndpointDirection direction) const noexcept;
+    juce::Result format (const juce::String& id, EndpointFormat& result) const { return source.format (id, result); }
 
     /** Asks the driver without opening a stream. */
     static juce::Result queryFormat (const juce::String& id, EndpointFormat& format);
@@ -62,6 +70,7 @@ private:
 
     std::vector<Endpoint> known;
     std::unique_ptr<Watcher> watcher;
+    Source& source;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EndpointCatalog)
 };

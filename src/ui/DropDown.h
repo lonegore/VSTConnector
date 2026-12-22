@@ -22,3 +22,15 @@ private:
 
     std::unique_ptr<List> list;
 };
+
+/** Device chains may keep their own settings without a named profile. */
+class ProfileBox final : public DropDown
+{
+public:
+    ProfileBox();
+    void refresh (const class AppController&, const juce::String& selected, bool allowNone);
+    std::function<void (const juce::String&)> onChoose;
+
+private:
+    juce::StringArray ids, names;
+};

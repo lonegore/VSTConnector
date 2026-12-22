@@ -11,7 +11,7 @@ public:
 
     std::function<void()> onDetails;
 
-    void refresh();
+    void refresh (bool showDirect);
     void resized() override;
     void paint (juce::Graphics& g) override;
     void mouseUp (const juce::MouseEvent& event) override;

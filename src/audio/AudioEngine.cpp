@@ -10,8 +10,6 @@ namespace
 {
 
 constexpr auto shortestPlaybackPeriodSeconds = 0.005;
-constexpr auto quietLevel = 0.01f; // -40 dBFS
-constexpr auto quietFramesLimit = 1 << 24;
 
 constexpr int commonBufferSizes[] = { 48,  64,  96,  128, 160, 192, 224,  256,  288,  320,  352,  384,  416,  448,  480,  512,
                                       576, 640, 704, 768, 832, 896, 960, 1024, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 2048 };
@@ -112,7 +110,7 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     discontinuities.store (0);
     load.store (0.0);
     inputPeak.store (0.0f);
-    quietFrames.store (0);
+    resetQuiet();
 
     signalPath.prepare (rate, route.bufferFrames);
     mainFeed.prepare (rate, burstFrames(),
@@ -292,8 +290,7 @@ void AudioEngine::processBlock (int framesAfter) noexcept
     const auto started = WasapiStream::nowSeconds();
     const auto peak = block.getMagnitude (0, block.getNumSamples());
     raisePeak (inputPeak, peak);
-    quietFrames.store (peak > quietLevel ? 0 : std::min (quietFramesLimit, quietFrames.load (std::memory_order_relaxed) + block.getNumSamples()),
-                       std::memory_order_relaxed);
+    trackQuiet (peak, block.getNumSamples() / capture.format().sampleRateHz);
 
     signalPath.process (block);
 

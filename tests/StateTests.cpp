@@ -1,6 +1,7 @@
 #include "TestSupport.h"
 #include "app/Strings.h"
 #include "state/AtomicFile.h"
+#include "state/DirectDrafts.h"
 #include "state/ProfileStore.h"
 #include "state/SessionGuard.h"
 #include "state/Settings.h"
@@ -18,6 +19,7 @@ public:
     void runTest() override
     {
         verifyProfiles();
+        verifyDrafts();
         verifyWriteFailure();
         verifySettings();
         verifySessionGuard();
@@ -94,6 +96,50 @@ private:
 
         beginTest ("A profile of a newer version is refused");
         expect (ProfileStore::parse (ProfileStore::serialise (other).replace ("\"version\": 1,", "\"version\": 2,"), loaded).failed());
+
+        beginTest ("Repeated effect IDs cannot trap the loader on the second instance");
+        const auto& effect = profile.effects.front();
+        std::vector<EffectRecord> records { effect };
+        expect (ProfileStore::decodeEffects (ProfileStore::encodeEffects ({ effect, effect }), records).failed());
+        expectEquals (records.size(), size_t { 1 });
+    }
+
+    void verifyDrafts()
+    {
+        beginTest ("Device drafts preserve endpoint IDs, order, plugin states and an empty workspace");
+        const test::TemporaryFolder folder;
+        const auto file = folder.path.getChildFile ("apo-drafts.json");
+        const auto profile = makeProfile ("Source");
+        using Status = DirectDrafts::Status;
+        std::vector<DirectDraft> loaded;
+        expect (DirectDrafts::load (file, loaded) == Status::missing);
+        const std::vector<DirectDraft> drafts {
+            { EndpointDirection::capture, { "missing", "Test mic" }, profile.id, profile.effects, true, false },
+            { EndpointDirection::render, {}, {}, {}, false, true }
+        };
+        expect (DirectDrafts::save (file, drafts, false).wasOk());
+        expect (DirectDrafts::load (file, loaded) == Status::loaded && loaded.size() == 2);
+        if (loaded.size() != 2)
+            return;
+        expect (loaded[0].direction == EndpointDirection::capture && loaded[0].device == drafts[0].device
+                && loaded[0].sourceProfile == profile.id && loaded[0].bypassed && ! loaded[0].expanded);
+        expect (loaded[1].direction == EndpointDirection::render && ! loaded[1].device.isSet()
+                && ! loaded[1].bypassed && loaded[1].expanded && loaded[1].effects.empty());
+        expect (loaded[0].effects.size() == 3 && loaded[0].effects[2].id == profile.effects[2].id
+                && loaded[0].effects[2].bypassed && loaded[0].effects[2].state == profile.effects[2].state);
+        const auto good = file.loadFileAsString();
+        expect (DirectDrafts::save (file, {}, false).wasOk());
+        expect (DirectDrafts::load (file, loaded) == Status::loaded && loaded.empty());
+
+        beginTest ("Recovery preserves the valid backup and never downgrades newer drafts");
+        expect (file.replaceWithText (good.replace ("\"stateChecksum\": \"", "\"stateChecksum\": \"damaged")));
+        expect (DirectDrafts::load (file, loaded) == Status::recovered && loaded.size() == 2);
+        expect (DirectDrafts::save (file, {}, true).wasOk());
+        expectEquals (backupOf (file).loadFileAsString(), good);
+        expect (file.replaceWithText (good.replace ("\"version\": 1,", "\"version\": 9,")));
+        expect (DirectDrafts::load (file, loaded) == Status::unsupported);
+        expect (file.replaceWithText ("{") && backupOf (file).deleteFile());
+        expect (DirectDrafts::load (file, loaded) == Status::unreadable);
     }
 
     void verifyWriteFailure()

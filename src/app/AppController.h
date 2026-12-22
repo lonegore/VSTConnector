@@ -2,6 +2,7 @@
 
 #include "app/AppPaths.h"
 #include "app/AudioController.h"
+#include "app/CaptureSetup.h"
 #include "app/Log.h"
 #include "app/StartupEntry.h"
 #include "app/UnattendedStart.h"
@@ -10,12 +11,39 @@
 #include "state/ProfileStore.h"
 #include "state/SessionGuard.h"
 
+#include <thread>
+
+class DirectRoutes;
+
+/** Commands shared by the live chain and the independent device drafts. */
+struct ChainController
+{
+    ChainController() = default;
+    virtual ~ChainController() = default;
+    virtual const EffectRack& chain() const noexcept = 0;
+    virtual void addEffect (const juce::PluginDescription&, int index) = 0;
+    virtual void removeEffect (const juce::String& id) = 0;
+    virtual void moveEffect (const juce::String& id, int newIndex) = 0;
+    virtual void setBypassed (const juce::String& id, bool bypassed) = 0;
+    virtual void setAllBypassed (bool bypassed) = 0;
+    virtual void openEditor (const juce::String& id) = 0;
+    virtual void reloadEffect (const juce::String& id) = 0;
+    virtual juce::String loadingEffect() const { return {}; }
+    virtual bool loadsOnDemand() const { return true; }
+    bool canOpen (const EffectInstance& effect) const
+    {
+        return effect.isLoaded() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty());
+    }
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (ChainController)
+};
+
 /** The one model behind the window and the tray menu.
 
     Both call the same commands and are told about every change through the ChangeBroadcaster.
     All members live on the message thread.
 */
-class AppController final : public juce::ChangeBroadcaster, private juce::Timer
+class AppController final : public ChainController, public juce::ChangeBroadcaster, private juce::Timer, private juce::AsyncUpdater
 {
 public:
     struct Options
@@ -24,6 +52,9 @@ public:
         juce::File startupFolder;
         juce::File executable;
         double deviceWaitSeconds = 60.0;
+        CaptureSetup::Places captureSetup; // by default no microphone can be enabled
+        juce::String capturePrefix = "Local\\VstConnectorTest-";
+        EndpointCatalog::Source* devices = nullptr;
     };
 
     explicit AppController (Options options);
@@ -33,9 +64,11 @@ public:
     void launch();
 
     // --- Status --------------------------------------------------------------------------------
+    /** In rising order of the attention they need. */
     enum class Status
     {
         stopped,
+        ready, // a cable-free microphone is enabled and no program uses it
         running,
         muted,
         waiting,
@@ -47,7 +80,8 @@ public:
         none,
         start,
         startAnyway,
-        loadPlugins
+        loadPlugins,
+        repairMicrophones
     };
 
     /** The last thing the user should know about. */
@@ -60,20 +94,31 @@ public:
         int serial = 0; // changes with every new notice
     };
 
+    /** Of the cable mode. DirectRoutes has its own. */
     Status status() const;
+    bool cableActive() const { return audio.isRunning() || startAfterLoading || unattendedStart.isPending(); }
+    bool cableInUseByApo() const;
     const std::optional<Notice>& notice() const noexcept { return currentNotice; }
     void dismissNotice();
     void runNoticeAction();
     void report (const juce::String& text, NoticeAction action = NoticeAction::none, bool isError = true);
 
+    /** Tells the user about a file that could not be written, and takes that back later. "problem" is kept by the
+        caller. A retry that fails for the same reason says nothing. Returns whether the file is written. */
+    bool noteSaved (const juce::Result& result, juce::String& problem, bool isRetry);
+    static constexpr juce::uint32 saveRetryMs = 2000;
+
     /** The effect being loaded, or empty. */
-    juce::String loadingEffect() const;
+    juce::String loadingEffect() const override;
+    juce::String preparingPlugin() const { return factoryTask ? factoryName : juce::String(); }
 
     // --- Audio ---------------------------------------------------------------------------------
     /** Started by the user. Asks through a notice if an effect is missing. */
     void start();
     void stop();
     void toggleRunning() { status() == Status::waiting || audio.isRunning() ? stop() : start(); }
+
+    /** Both modes: whatever other programs hear from this one falls silent. */
     void setMuted (bool muted);
     void setListening (bool listening);
     void setMonitorLevel (float decibels);
@@ -89,14 +134,22 @@ public:
     const AudioEngine& audioEngine() const noexcept { return engine; }
 
     // --- Chain ---------------------------------------------------------------------------------
-    const EffectRack& chain() const noexcept { return rack; }
-    void addEffect (const juce::PluginDescription& plugin, int index);
-    void removeEffect (const juce::String& id);
-    void moveEffect (const juce::String& id, int newIndex);
-    void setBypassed (const juce::String& id, bool bypassed);
-    void setAllBypassed (bool bypassed);
-    void openEditor (const juce::String& id) { rack.openEditor (id); }
-    void reloadEffect (const juce::String& id);
+    const EffectRack& chain() const noexcept override { return rack; }
+    void addEffect (const juce::PluginDescription& plugin, int index) override;
+    void removeEffect (const juce::String& id) override;
+    void moveEffect (const juce::String& id, int newIndex) override;
+    void setBypassed (const juce::String& id, bool bypassed) override;
+    void setAllBypassed (bool bypassed) override;
+    bool loadsOnDemand() const override { return cableDeferred && ! loadingPaused; }
+    void openEditor (const juce::String& id) override;
+    void reloadEffect (const juce::String& id) override;
+    juce::Result loadFromCatalog (EffectRack& target, const juce::String& id) const;
+
+    /** The live chain with the present settings of its plugins. A running chain pauses for that. */
+    std::vector<EffectRecord> currentEffects();
+
+    /** The chains that need no cable. */
+    DirectRoutes& directRoutes() noexcept { return *direct; }
 
     // --- Profiles ------------------------------------------------------------------------------
     const std::vector<ProfileStore::Entry>& profiles() const noexcept { return profileList; }
@@ -106,13 +159,14 @@ public:
     bool hasUnsavedChanges() const { return structureChanged || rack.hasUncapturedChanges(); }
 
     void switchProfile (const juce::String& id);
-    void createProfile (const juce::String& name, std::vector<EffectRecord> effects = {});
+    enum class ProfileUse { cable, library };
+    juce::String createProfile (const juce::String& name, std::vector<EffectRecord> effects = {}, ProfileUse use = ProfileUse::cable);
 
     /** Saves now instead of in the next pause, and confirms it. */
     void saveProfile();
     void saveProfileAs (const juce::String& name);
-    void renameProfile (const juce::String& name);
-    void deleteActiveProfile();
+    void renameProfile (const juce::String& id, const juce::String& name);
+    void deleteProfile (juce::String id);
 
     // --- Catalogue -----------------------------------------------------------------------------
     const PluginCatalog& catalog() const noexcept { return pluginCatalog; }
@@ -134,6 +188,7 @@ public:
     void setTrayHintShown();
     void setWindowState (const juce::String& state);
     void setPanelArrangement (const juce::String& arrangement);
+    void setDirectPanelArrangement (const juce::String& arrangement);
     updates::Worker& updateWorker() { return updater; }
     bool installUpdate (const updates::Result&);
 
@@ -150,6 +205,9 @@ public:
     void resolveSafeStart (SafeStartChoice choice);
 
 private:
+    friend class DirectRoutes;
+    bool prepareFactory (const EffectInstance&, std::function<void()> resume);
+    void handleAsyncUpdate() override;
     void timerCallback() override;
     void devicesChanged();
     void scheduleLoading();
@@ -161,6 +219,8 @@ private:
     void confirmStart();
     void audioHasFailed (const juce::String& text);
     void saveWhenQuiet();
+    void setLoadingPaused (bool paused);
+    void watchForCrash (const char* stage, const EffectInstance* effect);
 
     bool loadProfile (const juce::String& id);
 
@@ -169,11 +229,13 @@ private:
 
     /** Writes everything that has changed since the last save. False if that failed. */
     bool flushProfile();
-    bool writeProfile();
-    void saveSettings();
+    bool writeProfile (bool isRetry = false);
+    void saveSettings (bool isRetry = false);
     void refreshProfiles();
+    bool storeProfile (const Profile& profile);
+    void confirmProfileSaved (const juce::String& name);
     void chainEdited (bool succeeded);
-    bool isLoading() const { return ! loadingPaused && rack.nextToLoad() != nullptr; }
+    bool isLoading() const { return ! loadingPaused && ! cableDeferred && rack.nextToLoad() != nullptr; }
 
     const Options options;
     updates::Worker updater;
@@ -197,9 +259,16 @@ private:
     std::vector<ProfileStore::Entry> profileList;
     bool structureChanged = false;
     bool settingsChanged = false;
+    juce::String profileProblem, settingsProblem; // why the last attempt to save failed
+    juce::uint32 lastSettingsWriteMs = 0;
     bool loadingPaused = false;
+    bool cableDeferred = false;
     bool startAfterLoading = false;
     int loadingTicket = 0; // tells an outdated loading step from the current one
+    std::function<void()> factoryTask;
+    std::thread factoryThread;
+    std::vector<std::function<void()>> afterFactory;
+    juce::String factoryId, factoryName, factoryPath, readyFactoryPath;
     juce::uint32 lastCaptureMs = 0;
     juce::uint32 lastWriteMs = 0;
     juce::uint32 lastDeviceCheckMs = 0;
@@ -209,6 +278,7 @@ private:
     int noticeSerial = 0;
     bool audioFailed = false;
     std::optional<SessionGuard::Interruption> safeStart;
+    std::unique_ptr<DirectRoutes> direct;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (AppController)
     JUCE_DECLARE_NON_COPYABLE (AppController)

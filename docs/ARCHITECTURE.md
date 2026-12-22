@@ -5,14 +5,23 @@ Microphone ─ WasapiStream ─ AudioEngine ─ SignalPath ─ EffectChain ─�
               (its clock                                            │   (ClockBridge, mute)
                drives everything)                                   └─ OutputFeed ─ WasapiStream ─ Headphones
                                                                         (ClockBridge, mute, level)
+
+Without a cable, one path per enabled device:
+
+Microphone ─ Windows Audio: CaptureApo ═ shared memory, event ═ CaptureHost ─ SignalPath ─ EffectChain
+every program ◄──────────── (one packet later) ◄══════════════════════════════════════════════════┘
+
+Windows mix ─ Windows Audio: CaptureApo ═ shared memory, event ═ CaptureHost ─ SignalPath ─ EffectChain
+speakers ◄───────────────── (one packet later) ◄══════════════════════════════════════════════════┘
 ```
 
 | Directory | Contents |
 |---|---|
 | `src/audio` | Devices, clock correction, the signal path. Knows nothing about profiles or windows |
+| `src/apo` | Capture and playback: the DLL inside Windows Audio (`CaptureApo`, `CaptureSession`, `CaptureBridge`) and the program's end (`CaptureHost`) |
 | `src/plugins` | Loading, the live chain (`EffectRack`), catalogue, scanner and its child process |
-| `src/state` | Settings, profiles, atomic files, detection of interrupted runs, Light Host import |
-| `src/app` | `AppController`: the one model behind window and tray. Texts, log, startup entry |
+| `src/state` | Settings, profiles, atomic files, detection of interrupted runs, Light Host and Equalizer APO imports |
+| `src/app` | `AppController`: the one model behind window and tray. `DirectRoutes`: the cable-free chains. `CaptureSetup`: enabling and removing the DLL for a device. Texts, log, startup entry |
 | `src/ui` | Window, panels, dialogs, tray icon. Panels read the model and call its commands |
 | `src/resources` | Application and tray icons, Windows resource script |
 | `tests` | Automated tests and their test plugins |
@@ -22,10 +31,20 @@ Microphone ─ WasapiStream ─ AudioEngine ─ SignalPath ─ EffectChain ─�
 
 | Thread | Does | Must not |
 |---|---|---|
-| Message thread | Interface, loading plugins, states, files, starting and stopping devices | – |
+| Message thread | Interface, loading modules, creating instances, states, files, starting and stopping devices | – |
+| VST3 startup worker | Calls `GetPluginFactory` once for a newly opened single-library VST3 | access a chain, edit plugin state, create editors or touch JUCE's DLL cache |
 | Capture | Collects a block, runs the chain, writes to the bridges | allocate, lock, wait, touch files or the interface |
+| APO host, one per enabled device | Connects to Windows Audio, waits for a packet, runs the chain and replies | allocate or wait inside packet processing |
 | Playback, headphones | Read their bridge, apply mute and level | the same |
 | Scanner | Finds files and runs `--scan-one` for each candidate, up to six at a time | load plugins itself |
+
+**Loading a chain.** Some VST3 factories take seconds on first use. `Vst3Factory.cpp` shares the pinned
+JUCE module's private DLL cache. The message thread acquires the module and retains it across the worker
+call until JUCE creates the instance. Both tabs use the same queue and recheck the current chain on
+completion, so switching profiles or removing a device cannot load a stale position. Module initialization,
+instance creation, state restoration and VST2 loading still run on the message thread and may briefly stall it.
+If a direct device takes precedence at startup, viewing the cable tab leaves its chain unloaded.
+Opening an editor loads just that position; starting the cable loads the rest.
 
 **Editing the running chain.** The message thread creates a `SignalPath::ScopedEdit`. The audio thread
 fades out, acknowledges and does not touch the chain until the edit is over; both outputs are silent
@@ -44,7 +63,106 @@ The others are destroyed one by one afterwards.
 
 **Failures.** Loading a plugin or opening an editor is recorded in `session.json` first. If the process
 dies, the next start loads no plugin until the user has chosen, and names the suspect. Files are
-replaced atomically and keep one backup.
+replaced atomically and keep one backup. A file that another program holds is tried again within a tenth of a
+second, then every two seconds; the user is told once and the notice goes away when the file is written.
+
+## Cable-free capture and playback
+
+Windows lets a DLL, an [audio processing object](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects)
+(APO), change the signal on the way to a recording application or a playback device. Plugins never run there: a crash in
+`audiodg.exe` cuts off all sound of the computer. The DLL only hands each packet to the program and returns
+its answer one packet later. The project uses the Windows SDK, its own host and its own file format. It has no
+build or runtime dependency on Equalizer APO.
+
+**Parts.** `DirectRoutes` belongs to `AppController` and works without a window. A `DirectRoute` has its own
+`EffectRack` and `CaptureHost`; `DirectPage` only shows them. The chains are in `apo-drafts.json`, written
+atomically with a backup. Plugins are loaded for enabled devices only, one at a time. Until all have been
+tried, the host answers with silence. The safe start after a crash covers these chains too. A chain copied from a
+profile gets IDs of its own, so leaving out the suspect concerns that chain only. Mute needs no plugin: it also works while none may be loaded.
+
+**Connection.** `LockForProcess` creates the session, because Windows also initialises instances that it never
+uses. It consists of a block of shared memory and an event in the `Global\` namespace; `audiodg.exe` runs as
+LocalService in session 0. Only LocalService and the user who enabled the device can open them. The program checks
+that LocalService owns the block before it uses it. A mutex admits one host. The host looks for a session every
+200 ms for unused slots. Two names per device let a new stream start before the old one is released.
+Both receive the microphone mute state. The standby stream gets silence until the old stream ends or
+stops sending requests for 100 ms. A third overlapping capture is silent if no slot is available.
+The header holds the protocol version, size, endpoint ID and format; both sides keep their own copy of what they
+rely on. `APOProcess` writes a packet, sets the event and never waits.
+
+**Delay.** Windows guarantees that a packet is not longer than the negotiated maximum, but not that its length
+stays the same, while the latency of an APO must be constant. `CaptureBridge` therefore keeps a delay line of
+exactly one maximum packet: 10 ms on the devices tested. This is the shortest constant delay that always works,
+because an answer arrives one call later and the next packet can have the maximum length. Plugins add their own latency.
+
+| Situation | Output |
+|---|---|
+| Raw mode, an unsupported format or a device that is not enabled | The input, unchanged and without delay |
+| Assigned and supported, but no session can be created | Capture stays silent; playback passes through |
+| Answers in time | The processed signal, one maximum packet later |
+| A late or non-finite answer | Silence in place of that packet |
+| A new stream | Silence until the program answers, for at most a second |
+| The program is closed | The unprocessed signal fades in at once unless muted |
+| Microphone muted by the user | Silence, also after the program has ended, until it returns or a new stream begins |
+| The program has crashed or hangs | Silence for a second, then the unprocessed signal unless muted |
+| The program comes back | Its first answer fades the unprocessed signal out again |
+
+Supported are mono and stereo, 8 to 192 kHz, up to 1024 frames per packet.
+
+**Memory.** `APOProcess` must not touch paged memory. `LockForProcess` locks the instance, the shared block and
+the whole image of the DLL with `VirtualLock`, `UnlockForProcess` releases them. Windows does not count locks, so an
+instance has its pages to itself and all instances share one counted lock for the image. If Windows refuses, so
+does `LockForProcess`. The DLL never raises the limits of a process that is not ours.
+
+**Enabling** (`CaptureSetup`). The program starts itself with `--capture-setup` and administrator rights for this
+one step, after the user has agreed. It
+
+1. writes the DLL, an embedded resource, to `%ProgramFiles%\VST Connector` and registers it;
+2. notes in `HKLM\SOFTWARE\VST Connector Capture` who enabled the device and what will be added;
+3. adds the DLL as the endpoint effect of the device, but only to an empty place;
+4. disables and enables the device, because Windows reads its effects only when it appears.
+
+An effect of the old kind in place 1 would be ignored as soon as a new place is in use. It is therefore entered as the
+stream effect too, where it goes on working. Removal deletes exactly the values that were added and still
+unchanged, a key that did not exist before, the registration and the DLL. Windows Audio may keep the file open;
+then it is deleted at the next restart.
+
+Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
+from the contents of the DLL: an update is a new class, and two versions can serve two devices side by side.
+
+**Recovery.** The notes say what the user wants, place 7 says what Windows does. If only the notes are left, Windows or a
+driver has reset the device: the program reports it once and offers to enable all such devices again with one
+request for rights. If only our effect is left, it can still be removed. Notes go last, so a refused removal can be
+repeated. A device that is enabled for this user but has no saved chain gets an empty one, so that it never works
+unseen. **Settings → Disable on all devices** also covers absent devices and other users. One device that fails does
+not stop the others.
+
+The second instance may wait for the user's answer without limit. The waiting thread therefore owns copies only and is
+detached: the program can end meanwhile, and the second instance finishes its work alone.
+
+The page offers no enabling, and explains why, if the place is taken, if the user has turned the enhancements of the device
+off or if Windows accepts signed effects only.
+
+**Signature.** By default Windows Audio is a protected process and loads only APOs with a Microsoft signature.
+Ours has none. It works where the registry value `DisableProtectedAudioDG` is 1, which some audio tools set. The
+program reads this value and never changes it. On all other computers the virtual cable remains the way to go.
+
+**Outputs.** The same DLL serves render endpoints. Each endpoint has a separate worker, clock and rack.
+A shared group copies plugin settings and order to the other racks, with independent effect IDs. Muting
+microphones leaves playback alone. `AppController` checks for cable conflicts before starting or switching.
+The load indicator smooths processing time as a percentage of the last packet duration. Latency excludes
+hardware, driver buffers and plugins that do not report their delay.
+
+**Import.** `EqualizerImport` reads device GUIDs and VST2 entries without executing configuration commands.
+Only unambiguous scanned modules can load. Missing plugins stay suspended. Single-program chunks use an
+FXP envelope. Named parameters are matched after loading; a mismatch bypasses the plugin. Import writes
+drafts only and refuses an already enabled endpoint. Slots occupied by legacy post-mix or composite effects
+are left alone. Registration cleanup requires a complete scan of both endpoint trees.
+
+An optional cable installer would require redistribution permission, explicit consent and rollback.
+A custom virtual device would be a separate signed driver project; Microsoft's
+[SysVAD sample](https://github.com/microsoft/Windows-driver-samples/tree/main/audio/sysvad)
+is a starting point for evaluating that option.
 
 ## Decisions
 
@@ -55,4 +173,4 @@ replaced atomically and keep one backup.
 - **Plugins run in the host process.** Separate processes would add latency and complexity. The price
   is that a crashing plugin ends the program; hence the safe start.
 - **Tray icon written for Win32.** Every JUCE window keeps a thread that wakes up with each monitor
-  frame. In the tray the main window is therefore released completely.
+  frame. Hiding to the tray removes the native window from the desktop and keeps the view in memory.

@@ -1,4 +1,8 @@
+#include "CaptureTest.h"
+#include "apo/CaptureHost.h"
+#include "TestSupport.h"
 #include "audio/AudioEngine.h"
+#include "effects/PlainEffect.h"
 
 #include <cmath>
 #include <numbers>
@@ -10,16 +14,9 @@ namespace
 constexpr auto rateHz = 48000.0;
 
 /** A processor that counts its calls and adds a tail, without any plugin format involved. */
-class CountingProcessor final : public juce::AudioProcessor
+class CountingProcessor final : public PlainEffect
 {
 public:
-    CountingProcessor()
-        : AudioProcessor (BusesProperties()
-                              .withInput ("In", juce::AudioChannelSet::stereo())
-                              .withOutput ("Out", juce::AudioChannelSet::stereo()))
-    {
-    }
-
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
         ++calls;
@@ -35,22 +32,6 @@ public:
 
         busy = false;
     }
-
-    const juce::String getName() const override { return "Counter"; }
-    void prepareToPlay (double, int) override {}
-    void releaseResources() override {}
-    double getTailLengthSeconds() const override { return 0.0; }
-    bool acceptsMidi() const override { return false; }
-    bool producesMidi() const override { return false; }
-    bool hasEditor() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
-    void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock&) override {}
-    void setStateInformation (const void*, int) override {}
 
     std::atomic<int> calls { 0 };
     std::atomic<bool> busy { false };
@@ -168,6 +149,7 @@ public:
         testBypass();
         testListening();
         testEditing();
+        testCaptureHost();
         testBufferSizes();
     }
 
@@ -495,6 +477,69 @@ private:
         quiet.process (buffer);
         expectLessThan (buffer.getSample (0, 0), 0.05f);
         expectEquals (buffer.getSample (0, 479), 1.0f);
+    }
+
+    void testCaptureHost()
+    {
+        beginTest ("A capture host that stops while an effect works gives the microphone back at once, without its last reply");
+        const auto prefix = "Local\\VstcTest-" + juce::Uuid().toString() + "-";
+        apo::SessionPlace place;
+        (prefix + captureTest::microphone).copyToUTF16 (place.name, sizeof (place.name));
+        apo::CaptureSession session;
+        expectEquals (session.open (place, captureTest::microphone, captureTest::format), S_OK);
+        if (session.exchange() == nullptr)
+            return;
+
+        CountingProcessor slow;
+        slow.blockMs = 100;
+        CaptureHost host (prefix), second (prefix);
+        host.editChain ([&] (EffectChain& chain) { chain.setEffects ({ &slow }); });
+        host.setHeld (true);
+        host.start (captureTest::microphone);
+        expect (test::pumpUntil ([&] { return host.link() == CaptureHost::Link::connected; }, 5000));
+
+        apo::CaptureBridge capture (*session.exchange(), captureTest::format, session.requestEvent());
+        std::vector<float> samples (captureTest::format.maxFrames * 2);
+        const auto send = [&]
+        {
+            std::fill (samples.begin(), samples.end(), 0.5f);
+            APO_CONNECTION_PROPERTY buffer { reinterpret_cast<UINT_PTR> (samples.data()), captureTest::format.maxFrames, BUFFER_VALID, 0 };
+            capture.process (buffer, buffer);
+            return buffer.u32BufferFlags == BUFFER_SILENT
+                && std::all_of (samples.begin(), samples.end(), [] (float x) { return x == 0.0f; });
+        };
+        const auto answered = [&] { return session.exchange()->state.load() == apo::Exchange::State::output; };
+
+        for (int i = 0; i < 200; ++i) // twice the patience of the client
+        {
+            expect (send());
+            expect (test::pumpUntil (answered, 5000));
+        }
+        expectEquals (slow.calls.load(), 0, "an incomplete chain is not heard, and neither is the microphone");
+
+        second.start (captureTest::microphone);
+        test::pumpMessages (300);
+        expect (second.link() == CaptureHost::Link::waiting, "one host at a time");
+        expect (second.stop());
+
+        host.setHeld (false);
+        send();
+        expect (test::pumpUntil ([&] { return slow.calls == 1; }, 5000));
+        expect (host.stop());
+        expectEquals (slow.calls.load(), 1);
+        send();
+        expect (samples.front() < 0.01f, "a smooth start");
+        expectWithinAbsoluteError (samples.back(), 0.5f, 1.0e-4f);
+        expect (session.exchange()->state.load() == apo::Exchange::State::input);
+        expectEquals (static_cast<int> (session.exchange()->lost.load()), 0, "leaving is not a loss");
+
+        beginTest ("The next host takes over a running stream and its open request");
+        second.start (captureTest::microphone);
+        expect (test::pumpUntil ([&] { return second.link() == CaptureHost::Link::connected; }, 5000));
+        send();
+        expect (test::pumpUntil ([&] { return second.processedPackets() > 0 || (answered() && (send(), false)); }, 5000));
+        session.close();
+        expect (test::pumpUntil ([&] { return second.link() == CaptureHost::Link::waiting; }, 5000));
     }
 
     void testBufferSizes()

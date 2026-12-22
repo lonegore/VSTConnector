@@ -77,6 +77,7 @@ bool parse (const juce::String& text, Settings& settings)
     settings.trayHintShown = json["trayHintShown"];
     settings.windowState = json["windowState"].toString();
     settings.panelArrangement = json["panelArrangement"].toString();
+    settings.directPanelArrangement = json["directPanelArrangement"].toString();
     settings.folders.clear();
 
     if (const auto* folders = json["folders"].getArray())
@@ -166,5 +167,6 @@ juce::Result Settings::save (const juce::File& file) const
     json->setProperty ("trayHintShown", trayHintShown);
     json->setProperty ("windowState", windowState);
     json->setProperty ("panelArrangement", panelArrangement);
+    json->setProperty ("directPanelArrangement", directPanelArrangement);
     return writeFileAtomically (file, juce::JSON::toString (owner));
 }

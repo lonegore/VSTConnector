@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.1.0 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.2.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VST Connector builds for Windows x64 only.")
@@ -24,14 +24,38 @@ option(VSTC_BUILD_BENCH "Build the audio layer comparison tool" OFF)
 
 include(cmake/Dependencies.cmake)
 
+# --- The effect that Windows Audio loads for a cable-free microphone --------------------------------
+function(vstc_add_capture_apo target route)
+    add_library(${target} MODULE "${VSTConnector_SOURCE_DIR}/src/apo/CaptureApo.cpp" "${VSTConnector_SOURCE_DIR}/src/apo/CaptureApo.def"
+                               "${VSTConnector_SOURCE_DIR}/${route}")
+    target_include_directories(${target} PRIVATE "${VSTConnector_SOURCE_DIR}/src")
+    target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(${target} PRIVATE audiobaseprocessingobject audiomediatypecrt ole32 uuid advapi32)
+    # Windows Audio does not load a component with an embedded manifest in its protected process.
+    target_link_options(${target} PRIVATE /NODEFAULTLIB:atls.lib /MANIFEST:NO)
+    vstc_enable_warnings(${target})
+endfunction()
+
+vstc_add_capture_apo(VstcCaptureApo src/apo/CaptureRoute.cpp)
+set(capture_apo "${CMAKE_CURRENT_BINARY_DIR}/apo/VstcCaptureApo.dll")
+set_target_properties(VstcCaptureApo PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/apo" PREFIX "")
+
 # Compile JUCE once for both the application and the tests.
 add_library(vstc_core STATIC)
+vstc_use_native_chooser_without_keystrokes(vstc_core)
+# Vst3Factory.cpp extends JUCE's module in the same translation unit, sharing its DLL cache.
+set_source_files_properties("${juce_SOURCE_DIR}/modules/juce_audio_processors/juce_audio_processors.cpp"
+    PROPERTIES HEADER_FILE_ONLY TRUE)
 
 target_sources(vstc_core PRIVATE
+    src/apo/CaptureHost.cpp
     src/app/AppController.cpp
     src/app/AppPaths.cpp
     src/app/AudioController.cpp
+    src/app/CaptureSetup.cpp
+    src/app/DirectRoutes.cpp
     src/app/Log.cpp
+    src/app/Sha256.cpp
     src/app/StartupEntry.cpp
     src/app/Strings.cpp
     src/app/Updates.cpp
@@ -47,14 +71,19 @@ target_sources(vstc_core PRIVATE
     src/plugins/PluginHost.cpp
     src/plugins/PluginScanner.cpp
     src/plugins/ScanProcess.cpp
+    src/plugins/Vst3Factory.cpp
     src/state/AtomicFile.cpp
+    src/state/DirectDrafts.cpp
+    src/state/EqualizerImport.cpp
     src/state/LightHostImport.cpp
     src/state/ProfileStore.cpp
     src/state/SessionGuard.cpp
     src/state/Settings.cpp
     src/ui/CatalogPanel.cpp
     src/ui/ChainPanel.cpp
+    src/ui/NoticeBox.cpp
     src/ui/DevicePanels.cpp
+    src/ui/DirectPage.cpp
     src/ui/DropDown.cpp
     src/ui/EditorWindow.cpp
     src/ui/FoldersSheet.cpp
@@ -100,6 +129,8 @@ target_link_libraries(vstc_core
         juce::juce_recommended_config_flags
         avrt
         bcrypt
+        cfgmgr32
+        ntdll
         version
         winhttp
         ole32
@@ -118,7 +149,12 @@ get_target_property(app_generated VSTConnector JUCE_GENERATED_SOURCES_DIRECTORY)
 get_target_property(app_info VSTConnector JUCE_INFO_FILE)
 add_custom_command(OUTPUT "${app_generated}/VSTConnector_resources.rc" APPEND DEPENDS "${app_info}")
 
-target_sources(VSTConnector PRIVATE src/Main.cpp src/resources/Icons.rc)
+# The program carries the effect with it and stays a single file.
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" CONTENT "CAPTURE_APO RCDATA \"${capture_apo}\"\n" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" PROPERTIES OBJECT_DEPENDS "${capture_apo}")
+add_dependencies(VSTConnector VstcCaptureApo)
+
+target_sources(VSTConnector PRIVATE src/Main.cpp src/resources/Icons.rc "${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc")
 target_include_directories(VSTConnector PRIVATE src/resources)
 target_link_libraries(VSTConnector PRIVATE vstc_core juce::juce_recommended_lto_flags)
 vstc_enable_warnings(VSTConnector)
@@ -136,8 +172,10 @@ endif()
 install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
 install(FILES README.md README.ru.md LICENSE DESTINATION . COMPONENT app)
 install(FILES docs/ARCHITECTURE.md docs/TESTING.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
+install(FILES docs/icon.png docs/download-en.png docs/download-ru.png DESTINATION docs COMPONENT app)
 foreach(lang IN ITEMS en ru)
     install(FILES docs/screenshots/main-${lang}.png docs/screenshots/folders-${lang}.png
+                  docs/screenshots/direct-${lang}.png
                   docs/screenshots/import-${lang}.png docs/screenshots/settings-${lang}.png
             DESTINATION docs/screenshots COMPONENT app)
 endforeach()

@@ -1,4 +1,5 @@
 #include "TestSupport.h"
+#include "Studio.h"
 #include "app/AppController.h"
 #include "app/Strings.h"
 #include "ui/FoldersSheet.h"
@@ -22,10 +23,20 @@ public:
     {
         const test::TemporaryFolder folder;
         theme::LookAndFeel lookAndFeel;
-        prepareData (folder.path);
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+        test::Studio::run (folder.path, [&] (const test::Studio& studio, const AppController::Options& options)
+        {
+            prepareData (folder.path, studio);
+            verifyWindow (options);
+        });
+        verifyDropDown();
+        verifyMeter();
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    }
 
-        const AppController::Options options { { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH) };
+private:
+    void verifyWindow (const AppController::Options& options)
+    {
         AppController controller (options);
         controller.launch();
         test::pumpUntil ([&] { return controller.loadingEffect().isEmpty(); }, 10000);
@@ -38,21 +49,21 @@ public:
             verifySizes (controller, view);
             verifyHeader (window);
             verifyStatusBar (view);
+            view.showDirectPage (true);
+            verifyStatusBar (view);
+            view.showDirectPage (false);
             verifyKeyboard (controller, view);
             verifyMovingRows (controller, view);
             verifyMovingPanels (controller, view);
             verifyDetails (controller);
         }
-        verifyDropDown();
-        verifyMeter();
-        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        verifyDraftRestore (controller);
     }
 
-private:
-    static constexpr const char* effectNames[] = { "Air", "Echo Remover", "Clarity", "Northwind Comp 2", "Test Gain", "Northwind Tone 3",
-                                                   "Northwind De-Esser", "Equaliser with an unusually long name 1969", "Tape Colour", "Test Gain" };
+    static constexpr const char* effectNames[] = { "Air", "Echo Remover", "Clarity", "Voice Comp", "Noise Gate", "Tone EQ",
+                                                   "De-Esser", "Studio Limiter", "Tape Colour", "Test Gain" };
 
-    void prepareData (const juce::File& root)
+    void prepareData (const juce::File& root, const test::Studio& studio)
     {
         beginTest ("The window works with a full chain and catalogue");
         PluginHost host;
@@ -64,27 +75,33 @@ private:
         Profile profile;
         profile.name = "Voice chat";
 
+        juce::StringArray names;
         for (int index = 0; index < juce::numElementsInArray (effectNames); ++index)
         {
             EffectRecord effect;
             // A VST3 file is found by the name of its class, so only the VST2 effect can be renamed.
-            effect.plugin = *found[index == 4 || index == 9 ? 1 : 0];
+            effect.plugin = *found[index == 9 ? 1 : 0];
 
-            if (index != 4 && index != 9)
+            if (index != 9)
                 effect.plugin.name = effectNames[index];
 
+            expect (names.addIfNotAlreadyThere (effect.plugin.name, true), effect.plugin.name);
             effect.bypassed = index == 8;
             profile.effects.push_back (std::move (effect));
         }
 
         const auto data = root.getChildFile ("data");
         expect (ProfileStore (data.getChildFile ("profiles")).save (profile).wasOk());
+        Profile music;
+        music.name = "Music";
+        music.effects = { profile.effects[0], profile.effects[8], profile.effects[9] };
+        expect (ProfileStore (data.getChildFile ("profiles")).save (music).wasOk());
 
         auto settings = Settings::defaults();
         settings.activeProfileId = profile.id;
-        settings.input = { "missing-in", "Test Microphone (Studio USB 2000)" };
-        settings.output = { "missing-out", "Line 1 (Test Audio Cable)" };
-        settings.monitor = { "missing-phones", "Headphones (Studio USB 2000)" };
+        settings.input = { studio.mic.id, studio.mic.name };
+        settings.output = { studio.cable.id, studio.cable.name };
+        settings.monitor = { studio.phones.id, studio.phones.name };
         settings.folders = { { "C:\\Program Files\\Common Files\\VST3" }, { "C:\\Program Files\\VstPlugins" }, { "D:\\Audio\\Effects", false } };
         expect (settings.save (data.getChildFile ("settings.json")).wasOk());
 
@@ -96,22 +113,21 @@ private:
             plugin.manufacturerName = vendor;
             plugin.pluginFormatName = format;
             plugin.version = "1.0";
-            plugin.fileOrIdentifier = "C:\\Plugins\\" + vendor + "\\" + effect + format;
+            plugin.fileOrIdentifier = "C:\\Plugins\\" + vendor + "\\" + effect + (format == "VST" ? ".dll" : ".vst3");
             catalog.put ({ { plugin.fileOrIdentifier, format, {} }, ScanOutcome::ok, { plugin } });
         };
 
-        for (const auto* vendor : { "Acme", "Blue Hill", "Contoso", "Fabrikam", "Tailspin", "Wingtip", "" })
-            for (const auto* effect : { "One", "Two", "Three" })
-                add (vendor, effect, "VST3");
+        for (const juce::String vendor : { "Acme", "Blue Hill", "Contoso", "Fabrikam", "Tailspin", "Wingtip", "Zenith" })
+            for (const auto* effect : { "Chorus", "Filter", "Delay", "Room" })
+                add (vendor, vendor + " " + effect, "VST3");
 
-        for (const auto* effect : { "Northwind Comp 2", "Northwind Tone 3", "Northwind De-Esser" })
+        for (const auto* effect : { "Bus Comp", "Dynamic EQ", "Stereo Width" })
             add ("Northwind", effect, "VST");
 
-        for (const auto* effect : { "Comp 3", "Tone 4 with quite a long descriptive name" })
+        for (const auto* effect : { "Plate Reverb", "Transient Shaper" })
             add ("Northwind", effect, "VST3");
 
-        catalog.put ({ { "C:\\Plugins\\Broken effect.dll", "VST", {} }, ScanOutcome::crashed, {} });
-        catalog.put ({ { "C:\\Plugins\\Old effect.dll", "VST", {} }, ScanOutcome::wrongArchitecture, {} });
+        catalog.put ({ { found[1]->fileOrIdentifier, found[1]->pluginFormatName, {} }, ScanOutcome::ok, { *found[1] } });
         expect (catalog.save (data.getChildFile ("cache").getChildFile ("plugins.xml")).wasOk());
     }
 
@@ -170,9 +186,427 @@ private:
         {
             controller.setLanguage (language);
             view.refresh();
+            const auto& settings = controller.appSettings();
+            expect (controller.endpoints().find (settings.input.id, EndpointDirection::capture) != nullptr);
+            expect (controller.endpoints().find (settings.output.id, EndpointDirection::render) != nullptr);
+            expect (controller.endpoints().find (settings.monitor.id, EndpointDirection::render) != nullptr);
+            expect (! controller.notice().has_value());
             snapshot (view, juce::String ("main-") + code);
             expectTextsFit (view, code);
+            verifyDirectPage (controller, view, code);
         }
+    }
+
+    void verifyDirectPage (AppController& controller, MainView& view, const juce::String& code)
+    {
+        const auto input = controller.appSettings().input;
+        const auto output = controller.appSettings().output;
+        const auto profile = controller.activeProfileId();
+        auto* direct = findButton (view, tr (Text::directTab));
+        auto* cable = findButton (view, tr (Text::cableTab));
+        expect (direct && cable);
+        if (! direct || ! cable)
+            return;
+
+        expect (direct->getParentComponent() == &view && direct->getY() >= view.header().getBottom());
+        direct->onClick();
+        expect (direct->getToggleState() && ! cable->getToggleState() && ! view.panels().isVisible());
+        expect (! direct->getButtonText().containsChar (0xb7));
+        auto* menuButton = findButton (view.header(), tr (Text::profilesButton));
+        expect (menuButton && menuButton->isVisible());
+        expect (findButton (view, tr (Text::importApo)) == nullptr);
+        DropDown* headerProfile = nullptr;
+        for (auto* child : view.header().getChildren())
+            if (auto* box = dynamic_cast<DropDown*> (child))
+                headerProfile = box;
+        expect (headerProfile && headerProfile->isVisible() && headerProfile->getText() == "Voice chat");
+        auto* add = findButton (view, tr (Text::addOutput));
+        expect (add != nullptr);
+        if (add)
+        {
+            const auto menu = view.profileCommands();
+            juce::StringArray commands;
+            for (juce::PopupMenu::MenuItemIterator item (menu); item.next();)
+                if (item.getItem().isEnabled)
+                    commands.add (item.getItem().text);
+            for (const auto command : { Text::newProfile, Text::save, Text::saveProfileAs, Text::renameProfile, Text::deleteProfile,
+                                        Text::importLightHost, Text::importApo })
+                expect (commands.contains (tr (command)), tr (command));
+            add->onClick();
+            if (const auto* phones = controller.endpoints().find (controller.appSettings().monitor.id, EndpointDirection::render))
+                controller.directRoutes().all().back()->chooseDevice (*phones);
+            view.refresh();
+            juce::Array<DropDown*> profiles;
+            juce::Array<IconButton*> folds, remove, retry;
+            const auto collect = [&] (auto& self, juce::Component& parent) -> void
+            {
+                for (auto* child : parent.getChildren())
+                {
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::profile))
+                        profiles.add (box);
+                    if (auto* button = dynamic_cast<IconButton*> (child))
+                    {
+                        if (button->getTitle() == tr (Text::foldGroup))
+                            folds.add (button);
+                        if (button->getTitle() == tr (Text::directRefresh))
+                            retry.add (button);
+                        if (button->getTitle().startsWith (tr (Text::remove)))
+                            remove.add (button);
+                    }
+                    self (self, *child);
+                }
+            };
+            collect (collect, *add->getParentComponent());
+            expect (retry.size() == 2 && retry[0]->isEnabled() && retry[1]->isEnabled(), "Both devices are connected");
+            expect (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2);
+            if (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2)
+            {
+                if (headerProfile)
+                {
+                    expect (headerProfile->getSelectedItemIndex() == 0 && headerProfile->getText() == tr (Text::noProfile));
+                    headerProfile->setText ("Voice chat", juce::sendNotificationSync);
+                    expect (profiles[1]->getText() == "Voice chat");
+                    auto& device = *controller.directRoutes().all().back();
+                    const auto firstId = device.chain()[0].record.id;
+                    profiles[1]->setSelectedItemIndex (0, juce::sendNotificationSync);
+                    expect (headerProfile->getText() == tr (Text::noProfile) && device.sourceProfile().isEmpty());
+                    expect (device.chain().size() == 10 && device.chain()[0].record.id == firstId);
+                    expect (profiles[0]->getText() == "Voice chat" && controller.activeProfileId() == profile);
+                    expect (controller.directRoutes().save());
+                    std::vector<DirectDraft> drafts;
+                    expect (DirectDrafts::load (controller.paths().directDrafts(), drafts) == DirectDrafts::Status::loaded);
+                    expect (drafts.size() == 2 && drafts.back().sourceProfile.isEmpty() && drafts.back().effects.size() == 10);
+                    profiles[1]->setText ("Voice chat", juce::sendNotificationSync);
+                    headerProfile->setSelectedItemIndex (0, juce::sendNotificationSync);
+                    expect (profiles[1]->getText() == tr (Text::noProfile) && device.chain().size() == 10);
+                    headerProfile->setText ("Voice chat", juce::sendNotificationSync);
+                    verifyDeviceProfiles (controller, view, *add->findParentComponentOfClass<DirectPage>());
+                }
+                profiles[1]->setText ("Music", juce::sendNotificationSync);
+                expect (headerProfile && headerProfile->getText() == "Music" && controller.activeProfileId() == profile);
+                expect (profiles[0]->getText() == "Voice chat" && profiles[1]->getText() == "Music");
+                expect (profiles[0]->getParentComponent()->getHeight() > profiles[1]->getParentComponent()->getHeight());
+                verifyDraftChain (controller, view, *profiles[0]->getParentComponent(), *profiles[1]->getParentComponent());
+                expect (headerProfile && headerProfile->getText() == "Voice chat");
+                folds[1]->onClick();
+                expect (folds[1]->getTitle() == tr (Text::unfoldGroup));
+                profiles[0]->findParentComponentOfClass<juce::Viewport>()->setViewPosition (0, 0);
+                auto& routes = controller.directRoutes();
+                for (const auto& route : routes.all())
+                    expect (! route->setupProblem().has_value(), route->device().label);
+                const auto& mic = *routes.all().front();
+                routes.setEnabled (mic, true);
+                expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && mic.link() == CaptureHost::Link::connected
+                                                      && mic.loadingEffect().isEmpty() && mic.chain().namesNotLoaded().empty(); }, 5000));
+                expect (! controller.notice().has_value());
+                view.refresh();
+                snapshot (view, "direct-" + code);
+                expectTextsFit (view, "direct");
+                routes.setEnabled (mic, false);
+                expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && ! mic.isEnabled(); }, 5000));
+                folds[0]->onClick();
+                folds[1]->onClick();
+                view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+                snapshot (view, "direct-small-" + code);
+                expectTextsFit (view, "direct-small");
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                verifyDeviceOrder (controller, view, *profiles[0]->getParentComponent(), *profiles[1]->getParentComponent());
+                folds[0]->onClick();
+                juce::Component::SafePointer<IconButton> removed (remove[1]);
+                remove[1]->triggerClick();
+                test::pumpMessages (100);
+                expect (removed == nullptr);
+            }
+        }
+        cable->onClick();
+        expect (headerProfile && headerProfile->getText() == "Voice chat");
+        expect (headerProfile && headerProfile->getNumItems() == static_cast<int> (controller.profiles().size()));
+        expect (! direct->getToggleState() && cable->getToggleState() && view.panels().isVisible());
+        expect (input == controller.appSettings().input && output == controller.appSettings().output);
+        expect (profile == controller.activeProfileId() && controller.chain().size() == 10);
+    }
+
+    void verifyDeviceProfiles (AppController& controller, MainView& view, DirectPage& page)
+    {
+        beginTest ("Profile commands use the selected device and preserve the cable chain");
+        auto* route = page.selectedRoute();
+        if (! route || route->chain().size() == 0)
+            return expect (false, "missing device chain");
+        const auto cable = controller.activeProfileId();
+        const auto effect = route->chain()[0].record.id;
+        const auto choose = [&] (Text command)
+        {
+            const auto menu = view.profileCommands();
+            for (juce::PopupMenu::MenuItemIterator entry (menu); entry.next();)
+                if (const auto& item = entry.getItem(); item.text == tr (command) && item.isEnabled && item.action)
+                {
+                    item.action();
+                    return;
+                }
+            expect (false, tr (command));
+        };
+        const auto accept = [&] (Text button)
+        {
+            if (auto* found = findButton (view, tr (button)))
+                found->onClick();
+            else
+                expect (false, tr (button));
+            test::pumpMessages (40);
+        };
+        expect (route->sourceProfile() == cable);
+        route->setBypassed (effect, true);
+        expect (view.keyPressed (juce::KeyPress ('s', juce::ModifierKeys::ctrlModifier, 0)));
+        for (auto* child : view.getChildren())
+            if (auto* sheet = dynamic_cast<NameSheet*> (child))
+            {
+                expectTextsFit (*sheet, "copy cable profile");
+                snapshot (*sheet, currentLanguage() == Language::russian ? "profile-copy-ru" : "profile-copy-en");
+            }
+        accept (Text::cancel);
+        expect (route->sourceProfile() == cable && route->chain()[0].record.bypassed && ! controller.chain()[0].record.bypassed);
+        choose (Text::save);
+        accept (Text::save);
+        const auto copy = route->sourceProfile();
+        expect (copy.isNotEmpty() && copy != cable && route->chain()[0].record.id == effect);
+        if (copy == cable || copy.isEmpty())
+            return;
+        const ProfileStore store (controller.paths().profiles());
+        Profile saved;
+        juce::String warning;
+        expect (store.load (copy, saved, warning).wasOk() && saved.effects.size() == 10
+                && saved.effects[0].bypassed && saved.effects[0].id != effect);
+        choose (Text::renameProfile);
+        for (auto* child : view.getChildren())
+            if (auto* sheet = dynamic_cast<NameSheet*> (child))
+                for (auto* field : sheet->getChildren())
+                    if (auto* editor = dynamic_cast<juce::TextEditor*> (field))
+                        editor->setText ("Output chain", false);
+        accept (Text::rename);
+        route->setBypassed (effect, false);
+        choose (Text::save);
+        expect (store.load (copy, saved, warning).wasOk() && saved.name == "Output chain"
+                && saved.effects.size() == 10 && ! saved.effects[0].bypassed);
+        choose (Text::deleteProfile);
+        accept (Text::remove);
+        expect (route->sourceProfile().isEmpty() && route->chain().size() == 10 && route->chain()[0].record.id == effect);
+        choose (Text::importLightHost);
+        const auto file = makeImportFile();
+        for (auto* child : view.getChildren())
+            if (auto* sheet = dynamic_cast<ImportSheet*> (child))
+                sheet->open (file);
+        accept (Text::importCreate);
+        file.deleteFile();
+        expect (route->sourceProfile().isEmpty() && route->chain().size() == 10);
+        expect (controller.profiles().size() == 3 && controller.activeProfileId() == cable);
+        for (const auto& entry : controller.profiles())
+            if (entry.name != "Music" && entry.id != cable)
+            {
+                controller.deleteProfile (entry.id);
+                break;
+            }
+        choose (Text::newProfile);
+        accept (Text::create);
+        expect (route->sourceProfile().isNotEmpty() && route->chain().size() == 0);
+        if (route->sourceProfile().isNotEmpty() && route->sourceProfile() != cable)
+            controller.deleteProfile (route->sourceProfile());
+        expect (controller.activeProfileId() == cable && ! controller.chain()[0].record.bypassed);
+        view.refresh();
+    }
+
+    void verifyLiftedRow (juce::Component& row)
+    {
+        auto* panel = row.findParentComponentOfClass<GroupPanel>();
+        if (panel)
+            for (auto* child : panel->getChildren())
+                if (auto* lifted = dynamic_cast<LiftedRow*> (child))
+                {
+                    const auto area = lifted->getLocalBounds().withSizeKeepingCentre (row.getWidth(), row.getHeight());
+                    const auto image = lifted->createComponentSnapshot (lifted->getLocalBounds());
+                    for (int x = 0; x < 2; ++x)
+                        expect (image.getPixelAt (area.getX() + x, area.getY() + 16) == theme::accent, "keep both pixels of the stripe");
+                    expect (image.getPixelAt (area.getRight() - 1, area.getY() + 16) == theme::selectedRow, "no border");
+                    expect (image.getPixelAt (area.getX() - 2, area.getY() + 16).getAlpha() > 0, "shadow outside the row");
+                    return;
+                }
+        expect (false, "missing lifted row");
+    }
+
+    void verifyDeviceOrder (AppController& controller, MainView& view, juce::Component& first, juce::Component& second)
+    {
+        beginTest ("Device rows move as a unit and keep the selected chain");
+        auto& page = *first.findParentComponentOfClass<DirectPage>();
+        auto& routes = controller.directRoutes();
+        const auto* input = routes.all().front().get();
+        const auto* output = routes.all().back().get();
+        expectEquals (first.getHeight(), ChainPanel::rowHeight);
+        expectEquals (second.getY(), first.getBottom());
+        const auto row = first.createComponentSnapshot (first.getLocalBounds());
+        expect (row.getPixelAt (1, 16) == theme::panel, "unselected device has the same background as an effect");
+        expect (row.getPixelAt (1, first.getHeight() - 1) == theme::separator);
+        const auto pullUp = [&]
+        {
+            sendMouse (second, &juce::Component::mouseDown, 20, 20);
+            sendMouse (second, &juce::Component::mouseDrag, 20 - second.getY(), 20);
+            expect (first.getY() > second.getY() && routes.all().front().get() == input);
+        };
+        pullUp();
+        verifyLiftedRow (second);
+        snapshot (view, "device-dragging");
+        expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+        expect (second.getAlpha() == 1.0f);
+        sendMouse (second, &juce::Component::mouseUp, 20, 20);
+        expect (first.getY() == 0 && routes.all().front().get() == input);
+        pullUp();
+        sendMouse (second, &juce::Component::mouseUp, 20, 20);
+        expect (routes.all().front().get() == output && page.selectedRoute() == output);
+        expect (routes.save());
+        std::vector<DirectDraft> saved;
+        expect (DirectDrafts::load (controller.paths().directDrafts(), saved) == DirectDrafts::Status::loaded);
+        expect (saved.size() == 2 && saved[0].device == controller.appSettings().monitor && saved[1].device == controller.appSettings().input);
+        sendMouse (second, &juce::Component::mouseDown, 20, 20);
+        sendMouse (second, &juce::Component::mouseDrag, 200, 20);
+        sendMouse (second, &juce::Component::mouseUp, 20, 20);
+        expect (routes.all().front().get() == input && second.getY() > first.getY());
+    }
+
+    void verifyDraftChain (AppController& controller, MainView& view, juce::Component& first, juce::Component& second)
+    {
+        beginTest ("Device drafts use the same chain controls without editing each other or the live profile");
+        juce::ListBox *input = nullptr, *output = nullptr;
+        findChainList (first, input);
+        findChainList (second, output);
+        expect (input && output);
+        if (! input || ! output)
+            return;
+
+        auto& draft = dynamic_cast<ChainController&> (second);
+        const auto& chain = draft.chain();
+        const auto& other = dynamic_cast<ChainController&> (first).chain();
+        const auto original = chain[0].record.id, live = controller.chain()[0].record.id, neighbour = other[0].record.id;
+        expect (original != live && original != neighbour && live != neighbour, "three chains with the same effect");
+        expectEquals (chain.size(), 3);
+        expect (! chain[0].isLoaded());
+        auto* row = output->getComponentForRowNumber (0);
+        expect (row != nullptr);
+        if (! row)
+            return;
+        sendMouse (*row, &juce::Component::mouseDown, 20, 20);
+        sendMouse (*row, &juce::Component::mouseDrag, 20 + ChainPanel::rowHeight, 20);
+        expectEquals (chain.indexOf (original), 0);
+        sendMouse (*row, &juce::Component::mouseUp, 20 + ChainPanel::rowHeight, 20);
+        expectEquals (chain.indexOf (original), 1);
+        expectEquals (output->getSelectedRow(), 1);
+        output->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+        draft.setAllBypassed (true);
+        findButton (view, tr (Text::cableTab))->onClick();
+        findButton (view, tr (Text::directTab))->onClick();
+        view.refresh();
+        expect (chain.isAllBypassed() && chain[1].record.bypassed && chain[1].record.id == original);
+        expect (! controller.chain().isAllBypassed() && ! controller.chain()[0].record.bypassed && controller.chain()[0].record.id == live);
+        expect (other[0].record.id == neighbour && ! other[0].record.bypassed && ! other.isAllBypassed());
+        draft.setAllBypassed (false);
+        auto& target = dynamic_cast<ChainPanel&> (*output->getParentComponent());
+        auto plugin = chain[0].record.plugin;
+        plugin.name = "Dropped";
+        target.itemDropped ({ ChainPanel::describePlugin (plugin), &view, { 100, output->getY() + 2 * ChainPanel::rowHeight } });
+        expect (chain.size() == 4 && chain[2].record.plugin.name == plugin.name && ! chain[2].isLoaded());
+        output->selectRow (2);
+        output->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+        expectEquals (chain.size(), 3);
+        expectEquals (other.size(), 10);
+
+        auto& catalog = first.findParentComponentOfClass<DirectPage>()->catalog();
+        catalog.setExpanded ("Northwind", true);
+        catalog.onAdd (plugin);
+        expect (chain.size() == 4 && output->getSelectedRow() == 3 && other.size() == 10);
+        output->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+
+        output->selectRow (2);
+        output->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        expect (chain[2].isLoaded() && chain[2].editorWindow != nullptr);
+        expect (chain[2].processor() != controller.chain()[9].processor() && ! controller.chain()[9].editorWindow);
+        if (chain[2].processor())
+        {
+            const auto& route = *controller.directRoutes().all().back();
+            const ProfileStore store (controller.paths().profiles());
+            Profile music, updated;
+            juce::String warning;
+            expect (store.load (route.sourceProfile(), music, warning).wasOk());
+            chain[2].processor()->getParameters()[0]->setValueNotifyingHost (0.75f);
+            expect (view.keyPressed (juce::KeyPress ('s', juce::ModifierKeys::ctrlModifier, 0)));
+            std::vector<DirectDraft> saved;
+            expect (DirectDrafts::load (controller.paths().directDrafts(), saved) == DirectDrafts::Status::loaded);
+            expect (saved.size() == 2 && saved[1].effects.size() == 3 && saved[1].effects[1].id == original
+                    && saved[1].effects[1].bypassed && ! saved[1].effects[2].state.isEmpty());
+            expect (store.load (route.sourceProfile(), updated, warning).wasOk() && updated.effects.size() == 3
+                    && updated.effects[1].bypassed && updated.effects[2].state == chain[2].record.state);
+            expect (store.save (music).wasOk(), "restore the fixture for the second language");
+            controller.dismissNotice();
+        }
+        draft.removeEffect (juce::String (chain[2].record.id));
+        sendMouse (first, &juce::Component::mouseDown, 20, 20);
+        input->selectRow (1);
+    }
+
+    void verifyDraftRestore (AppController& controller)
+    {
+        beginTest ("Device edits autosave and reopen independently without loading any plugin");
+        const auto file = controller.paths().directDrafts();
+        std::vector<DirectDraft> saved;
+        expect (DirectDrafts::load (file, saved) == DirectDrafts::Status::loaded && saved.size() == 1);
+        expect (saved.size() == 1 && saved[0].effects.size() == 10);
+        if (saved.size() != 1 || saved[0].effects.size() != 10)
+            return;
+        expect (saved[0].device == controller.appSettings().input);
+        const auto id = saved[0].effects[0].id;
+        for (const bool reopen : { false, true })
+        {
+            DirectRoutes routes (controller, {}, {});
+            routes.open (false);
+            DirectPage page (controller, routes);
+            page.setSize (1000, 500);
+            page.refresh (true);
+            juce::ListBox* list = nullptr;
+            findChainList (page, list);
+            expect (list != nullptr);
+            if (! list)
+                return;
+            auto& group = dynamic_cast<ChainController&> (*list->getParentComponent()->getParentComponent());
+            const auto& chain = group.chain();
+            expect (chain.size() == 10 && ! chain[0].isLoaded() && chain.indexOf (id) == (reopen ? 1 : 0));
+            if (reopen)
+            {
+                expect (chain.isAllBypassed() && chain[1].record.bypassed);
+                expect (! chain[9].isLoaded());
+                group.openEditor (chain[9].record.id);
+                expect (chain[9].isLoaded());
+                if (auto* plugin = chain[9].processor())
+                    expectWithinAbsoluteError (plugin->getParameters()[0]->getValue(), 0.75f, 1.0e-4f);
+                continue;
+            }
+            group.moveEffect (id, 1);
+            group.setBypassed (id, true);
+            expect (test::pumpUntil ([&]
+            {
+                return DirectDrafts::load (file, saved) == DirectDrafts::Status::loaded && saved.size() == 1
+                    && saved[0].effects.size() == 10 && saved[0].effects[1].id == id && saved[0].effects[1].bypassed;
+            }, 2500));
+            group.openEditor (chain[9].record.id);
+            expect (chain[9].isLoaded());
+            if (auto* plugin = chain[9].processor())
+                plugin->getParameters()[0]->setValueNotifyingHost (0.75f);
+            group.setAllBypassed (true); // destruction must flush before the debounce expires
+        }
+        expect (file.replaceWithText ("{\"format\":\"vst-connector-apo-drafts\",\"version\":42}"));
+        const auto newer = file.loadFileAsString();
+        {
+            DirectRoutes routes (controller, {}, {});
+            routes.open (false);
+            DirectPage page (controller, routes);
+            page.refresh (true);
+            expect (! findButton (page, tr (Text::addInput))->isEnabled() && ! page.catalog().isEnabled());
+        }
+        expectEquals (file.loadFileAsString(), newer);
     }
 
     void verifySheets (AppController& controller, MainView& view)
@@ -229,6 +663,9 @@ private:
             show (std::make_unique<NameSheet> (Text::newProfile, Text::create, "Name", [] (const juce::String&) {}), "name");
             show (std::make_unique<QuestionSheet> (Text::deleteProfile, tr (Text::deleteProfileQuestion, { "Voice chat" }), Text::remove, [] {}), "delete");
 
+            show (std::make_unique<QuestionSheet> (Text::captureEnable, tr (Text::captureEnableQuestion, { "Microphone (USB Audio Device)" }),
+                                                   Text::captureEnable, [] {}), "enable");
+
             auto import = std::make_unique<ImportSheet> (controller);
             import->open (importFile);
             show (std::move (import), "import");
@@ -259,13 +696,19 @@ private:
     static juce::File makeImportFile()
     {
         const auto file = juce::File::createTempFile (".settings");
-        file.replaceWithText (
-            "<PROPERTIES><VALUE name=\"pluginListActive\"><KNOWNPLUGINS>"
-            "<PLUGIN name=\"Comp 3\" format=\"VST3\" manufacturer=\"Northwind\" version=\"1.0\" file=\"C:\\x.vst3\" uid=\"1\"/>"
-            "<PLUGIN name=\"Northwind Tone 3\" format=\"VST\" manufacturer=\"Northwind\" version=\"0.9\" file=\"C:\\y.dll\" uid=\"2\"/>"
-            "<PLUGIN name=\"Lost Effect\" format=\"VST\" manufacturer=\"Nobody\" version=\"3\" file=\"C:\\z.dll\" uid=\"3\"/>"
-            "</KNOWNPLUGINS></VALUE><VALUE name=\"plugin-order-Comp 31.0VST3\" val=\"1\"/>"
-            "<VALUE name=\"plugin-bypass-Lost Effect3VST\" val=\"1\"/></PROPERTIES>");
+        const auto state = juce::MemoryBlock ("CcnK....FBCh....", 16).toBase64Encoding();
+        juce::String plugins, values;
+        int order = 0;
+        for (const juce::String name : { "Dynamic EQ", "Bus Comp", "Stereo Width" })
+        {
+            const auto number = juce::String (++order);
+            plugins += "<PLUGIN name=\"" + name + "\" format=\"VST\" manufacturer=\"Northwind\" version=\"1.0\" file=\"C:\\Plugins\\Northwind\\"
+                     + name + ".dll\" uid=\"" + number + "\"/>";
+            values += "<VALUE name=\"plugin-order-" + name + "1.0VST\" val=\"" + number + "\"/>"
+                      "<VALUE name=\"plugin-state-" + name + "1.0VST\" val=\"" + state + "\"/>";
+        }
+        file.replaceWithText ("<PROPERTIES><VALUE name=\"pluginListActive\"><KNOWNPLUGINS>" + plugins
+                              + "</KNOWNPLUGINS></VALUE>" + values + "</PROPERTIES>");
         return file;
     }
 
@@ -394,7 +837,7 @@ private:
     {
         beginTest ("The chain can be edited with the keyboard");
         juce::ListBox* list = nullptr;
-        findChainList (view, list);
+        findChainList (view.panels(), list);
         expect (list != nullptr);
 
         if (list == nullptr)
@@ -424,7 +867,7 @@ private:
     {
         beginTest ("A row is moved with the mouse; the chain changes when it is dropped");
         juce::ListBox* list = nullptr;
-        findChainList (view, list);
+        findChainList (view.panels(), list);
         expect (list != nullptr);
 
         if (list == nullptr)
@@ -444,6 +887,7 @@ private:
         };
 
         auto* row = drag (1, 3 * ChainPanel::rowHeight - 10);
+        verifyLiftedRow (*row);
         expectEquals (chain.indexOf (id), 1, "nothing changes while dragging");
         expectEquals (topOf (2), ChainPanel::rowHeight, "the next row has moved up");
         expectEquals (topOf (4), 3 * ChainPanel::rowHeight);
@@ -542,11 +986,11 @@ private:
         GroupPanel& plugins = view.catalog();
 
         // Positions are relative to the area of all panels.
-        const auto send = [&panels] (GroupPanel& panel, void (juce::Component::*handler) (const juce::MouseEvent&), juce::Point<int> position, juce::Point<int> start)
+        const auto send = [] (GroupPanel& panel, void (juce::Component::*handler) (const juce::MouseEvent&), juce::Point<int> position, juce::Point<int> start)
         {
             const auto now = juce::Time::getCurrentTime();
             const auto local = [&] (juce::Point<int> point) { return (point - panel.getPosition()).toFloat(); };
-            (static_cast<juce::Component&> (panels).*handler) ({ juce::Desktop::getInstance().getMainMouseSource(), local (position),
+            (panel.getParentComponent()->*handler) ({ juce::Desktop::getInstance().getMainMouseSource(), local (position),
                 juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, &panel, &panel, now,
                 local (start), now, 1, position != start });
         };
@@ -618,16 +1062,39 @@ private:
         panels.setArrangement ("chain|plugins|audio,monitoring");
         panels.restoreStandard();
         expectEquals (controller.appSettings().panelArrangement, standard);
+
+        beginTest ("Cable-free panels share the movement controls and save their own layout");
+        view.showDirectPage (true);
+        auto& page = *findButton (view, tr (Text::addOutput))->findParentComponentOfClass<DirectPage>();
+        auto& catalog = page.catalog();
+        auto& direct = dynamic_cast<Workspace&> (*catalog.getParentComponent());
+        expectEquals (direct.arrangement(), juce::String ("devices|plugins"));
+        pull (catalog, { -860, 0 });
+        expectEquals (direct.arrangement(), juce::String ("plugins|devices"));
+        expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+        expectEquals (direct.arrangement(), juce::String ("devices|plugins"));
+        const auto end = pull (catalog, { -860, 0 });
+        send (catalog, &juce::Component::mouseUp, end, end);
+        const auto saved = Settings::load (controller.paths().settings(), warning);
+        expectEquals (saved.directPanelArrangement, juce::String ("plugins|devices"));
+        expectEquals (saved.panelArrangement, standard);
+        view.showDirectPage (false);
+        view.showDirectPage (true);
+        expect (catalog.getX() == 0 && panels.arrangement() == standard);
+        direct.restoreStandard();
+        expectEquals (controller.appSettings().directPanelArrangement, juce::String ("devices|plugins"));
+        view.showDirectPage (false);
     }
 
     void verifyDetails (AppController& controller)
     {
         beginTest ("Every line of the audio details is explained in one fixed place");
 
+        for (const auto direct : { false, true })
         for (const auto language : { Language::english, Language::russian })
         {
             controller.setLanguage (language);
-            DetailsSheet sheet (controller);
+            DetailsSheet sheet (controller, direct);
             sheet.placeIn ({ MainView::minimumWidth, MainView::minimumHeight });
             juce::Label* hint = nullptr;
 
@@ -656,7 +1123,7 @@ private:
                 }
 
                 if (y == 180)
-                    snapshot (sheet, language == Language::russian ? "details-ru" : "details-en");
+                    snapshot (sheet, juce::String (direct ? "apo-details-" : "details-") + (language == Language::russian ? "ru" : "en"));
             }
 
             expectEquals (hints.size(), 12, "eleven lines and the invitation");

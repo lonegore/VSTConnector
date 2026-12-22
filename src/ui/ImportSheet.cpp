@@ -22,7 +22,8 @@ juce::String candidateText (const juce::PluginDescription& plugin)
 
 } // namespace
 
-ImportSheet::ImportSheet (AppController& appController) : Sheet (820, 540), controller (appController)
+ImportSheet::ImportSheet (AppController& appController, AppController::ProfileUse destination)
+    : Sheet (820, 540), controller (appController), use (destination)
 {
     for (auto* child : std::initializer_list<juce::Component*> { &introLabel, &statusLabel, &fileButton, &table, &nameLabel, &nameEditor, &createButton,
                                                                  &cancelButton })
@@ -58,7 +59,7 @@ ImportSheet::ImportSheet (AppController& appController) : Sheet (820, 540), cont
 void ImportSheet::refresh()
 {
     setHeading (tr (Text::importTitle));
-    introLabel.setText (tr (Text::importIntro), juce::dontSendNotification);
+    introLabel.setText (tr (use == AppController::ProfileUse::library ? Text::importLibraryIntro : Text::importIntro), juce::dontSendNotification);
     fileButton.setButtonText (tr (Text::importChooseFile));
     nameLabel.setText (tr (Text::profileName), juce::dontSendNotification);
     nameEditor.setTitle (tr (Text::profileName));
@@ -158,8 +159,9 @@ void ImportSheet::createProfile()
     }
 
     const auto name = nameEditor.getText().trim();
-    controller.createProfile (name.isEmpty() ? tr (Text::importProfileName) : name, std::move (effects));
-    controller.report (tr (Text::importDone), AppController::NoticeAction::none, false);
+    if (controller.createProfile (name.isEmpty() ? tr (Text::importProfileName) : name, std::move (effects), use).isNotEmpty())
+        controller.report (tr (use == AppController::ProfileUse::library ? Text::importLibraryDone : Text::importDone),
+                           AppController::NoticeAction::none, false);
     close();
 }
 

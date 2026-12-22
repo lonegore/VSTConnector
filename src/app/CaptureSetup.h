@@ -1,0 +1,104 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+
+#include <functional>
+
+struct HKEY__;
+
+/** Puts our effect into the signal path of one microphone and takes it out again.
+
+    Only empty places in the settings of the device are filled, and every value that was added is noted. Removing
+    the effect deletes exactly those values, unless someone else has changed them meanwhile. Nothing is ever
+    overwritten, no permission is changed and no protection of Windows is switched off.
+*/
+class CaptureSetup
+{
+public:
+    /** Tests use a branch of their own. Without a hive nothing is installed and nothing can be. */
+    struct Places
+    {
+        HKEY__* hive = nullptr;
+        juce::String devices;  // the capture devices of Windows
+        juce::String audio;    // the settings of the audio service
+        juce::String classes;  // registered components
+        juce::String own;      // what we have enabled, read by the APO
+        juce::File folder;     // for the DLL; must not be writable for ordinary users
+        bool needsElevation = false;
+        std::function<bool (const juce::String& endpointId)> restartDevice;
+        juce::String outputs;
+
+        static Places ofWindows();
+        const juce::String& rootFor (const juce::String& id) const;
+    };
+
+    enum class Obstacle
+    {
+        none,
+        unknownDevice,
+        protectedAudio, // Windows would refuse the DLL, because it has no signature of Microsoft
+        occupied,       // another effect works in the same place
+        effectsOff      // the user has switched off the effects of this device
+    };
+
+    struct State
+    {
+        bool enabled = false;   // by the user, until they disable it again
+        bool installed = false; // the device uses the effect. Windows or a driver can reset its settings
+        bool outdated = false;  // enabled, but not installed or by another version or for another user
+        Obstacle obstacle = Obstacle::none;
+    };
+
+    struct Outcome
+    {
+        enum class Kind { done, reconnect, cancelled, blocked, failed };
+        Kind kind = Kind::done;
+        juce::uint32 code = 0; // a Windows error, or the obstacle
+
+        int toExitCode() const noexcept { return static_cast<int> (kind) + 16 * static_cast<int> (code & 0xffffff); }
+        static Outcome fromExitCode (juce::uint32 value) noexcept { return { static_cast<Kind> (value % 16), value / 16 }; }
+    };
+
+    /** The DLL is a resource of the program. Tests supply their own bytes. */
+    explicit CaptureSetup (Places places, juce::MemoryBlock dll = embeddedDll());
+
+    State state (const juce::String& endpointId) const;
+
+    struct Microphone
+    {
+        juce::String id, name;
+        bool isOurs = false; // enabled by the current user
+    };
+
+    /** All that are enabled, also absent ones and those that no chain mentions. */
+    std::vector<Microphone> enabled() const;
+
+    /** Changes the system and lets Windows open the devices again. With places that need it, this asks for
+        administrator rights and waits for a second instance of the program. Not on the message thread.
+        The task does not refer to this object. The program may end meanwhile; the second instance finishes its work. */
+    std::function<Outcome()> changeTask (const juce::StringArray& endpointIds, bool install) const;
+    Outcome change (const juce::String& endpointId, bool install) const { return changeTask (juce::StringArray (endpointId), install)(); }
+
+    /** That second instance: --capture-setup on|off <user> <endpoint>... */
+    static constexpr auto commandLineSwitch = "--capture-setup";
+    static int runElevated (const juce::StringArray& arguments);
+
+    static juce::String currentUser(); // the SID
+
+private:
+    static juce::MemoryBlock embeddedDll();
+    Outcome changeDirectly (const juce::StringArray& endpointIds, bool install, const juce::String& user) const;
+    Outcome install (const juce::String& endpointId, const juce::String& user) const;
+    juce::uint32 remove (const juce::String& endpointId) const;
+    bool isActive (const juce::String& endpointId) const;
+    juce::uint32 registerDll() const;
+    void unregisterUnused() const;
+    bool classesInUse (juce::StringArray& result) const;
+    juce::File dllOf (const juce::String& classId) const;
+    bool isCurrent (const juce::File& file) const;
+    void discard (const juce::File& oldDll) const;
+
+    Places places;
+    juce::MemoryBlock dll;
+    juce::String currentClass;
+};

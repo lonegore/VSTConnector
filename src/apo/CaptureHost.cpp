@@ -1,0 +1,304 @@
+#include "apo/HostBridge.h"
+#include "apo/CaptureSession.h"
+#include "apo/CaptureHost.h"
+
+#include <aclapi.h>
+#include <avrt.h>
+
+namespace
+{
+
+constexpr auto muteFadeSeconds = 0.005;
+constexpr DWORD searchIntervalMs = 200;
+constexpr DWORD handoverMs = 100;
+
+/** Anyone could use the names. Only Windows Audio may hand us a microphone or receive our sound. */
+bool belongsToWindowsAudio (HANDLE object) noexcept
+{
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo (object, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+    const auto result = IsWellKnownSid (owner, WinLocalServiceSid) != FALSE;
+    LocalFree (descriptor);
+    return result;
+}
+
+} // namespace
+
+/** Held by the audio thread for as long as it serves one stream. */
+struct CaptureHost::Connection
+{
+    apo::View exchange;
+    apo::Handle requested;
+    apo::Handle onlyHost; // a mutex, so that a second program does not answer the same packets
+    apo::BlockFormat format;
+    std::uint64_t session = 0;
+    std::uint32_t lostBefore = 0; // by an earlier host of the same stream
+    ULONGLONG lastActivity = GetTickCount64();
+    bool attached = false;
+
+    ~Connection()
+    {
+        if (attached)
+            apo::leave (*exchange);
+        if (onlyHost)
+            ReleaseMutex (onlyHost.get());
+    }
+};
+
+CaptureHost::CaptureHost (juce::String sessionPrefix)
+    : prefix (std::move (sessionPrefix)), block (2, static_cast<int> (apo::Exchange::maxFrames)),
+      stopRequested (CreateEventW (nullptr, TRUE, FALSE, nullptr)), nudged (CreateEventW (nullptr, FALSE, FALSE, nullptr))
+{
+}
+
+void CaptureHost::EventCloser::operator() (void* event) const noexcept { CloseHandle (event); }
+
+CaptureHost::~CaptureHost()
+{
+    const auto stopped = stop();
+    jassertquiet (stopped);
+}
+
+void CaptureHost::start (const juce::String& endpointId)
+{
+    if (worker.joinable() || endpointId.isEmpty())
+        return;
+
+    endpoint = endpointId;
+    ResetEvent (stopRequested.get());
+    worker = std::thread ([this] { run(); });
+}
+
+bool CaptureHost::stop()
+{
+    if (! worker.joinable())
+        return true;
+
+    pluginHangs = ! editChain ([this] (EffectChain&)
+    {
+        SetEvent (stopRequested.get());
+        worker.join();
+    });
+    if (pluginHangs)
+        return false;
+
+    cancelPendingUpdate();
+    prepared = 0;
+    return true;
+}
+
+CaptureHost::Link CaptureHost::link() const noexcept
+{
+    if (pluginHangs)
+        return Link::stuck;
+    return ! worker.joinable() ? Link::off : connected ? Link::connected : Link::waiting;
+}
+
+bool CaptureHost::awaitsAcknowledgement() noexcept
+{
+    if (worker.joinable())
+        SetEvent (nudged.get());
+    return worker.joinable();
+}
+
+void CaptureHost::handleAsyncUpdate()
+{
+    Offer wanted;
+    {
+        const std::scoped_lock guard (offerLock);
+        wanted = offer;
+    }
+
+    if (wanted.session != 0 && wanted.session != prepared.load())
+    {
+        pluginHangs = ! editChain ([this, &wanted] (EffectChain&)
+        {
+            prepared = 0;
+            signalPath.prepare (wanted.sampleRateHz, wanted.maxFrames);
+            if (onPrepare)
+                onPrepare (wanted.sampleRateHz, wanted.maxFrames);
+        });
+        if (! pluginHangs)
+            prepared = wanted.session;
+    }
+
+    if (onChange)
+        onChange();
+}
+
+void CaptureHost::setMuted (bool shouldBeMuted) noexcept
+{
+    muted = shouldBeMuted;
+    SetEvent (nudged.get());
+}
+
+std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
+{
+    const std::wstring id (endpoint.toWideCharPointer());
+    const auto name = std::wstring (prefix.toWideCharPointer()) + id;
+
+    const apo::SessionNames names (name.c_str(), slot);
+    const apo::Handle mapping (OpenFileMappingW (FILE_MAP_WRITE | READ_CONTROL, FALSE, names.block));
+    if (! mapping || (prefix.startsWith ("Global\\") && ! belongsToWindowsAudio (mapping.get())))
+        return nullptr;
+
+    auto result = std::make_unique<Connection>();
+    result->requested.reset (OpenEventW (SYNCHRONIZE, FALSE, names.request));
+    result->exchange.reset (static_cast<apo::Exchange*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (apo::Exchange))));
+    apo::Handle mutex (CreateMutexW (nullptr, FALSE, (name + L"-host").c_str()));
+    const auto owned = mutex ? WaitForSingleObject (mutex.get(), 0) : WAIT_FAILED;
+    if (owned == WAIT_OBJECT_0 || owned == WAIT_ABANDONED)
+        result->onlyHost = std::move (mutex);
+    if (! result->requested || ! result->exchange || ! result->onlyHost || ! apo::attach (*result->exchange, id.c_str(), result->format))
+        return nullptr;
+
+    result->attached = true;
+    result->session = result->exchange->session;
+    result->lostBefore = result->exchange->lost.load();
+    return result;
+}
+
+void CaptureHost::run()
+{
+    const juce::ScopedNoDenormals noDenormals;
+    DWORD taskIndex = 0;
+    const auto task = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
+    std::unique_ptr<Connection> streams[apo::sessionSlots];
+    Connection* active = nullptr;
+    ULONGLONG lastPacket = 0, nextSearch = 0;
+    const auto selectStream = [&] (Connection* stream)
+    {
+        active = stream;
+        connected = stream != nullptr;
+        load = 0;
+        lost = lastFrames = 0;
+        Offer next;
+        if (stream)
+        {
+            level.reset (stream->format.sampleRate, muteFadeSeconds);
+            level.setCurrentAndTargetValue (muted.load() ? 0.0f : 1.0f);
+            next = { stream->session, static_cast<double> (stream->format.sampleRate), static_cast<int> (stream->format.maxFrames) };
+        }
+        else
+            signalPath.idle();
+        {
+            const std::scoped_lock guard (offerLock);
+            offer = next;
+        }
+        triggerAsyncUpdate();
+    };
+
+    for (;;)
+    {
+        const auto now = GetTickCount64();
+        HANDLE events[2 + apo::sessionSlots] { stopRequested.get(), nudged.get() };
+        Connection* clients[apo::sessionSlots] {};
+        DWORD count = 0;
+        for (int i = 0; i < apo::sessionSlots; ++i)
+        {
+            auto& stream = streams[i];
+            // After an audio service crash our handle may be the last one keeping this slot alive.
+            if (stream && now > stream->lastActivity + 2000)
+            {
+                const std::wstring name ((prefix + endpoint).toWideCharPointer());
+                const apo::SessionNames names (name.c_str(), i);
+                stream->requested.reset();
+                stream->requested.reset (OpenEventW (SYNCHRONIZE, FALSE, names.request));
+                stream->lastActivity = now;
+            }
+            if (stream && (! stream->requested || stream->exchange->closed.load()))
+            {
+                if (active == stream.get())
+                    active = nullptr;
+                stream.reset();
+            }
+            if (! stream && now >= nextSearch)
+                stream = connect (i);
+            if (stream)
+            {
+                stream->exchange->muted.store (muted.load());
+                clients[count] = stream.get();
+                events[2 + count++] = stream->requested.get();
+            }
+        }
+        if (now >= nextSearch)
+            nextSearch = now + searchIntervalMs;
+        if (! active && (count || connected.load()))
+            selectStream (clients[0]);
+
+        const auto event = WaitForMultipleObjects (2 + count, events, FALSE, static_cast<DWORD> (nextSearch - now));
+        if (event == WAIT_OBJECT_0 || event == WAIT_FAILED)
+            break;
+        const auto received = GetTickCount64();
+        if (event == WAIT_TIMEOUT || event == WAIT_OBJECT_0 + 1)
+        {
+            if (! active || received - lastPacket >= handoverMs)
+                signalPath.idle();
+            continue;
+        }
+        auto* connection = clients[event - WAIT_OBJECT_0 - 2];
+        connection->lastActivity = received;
+        if (connection->exchange->closed.load())
+            continue;
+
+        if (active != connection)
+        {
+            // Never mix two Windows sessions in one stateful plugin chain.
+            if (active && received - lastPacket < handoverMs)
+            {
+                auto& exchange = *connection->exchange;
+                if (const auto frames = apo::takeRequest (exchange, block))
+                {
+                    block.clear (0, frames);
+                    apo::reply (exchange, block, frames);
+                }
+                continue;
+            }
+            selectStream (connection);
+        }
+        lastPacket = received;
+        answer (*connection);
+    }
+
+    for (auto& connection : streams)
+        if (connection)
+            connection->exchange->muted.store (muted.load());
+    connected = false;
+    if (task != nullptr)
+        AvRevertMmThreadCharacteristics (task);
+}
+
+void CaptureHost::answer (Connection& connection) noexcept
+{
+    auto& exchange = *connection.exchange;
+    const auto frames = apo::takeRequest (exchange, block);
+    if (frames == 0)
+        return;
+
+    juce::AudioBuffer<float> packet (block.getArrayOfWritePointers(), 2, frames);
+    lastFrames = frames;
+    const auto isMuted = muted.load();
+    exchange.muted.store (isMuted, std::memory_order_relaxed);
+    level.setTargetValue (isMuted ? 0.0f : 1.0f);
+    trackQuiet (packet.getMagnitude (0, frames), frames / static_cast<double> (connection.format.sampleRate));
+
+    if (prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load())
+    {
+        const auto startTime = juce::Time::getMillisecondCounterHiRes();
+        signalPath.process (packet);
+        level.applyGain (packet, frames);
+        const auto percent = (juce::Time::getMillisecondCounterHiRes() - startTime) * connection.format.sampleRate / (10.0 * frames);
+        load = 0.95f * load.load() + 0.05f * static_cast<float> (percent);
+        processed.fetch_add (1, std::memory_order_relaxed);
+    }
+    else
+    {
+        packet.clear();
+        signalPath.idle();
+    }
+
+    apo::reply (exchange, block, frames);
+    lost.store (static_cast<int> (exchange.lost.load (std::memory_order_relaxed) - connection.lostBefore), std::memory_order_relaxed);
+}

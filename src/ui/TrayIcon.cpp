@@ -27,6 +27,7 @@ LPCWSTR iconName (AppController::Status status)
 {
     switch (status)
     {
+        case AppController::Status::ready:
         case AppController::Status::running: return L"IDI_ICON1";
         case AppController::Status::stopped: return L"TRAY_STOPPED";
         case AppController::Status::muted:
@@ -148,8 +149,8 @@ TrayIcon::~TrayIcon()
 
 void TrayIcon::refresh()
 {
-    const auto status = controller.status();
-    const auto tooltip = "VST Connector: " + statusName (status);
+    const auto [text, status] = currentStatus (controller, "\n");
+    const auto tooltip = "VST Connector" + juce::String (text.containsChar ('\n') ? "\n" : ": ") + text;
 
     if (tooltip == shownTooltip && shownStatus == status)
         return;

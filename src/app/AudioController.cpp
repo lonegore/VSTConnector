@@ -13,7 +13,7 @@ EndpointFormat formatOf (const DeviceChoice& device, EndpointDirection direction
 {
     EndpointFormat format;
 
-    if (endpoints.find (device.id, direction) == nullptr || EndpointCatalog::queryFormat (device.id, format).failed())
+    if (endpoints.find (device.id, direction) == nullptr || endpoints.format (device.id, format).failed())
         return {};
 
     return format;

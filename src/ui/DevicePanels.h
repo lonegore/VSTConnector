@@ -11,7 +11,7 @@ public:
     /** Called when the user picks a device. */
     std::function<void (const Endpoint&)> onChoose;
 
-    void show (const std::vector<Endpoint>& devices, const DeviceChoice& chosen);
+    void show (const EndpointCatalog& catalog, EndpointDirection direction, const DeviceChoice& chosen, const juce::String& exceptId = {});
 
 private:
     std::vector<Endpoint> shownDevices;
@@ -28,7 +28,7 @@ public:
     void updateMeters (AudioEngine::Peaks peaks, double seconds);
     void resized() override;
 
-    static constexpr int height = 382;
+    static constexpr int height = 358;
 
 private:
     void refreshBufferSizes();
@@ -53,7 +53,7 @@ public:
     void refresh();
     void resized() override;
 
-    static constexpr int height = 163;
+    static constexpr int height = 155;
 
 private:
     AppController& controller;

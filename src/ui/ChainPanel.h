@@ -1,7 +1,7 @@
 #pragma once
 
 #include "app/AppController.h"
-#include "ui/Widgets.h"
+#include "ui/NoticeBox.h"
 
 #include <map>
 #include <optional>
@@ -17,9 +17,13 @@ class ChainPanel final : public GroupPanel,
 {
 public:
     explicit ChainPanel (AppController& controller);
+    explicit ChainPanel (ChainController& draft);
     ~ChainPanel() override;
 
     void refresh();
+    void clearSelection();
+    void selectEffect (const juce::String& id);
+    juce::MouseCursor getMouseCursor() override;
     void resized() override;
     void paint (juce::Graphics& g) override;
 
@@ -32,13 +36,12 @@ public:
     void itemDragExit (const SourceDetails& details) override;
     void itemDropped (const SourceDetails& details) override;
 
-    static constexpr int rowHeight = 43;
+    static constexpr int rowHeight = RowMotion::height;
+    static constexpr int embeddedHeader = 36;
 
 private:
     class Row;
     class List;
-    class NoticeBox;
-    class LiftedRow;
 
     int getNumRows() override { return controller.chain().size(); }
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override {}
@@ -54,21 +57,19 @@ private:
     void setInsertionIndex (int index);
     void showMenu (int row);
     void moveSelected (int distance);
-    void selectEffect (const juce::String& id);
 
     void beginDrag (Row& row, int grabbedAt);
     void dragTo (int pointerInList);
     void endDrag (bool move);
     int dropIndex() const;
-    void scrollWhileDragging (double seconds);
 
     double restingPosition (int row) const;
     void updatePositions();
     void placeRows();
-    void slide (double seconds);
+    bool slide (double seconds, double share);
     void startSliding();
 
-    AppController& controller;
+    ChainController& controller;
     TextLabel countLabel { theme::secondaryText };
     juce::ToggleButton bypassAllButton;
     TextLabel emptyLabel { theme::secondaryText, juce::Justification::centred };
@@ -87,9 +88,7 @@ private:
     std::optional<Drag> drag;
     std::unique_ptr<LiftedRow> liftedRow;
     std::map<juce::String, double> positions; // where each effect is shown now
-    juce::VBlankAttachment frames;
-    bool isSliding = false;
-    double lastFrame = 0.0;
+    RowMotion motion { *this, [this] (double seconds, double share) { return slide (seconds, share); } };
 
     juce::Rectangle<int> footer;
 };

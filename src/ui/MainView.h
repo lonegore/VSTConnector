@@ -3,6 +3,7 @@
 #include "ui/CatalogPanel.h"
 #include "ui/ChainPanel.h"
 #include "ui/DevicePanels.h"
+#include "ui/DirectPage.h"
 #include "ui/HeaderBar.h"
 #include "ui/Sheet.h"
 #include "ui/StatusBar.h"
@@ -21,12 +22,9 @@ public:
 
     void openSheet (std::unique_ptr<Sheet> sheet);
     void openSettings();
+    void showDirectPage (bool show);
     void openFolders();
-    void openImport();
-    void askForNewProfile();
-    void askForProfileCopy();
-    void askForProfileName();
-    void askToDeleteProfile();
+    juce::PopupMenu profileCommands();
 
     /** The meters only run while somebody can see them. */
     void setShowing (bool isShowing);
@@ -57,16 +55,29 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
     void timerCallback() override;
     void closeSheet();
+    ProfileStore::Entry selectedProfile() const;
+    void saveProfile (bool asCopy);
+    void askForNewProfile();
+    void positionPages();
+    void finishPageTurn();
 
     static constexpr int frame = 6; // between the window edge and the work area
 
     AppController& controller;
     HeaderBar headerBar;
+    struct Tab final : PushButton
+    {
+        void paintButton (juce::Graphics&, bool, bool) override;
+    } cableTab, directTab;
+    juce::Component pages;
+    DirectPage directPage;
     AudioPanel audioPanel;
     MonitorPanel monitorPanel;
     ChainPanel chainPanel;
     CatalogPanel catalogPanel;
     Workspace workspace;
+    juce::VBlankAttachment pageFrames;
+    double pagePosition = 0.0; // 0: cable, 1: direct
     StatusBar statusBar;
     Backdrop backdrop;
     std::unique_ptr<Sheet> sheet;

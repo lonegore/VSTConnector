@@ -1,7 +1,7 @@
 #include "app/Updates.h"
+#include "app/Sha256.h"
 
 #include <windows.h>
-#include <bcrypt.h>
 #include <winhttp.h>
 #include <array>
 
@@ -153,10 +153,7 @@ juce::MemoryBlock verifyPackage (const Release& release, const juce::MemoryBlock
     if (release.bytes <= 0 || release.bytes > maxPackage || bytes.getSize() != static_cast<size_t> (release.bytes))
         return {};
 
-    BYTE hash[32] {};
-    auto* data = const_cast<PUCHAR> (static_cast<const BYTE*> (bytes.getData()));
-    if (BCryptHash (BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, data, static_cast<ULONG> (bytes.getSize()),
-                    hash, sizeof (hash)) != 0 || juce::String::toHexString (hash, sizeof (hash), 0) != release.digest)
+    if (const auto hash = sha256 (bytes); hash.isEmpty() || hash != release.digest)
         return {};
 
     juce::MemoryInputStream stream (bytes, false);

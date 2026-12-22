@@ -1,31 +1,27 @@
 #include "ui/Menus.h"
 
+#include "app/DirectRoutes.h"
 #include "app/Strings.h"
+#include "ui/HeaderBar.h"
 #include "ui/MainView.h"
-
-juce::PopupMenu menus::profileCommands (AppController& controller, MainView& view)
-{
-    const auto hasProfile = controller.activeProfileId().isNotEmpty();
-    juce::PopupMenu menu;
-    menu.addItem (tr (Text::newProfile), [&view] { view.askForNewProfile(); });
-    juce::PopupMenu::Item save (tr (Text::save));
-    save.shortcutKeyDescription = "Ctrl+S";
-    menu.addItem (save.setEnabled (hasProfile).setAction ([&controller] { controller.saveProfile(); }));
-    menu.addItem (tr (Text::saveProfileAs), hasProfile, false, [&view] { view.askForProfileCopy(); });
-    menu.addItem (tr (Text::renameProfile), hasProfile, false, [&view] { view.askForProfileName(); });
-    menu.addItem (tr (Text::deleteProfile), hasProfile, false, [&view] { view.askToDeleteProfile(); });
-    menu.addSeparator();
-    menu.addItem (tr (Text::importLightHost), [&view] { view.openImport(); });
-    return menu;
-}
 
 namespace
 {
 
-juce::PopupMenu effectMenu (AppController& controller)
+/** The chain may be gone before the user chooses. */
+juce::PopupMenu effectMenu (ChainController& controller)
 {
+    using Chain = juce::WeakReference<ChainController>;
     juce::PopupMenu menu;
     const auto& chain = controller.chain();
+    const auto command = [self = Chain (&controller)] (std::function<void (ChainController&)> action)
+    {
+        return [self, action = std::move (action)]
+        {
+            if (self != nullptr)
+                action (*self);
+        };
+    };
 
     for (int index = 0; index < chain.size(); ++index)
     {
@@ -33,13 +29,13 @@ juce::PopupMenu effectMenu (AppController& controller)
         const auto id = effect.record.id;
         const auto isBypassed = effect.record.bypassed;
         juce::PopupMenu commands;
-        commands.addItem (tr (Text::open), effect.isLoaded(), false, [&controller, id] { controller.openEditor (id); });
-        commands.addItem (tr (Text::bypass), true, isBypassed, [&controller, id, isBypassed] { controller.setBypassed (id, ! isBypassed); });
+        commands.addItem (tr (Text::open), controller.canOpen (effect), false, command ([id] (auto& target) { target.openEditor (id); }));
+        commands.addItem (tr (Text::bypass), true, isBypassed, command ([id, isBypassed] (auto& target) { target.setBypassed (id, ! isBypassed); }));
         commands.addSeparator();
-        commands.addItem (tr (Text::moveUp), index > 0, false, [&controller, id, index] { controller.moveEffect (id, index - 1); });
-        commands.addItem (tr (Text::moveDown), index + 1 < chain.size(), false, [&controller, id, index] { controller.moveEffect (id, index + 1); });
+        commands.addItem (tr (Text::moveUp), index > 0, false, command ([id, index] (auto& target) { target.moveEffect (id, index - 1); }));
+        commands.addItem (tr (Text::moveDown), index + 1 < chain.size(), false, command ([id, index] (auto& target) { target.moveEffect (id, index + 1); }));
         commands.addSeparator();
-        commands.addItem (tr (Text::removeEffect), [&controller, id] { controller.removeEffect (id); });
+        commands.addItem (tr (Text::removeEffect), command ([id] (auto& target) { target.removeEffect (id); }));
         menu.addSubMenu (effect.record.plugin.name, std::move (commands), true, nullptr, effect.isLoaded() && ! isBypassed);
     }
 
@@ -64,6 +60,35 @@ juce::PopupMenu catalogMenu (AppController& controller)
     return menu;
 }
 
+/** One entry with the effects for each enabled microphone. False if there is none. */
+bool addDirectRoutes (juce::PopupMenu& menu, const DirectRoutes& routes)
+{
+    auto isAny = false;
+
+    for (const auto& route : routes.all())
+        if (route->isEnabled())
+        {
+            if (! std::exchange (isAny, true))
+                menu.addSectionHeader (tr (Text::directMode));
+
+            auto effects = effectMenu (*route);
+            if (route->chain().size() > 0)
+            {
+                effects.addSeparator();
+                const auto isBypassed = route->chain().isAllBypassed();
+                effects.addItem (tr (Text::bypassAll), true, isBypassed,
+                                 [self = juce::WeakReference<ChainController> (route.get()), isBypassed]
+                                 {
+                                     if (self != nullptr)
+                                         self->setAllBypassed (! isBypassed);
+                                 });
+            }
+            menu.addSubMenu (route->device().label + " (" + statusName (route->status()) + ")", std::move (effects), route->chain().size() > 0);
+        }
+
+    return isAny;
+}
+
 } // namespace
 
 juce::PopupMenu menus::tray (AppController& controller, MainView& view, const std::function<void()>& showWindow, const std::function<void()>& quit)
@@ -82,11 +107,15 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
     juce::PopupMenu menu;
     menu.addItem (tr (Text::showWindow), showWindow);
     menu.addSeparator();
-    menu.addItem (tr (isActive ? Text::stop : Text::start), [&controller] { controller.toggleRunning(); });
     menu.addItem (tr (Text::mute), true, isMuted, [&controller, isMuted] { controller.setMuted (! isMuted); });
+    menu.addSeparator();
+
+    if (addDirectRoutes (menu, controller.directRoutes()))
+        menu.addSectionHeader (tr (Text::cableTab));
+
+    menu.addItem (tr (isActive ? Text::stop : Text::start), [&controller] { controller.toggleRunning(); });
     menu.addItem (tr (Text::listen), isListening || controller.audioState().isRunning(), isListening,
                   [&controller, isListening] { controller.setListening (! isListening); });
-    menu.addSeparator();
     menu.addSubMenu (tr (Text::profile), std::move (profiles), ! controller.profiles().empty());
     menu.addSubMenu (tr (Text::activeEffects), effectMenu (controller), controller.chain().size() > 0);
     menu.addSubMenu (tr (Text::availablePlugins), catalogMenu (controller), ! controller.catalog().isEmpty());

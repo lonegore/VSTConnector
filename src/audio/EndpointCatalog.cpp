@@ -142,7 +142,7 @@ bool EndpointFormat::supportsPeriod (int frames) const noexcept
 }
 
 // Windows calls the notification methods on its own threads; the AsyncUpdater moves them here.
-class EndpointCatalog::Watcher final : private juce::AsyncUpdater
+class EndpointCatalog::Watcher final : public Source, private juce::AsyncUpdater
 {
 public:
     explicit Watcher (EndpointCatalog& owner) : catalog (owner)
@@ -163,7 +163,18 @@ public:
         cancelPendingUpdate();
     }
 
-    IMMDeviceEnumerator* getEnumerator() const noexcept { return enumerator.Get(); }
+    std::vector<Endpoint> list() const override
+    {
+        std::vector<Endpoint> found;
+        if (enumerator != nullptr)
+        {
+            appendEndpoints (*enumerator.Get(), EndpointDirection::capture, found);
+            appendEndpoints (*enumerator.Get(), EndpointDirection::render, found);
+        }
+        return found;
+    }
+
+    juce::Result format (const juce::String& id, EndpointFormat& result) const override { return queryFormat (id, result); }
 
 private:
     class Client final : public Microsoft::WRL::RuntimeClass<
@@ -205,7 +216,8 @@ private:
     ComPtr<Client> client;
 };
 
-EndpointCatalog::EndpointCatalog() : watcher (std::make_unique<Watcher> (*this))
+EndpointCatalog::EndpointCatalog (Source* devices)
+    : watcher (devices == nullptr ? std::make_unique<Watcher> (*this) : nullptr), source (devices ? *devices : *watcher)
 {
     refresh();
 }
@@ -214,15 +226,7 @@ EndpointCatalog::~EndpointCatalog() = default;
 
 void EndpointCatalog::refresh()
 {
-    std::vector<Endpoint> found;
-
-    if (auto* enumerator = watcher->getEnumerator())
-    {
-        appendEndpoints (*enumerator, EndpointDirection::capture, found);
-        appendEndpoints (*enumerator, EndpointDirection::render, found);
-    }
-
-    known = std::move (found);
+    known = source.list();
 }
 
 const Endpoint* EndpointCatalog::find (const juce::String& id, EndpointDirection direction) const noexcept

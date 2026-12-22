@@ -10,7 +10,7 @@
 enum class Text
 {
     // Status
-    stopped, running, muted, waitingForDevice, error, loadingEffect,
+    stopped, ready, running, muted, waitingForDevice, error, loadingEffect,
     // Header
     profile, profilesButton, settings, noProfile, unsavedChanges,
     // Devices
@@ -19,17 +19,27 @@ enum class Text
     // Monitoring
     monitoring, listen, stopListening, monitorLevel, monitorHint,
     // Chain
-    effectChain, activeCount, bypassAll, bypassed, notLoaded, open, bypass, moveUp, moveDown, removeEffect,
-    enableEffect, emptyChain, dragHint, chainOutput, effectMenu, dragHandle, reload,
+    effectChain, activeCount, bypassAll, notLoaded, open, bypass, moveUp, moveDown, removeEffect,
+    enableEffect, emptyChain, dragHint, chainOutput, effectMenu, reload,
     // Catalogue
-    plugins, searchHint, unknownVendor, addEffect, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,
+    plugins, searchHint, unknownVendor, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,
     // Status bar
-    buffer, pluginLatency, dropouts, milliseconds, audioDetails, noError,
+    buffer, pluginLatency, dropouts, milliseconds, audioDetails,
     // Tray
     showWindow, activeEffects, availablePlugins, exitProgram, trayHintTitle, trayHint, noTrayIcon,
     // Profiles
     newProfile, profileSaved, saveProfileAs, renameProfile, deleteProfile, importLightHost, profileName, defaultProfileName,
-    deleteProfileQuestion, create, save, rename, remove, close, ok, yes, no,
+    cableProfileCopy, cableProfileDelete, importLibraryIntro, importLibraryDone,
+    deleteProfileQuestion, create, save, rename, remove, close, yes, no,
+    // Main pages and the cable-free one
+    cableTab, directTab, directMode, directEnabled, directConnected, directHint, directRecovered, directReadFailed, directSaveFailed,
+    addInput, addOutput, directFormat, directPeriod,
+    directRefresh, directUnavailable, directSelect, directMetrics,
+    linkDevice, linkedDevices, unlinkDevice, importApo, apoPreview, apoFailed, apoParametersFailed,
+    captureEnable, captureDisable, captureUpdate, captureRestore, captureRepair, captureDisableAll, captureDisableAllQuestion, captureEnableQuestion, captureDisableQuestion, captureChanging, captureOff,
+    captureWaiting, captureRunning, captureMuted, capturePaused, captureDuplicate, captureUnavailable, captureProtected, captureOccupied,
+    captureEffectsOff, captureOutdated, captureReset, captureFound, captureTwice, captureRemoveHint, captureReconnect, captureSetupFailed,
+    foldGroup, unfoldGroup,
     // Settings dialog
     settingsTitle, settingsStartup, settingsAudio, settingsInterface, settingsAbout, startWithWindows, startMinimised, startProcessing,
     startWithWindowsHint, startMinimisedHint, startProcessingHint, startDisabledInWindows, language, deviceType,
@@ -49,7 +59,7 @@ enum class Text
     safeStartTitle, safeStartText, safeStartTextEffect, safeStartWithout, safeStartDisable, safeStartNormal,
     safeStartNotice, retryEffect,
     // Questions and problems
-    incompleteChainTitle, incompleteChainText, startAnyway, chooseInputFirst, chooseOutputFirst, chooseMonitorFirst,
+    incompleteChainText, startAnyway, chooseInputFirst, chooseOutputFirst, chooseMonitorFirst,
     sameAsOutput, startFirst, rateMismatch, bufferUnsupported, bufferHint, previousKept, deviceGone, deviceReturned, monitorGone,
     pluginStuck, pluginLoadFailed, pluginNotVoice, pluginFileMissing, pluginRefused, effectsNotLoaded, pluginNotScanned, waitExpired, startNotConfirmed, startIncomplete,
     startAfterCrash, saveFailed, profileDamaged, profileFromBackup, profileTooNew, settingsFromBackup, settingsReset,
@@ -62,6 +72,9 @@ enum class Text
     detailsPath, detailsInvalid, detailsMonitorDropouts,
     detailsModeHint, detailsRequestedHint, detailsInputPeriodHint, detailsOutputPeriodHint, detailsBlockHint, detailsPathHint,
     detailsLoadHint, detailsDriftHint, dropoutsHint, detailsMonitorDropoutsHint, detailsInvalidHint, detailsPointHere,
+    apoInputs, apoOutputs, apoPlugins, apoPacket, apoPluginLatency, apoTotalLatency, apoLoad,
+    apoModeHint, apoEnabledHint, apoInputsHint, apoOutputsHint, apoPluginsHint, apoRateHint, apoPacketHint,
+    apoPluginLatencyHint, apoTotalLatencyHint, apoLoadHint, apoDropoutsHint,
     // Panels
     restorePanels,
     // Files

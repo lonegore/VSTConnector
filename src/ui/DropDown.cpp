@@ -1,4 +1,6 @@
 #include "ui/DropDown.h"
+#include "app/AppController.h"
+#include "app/Strings.h"
 
 #include <cmath>
 #include <optional>
@@ -245,4 +247,42 @@ void DropDown::listFinished (int itemId, const juce::String& itemText)
     // The items may have changed while the list was open.
     if (itemId != 0 && getItemText (indexOfItemId (itemId)) == itemText)
         setSelectedId (itemId);
+}
+
+ProfileBox::ProfileBox()
+{
+    onChange = [this]
+    {
+        const auto index = getSelectedItemIndex();
+        if (juce::isPositiveAndBelow (index, ids.size()) && onChoose)
+        {
+            const auto id = ids[index];
+            onChoose (id);
+        }
+    };
+}
+
+void ProfileBox::refresh (const AppController& controller, const juce::String& selected, bool allowNone)
+{
+    setTitle (tr (Text::profile));
+    setTextWhenNothingSelected (tr (Text::noProfile));
+    juce::StringArray newIds, newNames;
+    if (allowNone)
+    {
+        newIds.add ({});
+        newNames.add (tr (Text::noProfile));
+    }
+    for (const auto& entry : controller.profiles())
+    {
+        newIds.add (entry.id);
+        newNames.add (entry.name);
+    }
+    if (ids != newIds || names != newNames)
+    {
+        ids = std::move (newIds);
+        names = std::move (newNames);
+        clear (juce::dontSendNotification);
+        addItemList (names, 1);
+    }
+    setSelectedItemIndex (ids.indexOf (selected), juce::dontSendNotification);
 }

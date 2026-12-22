@@ -4,6 +4,42 @@
 
 #include <functional>
 
+/** Shared geometry, drawing and frame clock for sortable rows. */
+class RowMotion final : private juce::AsyncUpdater
+{
+public:
+    static constexpr int height = 43;
+    static constexpr int dragThreshold = 4;
+    static void paint (juce::Graphics&, juce::Rectangle<int> bounds, bool selected);
+    static int visibleTop (int top, int rowHeight, int contentHeight, int viewportHeight);
+    static bool scroll (juce::Viewport&, int pointer, double seconds);
+    static bool approach (double& position, double target, double share);
+
+    RowMotion (juce::Component& owner, std::function<bool (double seconds, double share)> advance);
+    void start (bool dragging);
+    bool active() const { return sliding; }
+
+private:
+    void handleAsyncUpdate() override;
+    juce::Component& owner;
+    std::function<bool (double, double)> advance;
+    bool sliding = false;
+    juce::VBlankAttachment frames;
+};
+
+/** A snapshot shared by both sortable lists. The shadow sits outside the selection stripe. */
+class LiftedRow final : public juce::Component
+{
+public:
+    explicit LiftedRow (juce::Component& row);
+    void moveTo (int x, int y) { setTopLeftPosition (x - margin, y - margin); }
+    void paint (juce::Graphics& g) override;
+
+private:
+    static constexpr int margin = 10;
+    juce::Image picture;
+};
+
 /** A frame whose title sits in a gap of its upper edge. Children are placed in contentArea(). */
 class GroupPanel : public juce::Component
 {
@@ -99,6 +135,32 @@ private:
 
 /** The format of a plugin in a thin frame. */
 void drawFormatBadge (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& format);
+
+/** Animates a section of a scrolling list. The real controls move only once. */
+class GroupAnimation final : public juce::Component
+{
+public:
+    explicit GroupAnimation (juce::Colour background);
+    void toggle (juce::Viewport& viewport, int headerY, int headerHeight, int bodyHeight, bool expand,
+                 const std::function<void()>& change);
+    void finish();
+    void paint (juce::Graphics& g) override;
+
+private:
+    struct View
+    {
+        juce::Image picture;
+        juce::Rectangle<int> area;
+        int top = 0;
+    };
+
+    View open, closed;
+    juce::Colour fill;
+    bool opens = false;
+    int titleY = 0, splitAt = 0, fullHeight = 0;
+    double firstFrame = 0.0, progress = 0.0;
+    juce::VBlankAttachment frames;
+};
 
 /** Lets a component appear smoothly wherever it is shown anew. */
 class FadeIn final

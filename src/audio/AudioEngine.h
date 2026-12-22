@@ -1,7 +1,7 @@
 #pragma once
 
+#include "audio/ChainRunner.h"
 #include "audio/OutputFeed.h"
-#include "audio/SignalPath.h"
 #include "audio/WasapiStream.h"
 
 /** The microphone, the main output and the buffer the user has chosen. */
@@ -39,11 +39,11 @@ int playbackPeriodFor (const EndpointFormat& output, int bufferFrames);
     headphones can fail, stall or drift without affecting the main output.
     All public functions belong to the message thread.
 */
-class AudioEngine
+class AudioEngine final : public ChainRunner
 {
 public:
     AudioEngine();
-    ~AudioEngine();
+    ~AudioEngine() override;
 
     /** Opens both devices silently. The plugins must be prepared for blockFrames() and
         sampleRateHz() between open() and start(). */
@@ -58,6 +58,8 @@ public:
     bool isOpen() const noexcept { return opened; }
     bool isRunning() const noexcept { return capture.isRunning() && playback.isRunning(); }
 
+    bool isProcessing() const noexcept override { return capture.isRunning(); }
+
     /** Explains why the running streams ended by themselves. */
     juce::Result failure() const;
 
@@ -69,19 +71,6 @@ public:
 
     void setMuted (bool muted) noexcept;
     void setMonitorLevel (float level) noexcept { monitorFeed.setLevel (level); }
-
-    /** Runs the edit while the audio thread does not touch the chain. */
-    template <typename Edit>
-    bool editChain (Edit&& edit)
-    {
-        const SignalPath::ScopedEdit scope (signalPath, [this] { return capture.isRunning(); });
-
-        if (! scope.isSafe())
-            return false;
-
-        edit (signalPath.chainForEditing());
-        return true;
-    }
 
     double sampleRateHz() const noexcept { return capture.format().sampleRateHz; }
     int blockFrames() const noexcept { return block.getNumSamples(); }
@@ -108,9 +97,6 @@ public:
     Peaks takePeaks() noexcept;
     Counters counters() const noexcept;
 
-    /** How long the microphone has been quiet: a good moment to pause the plugins briefly. */
-    double quietSeconds() const noexcept { return quietFrames.load (std::memory_order_relaxed) / sampleRateHz(); }
-
 private:
     struct CaptureClient final : WasapiStream::Client
     {
@@ -132,7 +118,6 @@ private:
     /** framesAfter: how many frames of the current packet follow this block. */
     void processBlock (int framesAfter) noexcept;
 
-    SignalPath signalPath;
     OutputFeed mainFeed;
     OutputFeed monitorFeed;
 
@@ -160,7 +145,6 @@ private:
 
     std::atomic<float> inputPeak { 0.0f };
     std::atomic<int> discontinuities { 0 };
-    std::atomic<int> quietFrames { 0 };
     std::atomic<double> load { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioEngine)

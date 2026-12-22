@@ -1,16 +1,23 @@
-# VST Connector
+<h1 align="center"><img src="docs/icon.png" width="32" height="32" alt="" align="absmiddle"> VST Connector</h1>
 
-[![Release](https://img.shields.io/github/v/release/lonegore/VSTConnector?color=30363d&labelColor=21262d)](https://github.com/lonegore/VSTConnector/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/lonegore/VSTConnector/total?color=30363d&labelColor=21262d)](https://github.com/lonegore/VSTConnector/releases)
-[![License](https://img.shields.io/github/license/lonegore/VSTConnector?color=30363d&labelColor=21262d)](LICENSE)
+<h2 align="center">Real-time effects for your microphone and headphones</h2>
 
-**Windows 10/11 x64** · **VST2 + VST3** · **WASAPI Shared** · [Русский](README.ru.md)
+<p align="center">VST Connector is a free Windows app for processing audio with <strong>VST2 and VST3</strong> plugins.</p>
+<p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
-Process your microphone in real time with VST plugins. Send the result to Discord, OBS or any
-app that accepts a microphone through a virtual audio cable. Listen to the same mix in your
-headphones with a separate volume control.
+<p align="center">
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.2.0/VST-Connector-0.2.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+</p>
 
-![VST Connector showing a USB microphone, a chain of eight effects and a plugin browser grouped by maker](docs/screenshots/main-en.png)
+<p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
+
+**Version 0.2.0** · Windows 10 / 11 x64 · [Release notes](https://github.com/lonegore/VSTConnector/releases/tag/v0.2.0)
+
+Use **Virtual cable** to send your processed microphone to other apps and monitor it at a separate
+volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
+directly to individual microphones and playback devices.
+
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/main-en.png)
 
 *Example devices and effects. Install your own 64-bit plugins and virtual audio cable separately.*
 
@@ -61,16 +68,72 @@ The original file stays untouched. Importing does not start audio.
 
 </details>
 
+## Cable-free APO (experimental)
+
+This tab processes microphones, headphones and other playback devices. Select your normal microphone
+in Discord or OBS: its sound comes through your chain without a virtual cable.
+
+**Check first whether your computer qualifies.** By default Windows loads only audio components with a
+Microsoft signature, and VST Connector has none. This mode works where that check is already turned off, for
+example by an audio tool that uses the same technique. The app reads this setting and never changes it.
+If Windows will not load the component, the tab says so. Use the virtual cable in that case.
+
+1. Select a microphone or playback device. Add plugins with **+**, drag them into order or copy a profile.
+2. Click **Enable** and approve the administrator prompt. Windows may briefly disconnect the device.
+   On a USB headset this can interrupt both capture and playback.
+   If prompted, reconnect it or restart Windows. Adding plugins later requires no restart.
+3. Use the device and check for **Processing**. The latency estimate includes plugins and one Windows packet.
+   Load shows the share of packet time spent processing, not total CPU usage.
+
+- While VST Connector is closed, the microphone works without processing. To keep it processed, let the
+  app start with Windows and minimised to the tray.
+- **Mute** silences microphone routes in both modes. Playback continues. If you close the app while muted, the microphone stays silent until you start the
+  app again or the other program reopens the microphone.
+- One Windows packet, usually 10 ms, is added to the latency of the plugins.
+- **Disable** brings back the previous settings of the device. The file of the component may disappear only
+  after a restart.
+- **Before you delete the app**, click **Settings → Disable on all devices**. If the app is already gone, download it
+  again: it finds the devices that are still enabled.
+- If Windows or a driver resets the device settings, the app says so. Click **Repair**.
+- Other effects of the device are kept. If the required place is taken, the app changes nothing.
+- Stop the cable route before enabling one of its devices here. The app blocks double processing.
+- RAW streams and unsupported formats bypass processing and mute. Use a hardware mute switch or
+  disconnect the microphone if you need to guarantee silence.
+
+To share a chain, use **Add a device sharing this chain** and select another device. Enable each separately.
+Each has its own plugin instances. Close the plugin editor to apply changes to the other devices.
+To keep the current settings and edit them separately, click **+** on a linked device and choose
+**Make this chain independent**.
+
+Both tabs share the **Profiles…** menu. On **Cable-free APO**, select a device group before saving.
+`Ctrl+S` saves its chain to the selected profile. If the cable tab uses that profile, the app asks
+for a new name to keep the cable settings intact. **Import from Light Host** adds a profile to the library.
+Choose **None** in the device row or the top profile list to keep the group's plugins and settings
+without a named profile. The original profile stays in the library.
+Click the status bar for **Audio details** across devices. Hover over a value for an explanation.
+
+**Profiles… → Import Equalizer APO**
+previews `Device` and `VSTPlugin` lines from a trusted `config.txt`. Scan the VST2
+folders first. Check the missing and skipped counts: includes, conditional rules and other filters are unsupported.
+Import adds disabled routes and leaves the original file alone. Check the settings before enabling a device.
+An occupied effects slot can prevent activation. To undo, disable the new routes and remove them.
+Chains are stored in `%APPDATA%\VST Connector\apo-drafts.json`, separate from profiles.
+
+![Microphone chain and a collapsed output group with test devices](docs/screenshots/direct-en.png)
+
 ## Running in the background
 
 Close the window to keep the host in the tray. Right-click its icon to mute, listen, change
-profiles, edit effects or **Exit**. The C is lime while processing, grey when stopped,
-amber when muted or waiting for a device, and red on error. Hover for the exact status.
+profiles, edit effects, including those of cable-free devices, or **Exit**. The C is lime while processing or
+ready, grey when stopped, amber when muted or waiting for a device, and red on error. Hover for the exact status
+of both modes.
 
 Under **Settings → Startup**, you can start with Windows, open in the tray and start processing
 automatically. Each option is off by default. Monitoring stays off on launch.
 
-Drag a panel by its title to move it. Right-click a title to restore the layout.
+Drag panels by their titles. Each tab remembers its own layout. Right-click a title to restore
+that tab's default layout. On **Cable-free APO**, drag the dotted handle to the left of a device
+to move it together with its effects. Press **Esc** to cancel a drag.
 Switch between English and Russian in the status bar. Settings, profiles and logs are stored
 locally in `%APPDATA%\VST Connector`.
 

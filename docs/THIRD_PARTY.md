@@ -8,6 +8,9 @@ VST Connector is distributed under AGPL-3.0-only. It uses:
 | [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | 3.8.0, included in JUCE | MIT | VST3 hosting |
 | [FST](https://git.iem.at/zmoelnig/FST) | 0.177.0, commit `30f49e6fe97cb822eaadcc6e1ae9941d004bff54`, modified | GPL-3.0-or-later | VST2 interface; changes documented in the source tree at `third_party/fst/VSTCONNECTOR-CHANGES.md` |
 
+For the Windows file chooser, `cmake/Dependencies.cmake` builds a private copy with JUCE's
+simulated Home and End keystrokes disabled. This keeps global keyboard shortcuts from firing.
+
 Code inside the JUCE modules that is compiled into the program:
 
 | Component | Licence |

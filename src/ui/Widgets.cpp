@@ -6,6 +6,106 @@
 
 #include <cmath>
 
+void RowMotion::paint (juce::Graphics& g, juce::Rectangle<int> bounds, bool selected)
+{
+    const auto header = bounds.withHeight (height);
+    g.fillAll (theme::panel);
+    if (selected)
+    {
+        g.setColour (theme::selectedRow);
+        g.fillRect (header);
+        g.setColour (theme::accent);
+        g.fillRect (header.withWidth (2));
+    }
+    theme::drawIcon (g, theme::Icon::dragHandle, { 3.0f, height * 0.5f - 8.0f, 16.0f, 16.0f }, theme::secondaryText);
+    g.setColour (theme::separator);
+    g.fillRect (bounds.removeFromBottom (1));
+}
+
+int RowMotion::visibleTop (int top, int rowHeight, int contentHeight, int viewportHeight)
+{
+    return juce::jlimit (0, juce::jmax (0, juce::jmin (contentHeight, viewportHeight) - rowHeight), top);
+}
+
+bool RowMotion::scroll (juce::Viewport& viewport, int pointer, double seconds)
+{
+    constexpr int zone = 32;
+    constexpr auto rowsPerSecond = 12.0;
+    const auto beyond = pointer < zone ? pointer - zone : juce::jmax (0, pointer - (viewport.getHeight() - zone));
+    if (! beyond || ! viewport.getVerticalScrollBar().isVisible())
+        return false;
+    const auto speed = juce::jlimit (-1.0, 1.0, static_cast<double> (beyond) / zone) * rowsPerSecond * height;
+    const auto before = viewport.getViewPositionY();
+    viewport.setViewPosition (0, before + juce::roundToInt (speed * seconds));
+    return viewport.getViewPositionY() != before;
+}
+
+bool RowMotion::approach (double& position, double target, double share)
+{
+    const auto distance = target - position;
+    if (std::abs (distance) < 0.5 || share >= 1.0)
+    {
+        position = target;
+        return false;
+    }
+    position += distance * share;
+    return true;
+}
+
+RowMotion::RowMotion (juce::Component& component, std::function<bool (double, double)> step)
+    : owner (component), advance (std::move (step)) {}
+
+void RowMotion::start (bool dragging)
+{
+    if (! owner.isShowing() || (! dragging && ! theme::animationsAreEnabled()))
+    {
+        if (std::exchange (sliding, false))
+            triggerAsyncUpdate();
+        advance (0.0, 1.0);
+        return;
+    }
+    if (sliding)
+        return;
+    sliding = true;
+    frames = juce::VBlankAttachment (&owner, [this, last = 0.0] (double now) mutable
+    {
+        if (! sliding)
+            return;
+        const auto seconds = last > 0.0 ? juce::jlimit (0.0, 0.05, now - last) : 0.0;
+        last = now;
+        constexpr auto slideSeconds = 0.065;
+        if (! advance (seconds, theme::animationsAreEnabled() ? 1.0 - std::exp (-seconds / slideSeconds) : 1.0))
+        {
+            sliding = false;
+            triggerAsyncUpdate(); // detach after returning from the frame callback
+        }
+    });
+}
+
+void RowMotion::handleAsyncUpdate()
+{
+    if (! sliding)
+        frames = {};
+}
+
+LiftedRow::LiftedRow (juce::Component& row)
+{
+    const auto scale = juce::Component::getApproximateScaleFactorForComponent (&row)
+                     * static_cast<float> (row.getPeer() != nullptr ? row.getPeer()->getPlatformScaleFactor() : 1.0);
+    picture = row.createComponentSnapshot (row.getLocalBounds(), true, scale);
+    setSize (row.getWidth() + 2 * margin, row.getHeight() + 2 * margin);
+    setInterceptsMouseClicks (false, false);
+    setBufferedToImage (true);
+}
+
+void LiftedRow::paint (juce::Graphics& g)
+{
+    const auto card = getLocalBounds().reduced (margin);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.7f), margin, { 0, 2 }).drawForRectangle (g, card);
+    g.setOpacity (1.0f);
+    g.drawImage (picture, card.toFloat());
+}
+
 GroupPanel::GroupPanel()
 {
     setFocusContainerType (FocusContainerType::focusContainer);
@@ -233,10 +333,94 @@ TextLabel::TextLabel (juce::Colour colour, juce::Justification justification)
     setInterceptsMouseClicks (false, false);
 }
 
+GroupAnimation::GroupAnimation (juce::Colour background) : fill (background)
+{
+    setOpaque (true);
+    setInterceptsMouseClicks (false, false);
+}
+
+void GroupAnimation::finish()
+{
+    setVisible (false);
+    frames = {};
+    open = {};
+    closed = {};
+}
+
+void GroupAnimation::toggle (juce::Viewport& viewport, int headerY, int headerHeight, int bodyHeight, bool expand,
+                             const std::function<void()>& change)
+{
+    finish();
+    if (! viewport.isShowing() || viewport.getPeer() == nullptr || ! theme::animationsAreEnabled())
+        return change();
+
+    const auto scale = getApproximateScaleFactorForComponent (&viewport) * static_cast<float> (viewport.getPeer()->getPlatformScaleFactor());
+    const auto snapshot = [&viewport, scale]
+    {
+        const juce::Rectangle<int> area (viewport.getMaximumVisibleWidth(), viewport.getHeight());
+        return View { viewport.createComponentSnapshot (area, true, scale), area, viewport.getViewPositionY() };
+    };
+
+    auto before = snapshot();
+    change();
+    auto after = snapshot();
+    if (before.picture.isNull() || after.picture.isNull())
+        return;
+
+    setBounds (getParentComponent()->getLocalArea (&viewport, after.area));
+    opens = expand;
+    open = opens ? after : before;
+    closed = opens ? before : after;
+    titleY = headerY;
+    splitAt = headerY + headerHeight;
+    // Animate only the visible portion, even when the list scrolls to follow the header.
+    fullHeight = juce::jlimit (0, bodyHeight, juce::jmax (open.top + open.area.getHeight() - splitAt, open.top - closed.top));
+    firstFrame = progress = 0.0;
+    setVisible (true);
+    frames = juce::VBlankAttachment (this, [this] (double now)
+    {
+        if (progress >= 1.0)
+            return;
+        if (firstFrame <= 0.0)
+            firstFrame = now;
+        progress = juce::jmin (1.0, (now - firstFrame) / theme::unrollSeconds);
+        repaint();
+        if (progress >= 1.0)
+            juce::MessageManager::callAsync ([self = SafePointer<GroupAnimation> (this)]
+            {
+                if (self && self->progress >= 1.0)
+                    self->finish();
+            });
+    });
+}
+
+void GroupAnimation::paint (juce::Graphics& g)
+{
+    const auto openShare = opens ? theme::easedOut (progress) : 1.0 - theme::easedOut (progress);
+    const auto top = closed.top + juce::roundToInt ((open.top - closed.top) * openShare);
+    const auto height = juce::roundToInt (fullHeight * openShare);
+    const auto draw = [this, &g, top] (const View& view, int from, int to, int movedBy)
+    {
+        const juce::Graphics::ScopedSaveState state (g);
+        if (g.reduceClipRegion (0, from + movedBy - top, getWidth(), to - from))
+            g.drawImage (view.picture, view.area.translated (0, view.top + movedBy - top).toFloat());
+    };
+
+    g.fillAll (fill);
+    draw (closed, 0, splitAt, 0);
+    g.setOpacity (static_cast<float> (openShare));
+    draw (open, titleY, splitAt, 0);
+    g.setOpacity (1.0f);
+    draw (open, splitAt, splitAt + height, 0);
+    draw (closed, splitAt, splitAt + getHeight() + fullHeight, height);
+}
+
 void FadeIn::start()
 {
-    if (! component.isShowing() || ! theme::animationsAreEnabled())
+    if (! component.isShowing() || component.getPeer() == nullptr || ! theme::animationsAreEnabled())
     {
+        isRunning = false;
+        frames = {};
         component.setAlpha (1.0f);
         return;
     }

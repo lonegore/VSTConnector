@@ -9,6 +9,27 @@ FetchContent_Declare(juce
 
 FetchContent_MakeAvailable(juce)
 
+# JUCE moves the file-name caret by sending Home and End to the desktop.
+# Keep the native asynchronous dialog, without triggering system-wide shortcuts.
+function(vstc_use_native_chooser_without_keystrokes target)
+    set(gui "${juce_SOURCE_DIR}/modules/juce_gui_basics")
+    set(copy "${CMAKE_CURRENT_BINARY_DIR}/juce-gui")
+    set(chooser "native/juce_FileChooser_windows.cpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gui}/${chooser}")
+    file(READ "${gui}/${chooser}" original)
+    string(REPLACE "focusWorkaround(); return updateHwnd (d);" "return updateHwnd (d);" patched "${original}")
+    if(patched STREQUAL original OR patched MATCHES "focusWorkaround\\(\\);")
+        message(FATAL_ERROR "Review JUCE's Windows file chooser before updating the dependency.")
+    endif()
+
+    # Compile a private copy so even a shared, read-only offline JUCE tree is safe.
+    configure_file("${gui}/juce_gui_basics.cpp" "${copy}/juce_gui_basics.cpp" COPYONLY)
+    file(CONFIGURE OUTPUT "${copy}/${chooser}" CONTENT "${patched}" @ONLY)
+    set_source_files_properties("${gui}/juce_gui_basics.cpp" PROPERTIES HEADER_FILE_ONLY TRUE)
+    set_source_files_properties("${copy}/juce_gui_basics.cpp" PROPERTIES INCLUDE_DIRECTORIES "${gui}")
+    target_sources(${target} PRIVATE "${copy}/juce_gui_basics.cpp")
+endfunction()
+
 # The VST2 interface comes from FST (third_party/fst), an independent GPL-3.0-or-later
 # implementation. No Steinberg VST2 SDK file is used or required.
 

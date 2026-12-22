@@ -1,3 +1,6 @@
+#include "CaptureTest.h"
+#include "apo/CaptureHost.h"
+#include "apo/HostBridge.h"
 #include "TestSupport.h"
 #include "effects/TestEffectDsp.h"
 #include "plugins/EffectChain.h"
@@ -20,6 +23,9 @@ public:
         verifyFormat (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll"));
         verifyFormat (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH));
         verifyMixedOrder();
+        verifyCaptureSessions();
+        verifyMissedDeadline();
+        verifyPacketLengths();
     }
 
 private:
@@ -134,21 +140,275 @@ private:
         independent->releaseResources();
     }
 
+    /** Twice the input from VST2, then +0.1 from VST3. */
+    std::vector<Instance> createGainThenBias()
+    {
+        std::vector<Instance> effects;
+        effects.push_back (create (describe (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll"))));
+        effects.push_back (create (describe (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH))));
+
+        if (effects[0] == nullptr || effects[1] == nullptr)
+            return {};
+
+        setParameter (*effects[0], TestEffectDsp::amount, 1.0f);
+        setParameter (*effects[1], TestEffectDsp::operation, 1.0f);
+        setParameter (*effects[1], TestEffectDsp::amount, 0.1f);
+        return effects;
+    }
+
     void verifyMixedOrder()
     {
         beginTest ("The order of a VST2 and a VST3 effect matters and is respected");
-        auto gain = create (describe (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll")));
-        auto bias = create (describe (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH)));
+        const auto effects = createGainThenBias();
 
-        if (gain == nullptr || bias == nullptr)
+        if (effects.empty())
             return;
 
-        setParameter (*gain, TestEffectDsp::amount, 1.0f); // x2
-        setParameter (*bias, TestEffectDsp::operation, 1.0f);
-        setParameter (*bias, TestEffectDsp::amount, 0.1f); // +0.1
+        expectWithinAbsoluteError (processConstant ({ effects[0].get(), effects[1].get() }, 0.2f), 0.5f, 1.0e-4f);
+        expectWithinAbsoluteError (processConstant ({ effects[1].get(), effects[0].get() }, 0.2f), 0.6f, 1.0e-4f);
+    }
 
-        expectWithinAbsoluteError (processConstant ({ gain.get(), bias.get() }, 0.2f), 0.5f, 1.0e-4f);
-        expectWithinAbsoluteError (processConstant ({ bias.get(), gain.get() }, 0.2f), 0.6f, 1.0e-4f);
+    /** The peer checks the samples, refusals and silence. Here the host comes and goes. */
+    void verifyCaptureSessions()
+    {
+        beginTest ("A capture peer gets VST2 then VST3 audio, loses the host and gets a new one");
+        constexpr auto cycles = 6;
+        const auto prefix = "Local\\VstcTest-" + juce::Uuid().toString() + "-";
+        const apo::Handle next (CreateEventW (nullptr, FALSE, FALSE, (prefix + "next").toWideCharPointer()));
+        const apo::Handle done (CreateEventW (nullptr, FALSE, FALSE, (prefix + "done").toWideCharPointer()));
+        juce::ChildProcess peer;
+        const auto started = peer.start (juce::StringArray { TEST_CAPTURE_PEER, prefix, juce::String (cycles) }, 0);
+        expect (started);
+        captureTest::Resources afterFirst;
+
+        const auto peerAsks = [&]
+        {
+            auto asked = false;
+            test::pumpUntil ([&] { return (asked = WaitForSingleObject (next.get(), 0) == WAIT_OBJECT_0) || ! peer.isRunning(); }, 20000);
+            return asked;
+        };
+
+        for (int cycle = 0; started && cycle < cycles && peerAsks(); ++cycle)
+        {
+            {
+                auto plugins = createGainThenBias();
+                CaptureHost captureHost (prefix);
+                std::vector<juce::AudioProcessor*> order;
+                for (const auto& plugin : plugins)
+                    order.push_back (plugin.get());
+                expect (captureHost.editChain ([&] (EffectChain& chain) { chain.setEffects (std::move (order)); }));
+                auto prepared = 0;
+                captureHost.onPrepare = [&] (double rate, int frames)
+                {
+                    ++prepared;
+                    expect (rate == sampleRateHz && frames == blockFrames);
+                    for (const auto& plugin : plugins)
+                        plugin->prepareToPlay (rate, frames);
+                };
+                captureHost.start (captureTest::microphone);
+                expect (captureHost.link() == CaptureHost::Link::waiting);
+                SetEvent (done.get());
+
+                expect (peerAsks());
+                expect (captureHost.link() == CaptureHost::Link::connected && captureHost.processedPackets() > captureTest::fullPackets);
+                expectEquals (prepared, 2, "once for each stream");
+                expect (captureHost.stop() && captureHost.link() == CaptureHost::Link::off);
+            }
+            SetEvent (done.get());
+
+            const auto resources = captureTest::Resources::count();
+            if (cycle == 0)
+                afterFirst = resources;
+            if (cycle == cycles - 1)
+                expect (! resources.leakedSince (afterFirst, cycle), "a host leaves something behind");
+        }
+
+        if (started && ! test::pumpUntil ([&] { return ! peer.isRunning(); }, 10000))
+        {
+            expect (false, "the peer hangs");
+            peer.kill();
+            peer.waitForProcessToFinish (5000);
+        }
+
+        expectEquals (static_cast<int> (peer.getExitCode()), 0, "the failed line of CapturePeer.cpp");
+    }
+
+    void verifyMissedDeadline()
+    {
+        beginTest ("Capture emits silence on a missed deadline and never replays late audio");
+        apo::Exchange exchange;
+        apo::CaptureBridge capture (exchange, { 1, 1, 48000 });
+        float sample = 0.25f, result = 1.0f;
+        APO_CONNECTION_PROPERTY input { reinterpret_cast<UINT_PTR> (&sample), 1, BUFFER_VALID, 0 };
+        APO_CONNECTION_PROPERTY output { reinterpret_cast<UINT_PTR> (&result), 0, BUFFER_INVALID, 0 };
+        capture.process (input, output);
+        expect (output.u32BufferFlags == BUFFER_SILENT && result == 0.0f);
+        expect (exchange.stereo[0][0] == sample && exchange.stereo[1][0] == sample);
+        sample = 0.5f;
+        result = 1.0f;
+        capture.process (input, output);
+        expect (output.u32BufferFlags == BUFFER_SILENT && result == 0.0f && exchange.stereo[0][0] == 0.25f);
+        exchange.state.store (apo::Exchange::State::output);
+        capture.process (input, output);
+        expect (output.u32BufferFlags == BUFFER_SILENT && exchange.stereo[0][0] == sample);
+        exchange.state.store (apo::Exchange::State::output);
+        input.u32BufferFlags = BUFFER_SILENT;
+        capture.process (input, output);
+        expect (output.u32BufferFlags == BUFFER_VALID && result == sample);
+        expect (exchange.stereo[0][0] == 0.0f && exchange.stereo[1][0] == 0.0f);
+        exchange.stereo[0][0] = std::numeric_limits<float>::quiet_NaN();
+        exchange.state.store (apo::Exchange::State::output);
+        capture.process (input, output);
+        expect (output.u32BufferFlags == BUFFER_SILENT && result == 0.0f);
+        exchange.state.store (apo::Exchange::State::output);
+        input.u32ValidFrameCount = 2;
+        result = 1.0f;
+        capture.process (input, output);
+        expect (output.u32ValidFrameCount == 0 && result == 1.0f);
+        expect (output.u32BufferFlags == BUFFER_SILENT && exchange.state.load() == apo::Exchange::State::output);
+    }
+
+    /** Every sample is unique for a long time, so a shift, a gap or a repeat of a single frame is noticed. */
+    void verifyPacketLengths()
+    {
+        beginTest ("Packets of changing length keep a constant delay, whatever is late or lost");
+
+        for (const auto& format : { apo::BlockFormat { 480, 2, 48000 }, apo::BlockFormat { 441, 1, 44100 },
+                                    apo::BlockFormat { apo::Exchange::maxFrames, 2, 48000 }, apo::BlockFormat { 1, 1, 48000 } })
+            verifyPackets (format, nullptr, 0);
+
+        beginTest ("An effect with a delay line sees every frame once");
+        auto effect = create (describe (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll")));
+        if (effect != nullptr)
+        {
+            constexpr auto delayFrames = 120;
+            setParameter (*effect, TestEffectDsp::latency, static_cast<float> (delayFrames) / TestEffectDsp::maxLatencySamples);
+            verifyPackets ({ blockFrames, 2, 48000 }, effect.get(), delayFrames);
+        }
+
+        beginTest ("The host refuses a packet that is longer than its own buffer");
+        apo::Exchange exchange;
+        juce::AudioBuffer<float> block (2, blockFrames);
+        for (const auto frames : { 0u, blockFrames + 1u, ~0u })
+        {
+            exchange.frames = frames;
+            exchange.state = apo::Exchange::State::input;
+            expectEquals (apo::takeRequest (exchange, block), 0);
+            expect (exchange.state.load() == apo::Exchange::State::idle);
+        }
+
+        beginTest ("The host only accepts the block of its own microphone in a format it knows");
+        const auto accepts = [] (const auto& change)
+        {
+            apo::Exchange offered;
+            apo::BlockFormat format;
+            apo::publish (offered, captureTest::microphone, captureTest::format, 1);
+            offered.state = apo::Exchange::State::input;
+            change (offered);
+            return apo::attach (offered, captureTest::microphone, format) && format == captureTest::format
+                && offered.state.load() == apo::Exchange::State::idle;
+        };
+        expect (accepts ([] (auto&) {}));
+        expect (! accepts ([] (auto& e) { e.version = 0; }));
+        expect (! accepts ([] (auto& e) { ++e.version; }));
+        expect (! accepts ([] (auto& e) { e.size -= 4; }));
+        expect (! accepts ([] (auto& e) { e.closed = 1; }));
+        expect (! accepts ([] (auto& e) { e.endpointId[0] = L'X'; }));
+        expect (! accepts ([] (auto& e) { e.endpointId[wcslen (captureTest::microphone)] = L'2'; }));
+        expect (! accepts ([] (auto& e) { e.format.maxFrames = apo::Exchange::maxFrames + 1; }));
+        expect (! accepts ([] (auto& e) { e.format.channels = 3; }));
+        expect (! accepts ([] (auto& e) { e.format.sampleRate = 0; }));
+    }
+
+    /** With an effect the host is always in time: lost packets would never reach its delay line. */
+    static void answer (apo::Exchange& exchange, SignalPath& path, juce::AudioBuffer<float>& block)
+    {
+        if (const auto frames = apo::takeRequest (exchange, block); frames > 0)
+        {
+            juce::AudioBuffer<float> packet (block.getArrayOfWritePointers(), 2, frames);
+            path.process (packet);
+            apo::reply (exchange, block, frames);
+        }
+    }
+
+    void verifyPackets (const apo::BlockFormat& format, juce::AudioProcessor* effect, int effectDelay)
+    {
+        const auto maxFrames = static_cast<int> (format.maxFrames);
+        const auto channels = static_cast<int> (format.channels);
+        apo::Exchange exchange;
+        apo::CaptureBridge capture (exchange, format);
+        SignalPath path;
+        path.prepare (format.sampleRate, maxFrames);
+        if (effect != nullptr)
+            path.chainForEditing().setEffects ({ effect });
+        juce::AudioBuffer<float> block (2, maxFrames);
+        block.clear();
+        for (int faded = 0; faded < 480; faded += maxFrames)
+            path.process (block);
+
+        juce::Random random (47);
+        std::vector<float> expected (static_cast<size_t> (maxFrames + effectDelay), 0.0f); // the delay, then one value per frame
+        std::vector<float> samples (format.maxFrames * format.channels);
+        int position = 0, previousStart = 0, wrong = 0, lost = 0;
+        auto previousIsOpen = false;
+
+        const auto call = [&] (std::uint32_t frames, APO_BUFFER_FLAGS flags)
+        {
+            APO_CONNECTION_PROPERTY buffer { reinterpret_cast<UINT_PTR> (samples.data()), frames, flags, 0 };
+            capture.process (buffer, buffer);
+            return buffer;
+        };
+
+        for (int packet = 0; packet < 3000; ++packet)
+        {
+            if (packet % 13 == 0) // neither of these may move anything
+            {
+                expectEquals (static_cast<int> (call (0, BUFFER_VALID).u32ValidFrameCount), 0);
+                expectEquals (static_cast<int> (call (format.maxFrames + 1, BUFFER_VALID).u32ValidFrameCount), 0);
+            }
+
+            const auto frames = packet % 5 == 0 ? maxFrames : 1 + random.nextInt (maxFrames);
+            const auto silent = random.nextInt (20) == 0;
+            const auto start = static_cast<int> (expected.size());
+
+            for (int i = 0; i < frames; ++i)
+            {
+                const auto value = static_cast<float> ((start + i) % 65521 + 1) / 65536.0f;
+                expected.push_back (silent ? 0.0f : value);
+                for (int channel = 0; channel < channels; ++channel)
+                    samples[static_cast<size_t> (i * channels + channel)] = channel == 0 ? value : -value;
+            }
+
+            // An unanswered packet is lost, and so is one that finds the host still busy.
+            const auto hostIsBusy = exchange.state.load() == apo::Exchange::State::input;
+            if (hostIsBusy && previousIsOpen)
+                std::fill (expected.begin() + previousStart, expected.begin() + start, 0.0f);
+            if (hostIsBusy)
+                std::fill (expected.begin() + start, expected.end(), 0.0f);
+            lost += hostIsBusy ? 1 : 0;
+            previousIsOpen = ! hostIsBusy;
+            previousStart = start;
+
+            const auto noData = packet % 2 == 0 ? BUFFER_SILENT : BUFFER_INVALID;
+            const auto result = call (static_cast<std::uint32_t> (frames), silent ? noData : BUFFER_VALID);
+            auto audible = false;
+            for (int i = 0; i < frames; ++i, ++position)
+            {
+                const auto value = expected[static_cast<size_t> (position)];
+                audible = audible || value != 0.0f;
+                for (int channel = 0; channel < channels; ++channel)
+                    wrong += samples[static_cast<size_t> (i * channels + channel)] != (channel == 0 ? value : -value) ? 1 : 0;
+            }
+            wrong += result.u32ValidFrameCount != static_cast<std::uint32_t> (frames) ? 1 : 0;
+            wrong += result.u32BufferFlags != (audible ? BUFFER_VALID : BUFFER_SILENT) ? 1 : 0;
+
+            if (effect != nullptr || random.nextInt (10) != 0)
+                answer (exchange, path, block);
+        }
+
+        expectEquals (wrong, 0, juce::String (maxFrames) + " frames");
+        expect (effect != nullptr ? lost == 0 : lost > 100);
+        expect (exchange.lost.load() >= static_cast<unsigned> (lost));
     }
 
     PluginHost host;

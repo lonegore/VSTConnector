@@ -12,9 +12,10 @@ public:
 
     std::function<void()> onSettings;
     std::function<void (juce::Component& button)> onProfilesMenu;
+    std::function<void (const juce::String&)> onProfileChosen;
     std::function<void()> onMinimise, onMaximise, onClose;
 
-    void refresh();
+    void refresh (const class DirectPage* direct = nullptr);
     void setMaximised (bool isMaximised);
 
     /** Which window control lies at a point, for Snap and the system menu. */
@@ -27,18 +28,24 @@ public:
 
 private:
     AppController& controller;
-    DropDown profileBox;
-    std::vector<juce::String> profileIds;
+    ProfileBox profileBox;
     TextLabel profileLabel { theme::secondaryText, juce::Justification::centredRight };
     PushButton profilesButton;
     PushButton settingsButton { theme::Icon::sliders };
     IconButton minimiseButton { theme::Icon::minimise }, maximiseButton { theme::Icon::maximise }, closeButton { theme::Icon::close };
 
-    juce::String statusText;
+    juce::String statusText, shortStatusText; // the short one is for narrow windows
     juce::Colour statusColour;
     bool statusIsActive = false;
 };
 
-/** The wording and colour of a status, shared with the tray icon. */
+/** Wording and colour are shared with the tray icon. */
+struct StatusLine
+{
+    juce::String text;
+    AppController::Status status; // of both modes, the one that needs more attention
+};
+
+StatusLine currentStatus (AppController& controller, const juce::String& separator);
 juce::String statusName (AppController::Status status);
 juce::Colour statusColour (AppController::Status status);

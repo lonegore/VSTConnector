@@ -1,7 +1,10 @@
 #include "ui/SmallSheets.h"
+#include "app/DirectRoutes.h"
 
 namespace
 {
+
+constexpr int questionWidth = 440;
 
 /** In the given order at the right edge, each as wide as its text. The action comes before "Cancel". */
 void placeButtons (juce::Rectangle<int> area, std::initializer_list<PushButton*> buttons)
@@ -17,10 +20,21 @@ void placeButtons (juce::Rectangle<int> area, std::initializer_list<PushButton*>
         }
 }
 
+/** Tall enough for the text of a question, whatever the language. */
+int questionHeight (const juce::String& question)
+{
+    juce::AttributedString text (question);
+    text.setFont (theme::font());
+    juce::TextLayout layout;
+    layout.createLayout (text, static_cast<float> (questionWidth - 60));
+    return juce::jmax (170, juce::roundToInt (layout.getHeight() * 1.15f) + 134);
+}
+
 } // namespace
 
-NameSheet::NameSheet (Text heading, Text confirmation, const juce::String& initialName, std::function<void (const juce::String&)> accepted)
-    : Sheet (420, 186), headingText (heading), confirmText (confirmation), onAccept (std::move (accepted))
+NameSheet::NameSheet (Text heading, Text confirmation, const juce::String& initialName, std::function<void (const juce::String&)> accepted,
+                      Text prompt)
+    : Sheet (420, 186), headingText (heading), confirmText (confirmation), promptText (prompt), onAccept (std::move (accepted))
 {
     for (auto* child : std::initializer_list<juce::Component*> { &label, &editor, &confirmButton, &cancelButton })
         addAndMakeVisible (child);
@@ -54,7 +68,7 @@ void NameSheet::accept()
 void NameSheet::refresh()
 {
     setHeading (tr (headingText).trimCharactersAtEnd (juce::String::charToString (0x2026)));
-    label.setText (tr (Text::profileName), juce::dontSendNotification);
+    label.setText (tr (promptText), juce::dontSendNotification);
     editor.setTitle (tr (Text::profileName));
     confirmButton.setButtonText (tr (confirmText));
     cancelButton.setButtonText (tr (Text::cancel));
@@ -69,7 +83,7 @@ void NameSheet::resized()
 }
 
 QuestionSheet::QuestionSheet (Text heading, juce::String questionText, Text confirmation, std::function<void()> accept)
-    : Sheet (440, 170), headingText (heading), confirmText (confirmation), question (std::move (questionText))
+    : Sheet (questionWidth, questionHeight (questionText)), headingText (heading), confirmText (confirmation), question (std::move (questionText))
 {
     for (auto* child : std::initializer_list<juce::Component*> { &label, &confirmButton, &cancelButton })
         addAndMakeVisible (child);
@@ -143,7 +157,8 @@ void SafeStartSheet::resized()
     label.setBounds (area.withTrimmedBottom (40));
 }
 
-DetailsSheet::DetailsSheet (AppController& appController) : Sheet (460, 468), controller (appController)
+DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
+    : Sheet (460, 468), controller (appController), direct (showDirect)
 {
     addAndMakeVisible (hint);
     addAndMakeVisible (closeButton);
@@ -155,6 +170,40 @@ DetailsSheet::DetailsSheet (AppController& appController) : Sheet (460, 468), co
 
 void DetailsSheet::refresh()
 {
+    setHeading (tr (Text::audioDetails));
+    closeButton.setButtonText (tr (Text::close));
+    lines = direct ? directLines() : cableLines();
+    hint.setText (tr (pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint), juce::dontSendNotification);
+    repaint();
+}
+
+std::vector<DetailsSheet::Line> DetailsSheet::directLines() const
+{
+    const auto stats = controller.directRoutes().summary();
+    const auto dash = juce::String::charToString (0x2014);
+    const auto measured = stats.highestRate > 0;
+    const auto ms = [&] (double value) { return measured ? tr (Text::milliseconds, { formatNumber (value, 1) }) : dash; };
+    auto rates = measured ? formatRate (stats.lowestRate) : dash;
+    if (stats.highestRate > stats.lowestRate)
+        rates += " – " + formatRate (stats.highestRate);
+
+    return {
+        { Text::detailsMode, Text::apoModeHint, "Windows APO, float32" },
+        { Text::directEnabled, Text::apoEnabledHint, juce::String (stats.enabled) },
+        { Text::apoInputs, Text::apoInputsHint, juce::String (stats.inputs) },
+        { Text::apoOutputs, Text::apoOutputsHint, juce::String (stats.outputs) },
+        { Text::apoPlugins, Text::apoPluginsHint, juce::String (stats.activePlugins) },
+        { Text::sampleRate, Text::apoRateHint, rates },
+        { Text::apoPacket, Text::apoPacketHint, ms (stats.longestPacketMs) },
+        { Text::apoPluginLatency, Text::apoPluginLatencyHint, ms (stats.maxPluginMs) },
+        { Text::apoTotalLatency, Text::apoTotalLatencyHint, ms (stats.maxTotalMs) },
+        { Text::apoLoad, Text::apoLoadHint, measured ? formatNumber (stats.maxLoadPercent, 1) + " %" : dash },
+        { Text::dropouts, Text::apoDropoutsHint, juce::String (stats.lost) },
+    };
+}
+
+std::vector<DetailsSheet::Line> DetailsSheet::cableLines() const
+{
     const auto& engine = controller.audioEngine();
     const auto isRunning = controller.audioState().isRunning();
     const auto dash = juce::String::charToString (0x2014);
@@ -163,9 +212,7 @@ void DetailsSheet::refresh()
     const auto whenRunning = [isRunning, &dash] (const juce::String& value) { return isRunning ? value : dash; };
     const auto milliseconds = [] (double seconds) { return tr (Text::milliseconds, { formatNumber (seconds * 1000.0, 1) }); };
 
-    setHeading (tr (Text::audioDetails));
-    closeButton.setButtonText (tr (Text::close));
-    lines = {
+    return {
         { Text::detailsMode, Text::detailsModeHint, "WASAPI Shared, float32" },
         { Text::detailsRequested, Text::detailsRequestedHint, juce::String (controller.appSettings().bufferFrames) },
         { Text::detailsInputPeriod, Text::detailsInputPeriodHint, whenRunning (isRunning ? formatBuffer (engine.inputFormat().periodFrames, rate) : dash) },
@@ -178,8 +225,6 @@ void DetailsSheet::refresh()
         { Text::detailsMonitorDropouts, Text::detailsMonitorDropoutsHint, whenRunning (juce::String (counters.monitorDropouts)) },
         { Text::detailsInvalid, Text::detailsInvalidHint, juce::String (counters.invalidBlocks) },
     };
-    hint.setText (tr (pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint), juce::dontSendNotification);
-    repaint();
 }
 
 void DetailsSheet::resized()

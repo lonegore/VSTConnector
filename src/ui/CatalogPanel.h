@@ -13,6 +13,7 @@ public:
     ~CatalogPanel() override;
 
     std::function<void()> onFolders;
+    std::function<void (const juce::PluginDescription&)> onAdd;
 
     void refresh();
     void resized() override;
@@ -36,8 +37,6 @@ private:
     {
         void paint (juce::Graphics& g) override;
     };
-
-    class Unrolling;
 
     int getNumRows() override { return static_cast<int> (rows.size()); }
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool isSelected) override;
@@ -63,7 +62,7 @@ private:
     PushButton foldersButton { theme::Icon::folder };
     PushButton scanButton { theme::Icon::refresh };
 
-    std::unique_ptr<Unrolling> unrolling; // covers the list while a group opens or closes
+    GroupAnimation unrolling { theme::panel };
     std::vector<Row> rows;
     std::set<juce::String> expandedVendors; // lower case
 };

@@ -1,5 +1,6 @@
 #include "ui/SettingsSheet.h"
 
+#include "app/DirectRoutes.h"
 #include "app/Strings.h"
 
 #include <windows.h>
@@ -55,7 +56,7 @@ SettingsSheet::SettingsSheet (AppController& appController) : Sheet (752, 480), 
     for (auto* child : std::initializer_list<juce::Component*> {
              &withWindowsButton, &withWindowsHint, &minimisedButton, &minimisedHint, &processingButton, &processingHint,
              &modeLabel, &modeValue, &inputLabel, &inputBox, &outputLabel, &outputBox, &languageLabel, &languageBox,
-             &logo, &versionLabel, &authorLabel, &authorLink, &projectLink, &aboutLabel, &updateButton, &downloadButton, &folderButton, &closeButton })
+             &logo, &versionLabel, &authorLabel, &authorLink, &projectLink, &aboutLabel, &updateButton, &downloadButton, &folderButton, &microphonesButton, &closeButton })
         addAndMakeVisible (child);
 
     for (auto* hint : { &withWindowsHint, &minimisedHint, &processingHint, &aboutLabel })
@@ -103,6 +104,11 @@ SettingsSheet::SettingsSheet (AppController& appController) : Sheet (752, 480), 
         refreshUpdate();
     };
     closeButton.onClick = [this] { close(); };
+    microphonesButton.onClick = [this]
+    {
+        close();
+        juce::MessageManager::callAsync (onDisableMicrophones);
+    };
     refresh();
 }
 
@@ -221,6 +227,9 @@ void SettingsSheet::refresh()
     projectLink.setTitle (tr (Text::projectOnGitHub));
     refreshUpdate();
     folderButton.setButtonText (tr (Text::openLogFolder));
+    microphonesButton.setButtonText (tr (Text::captureDisableAll));
+    microphonesButton.setVisible (onDisableMicrophones != nullptr && ! controller.directRoutes().namesEnabled().isEmpty());
+    microphonesButton.setEnabled (! controller.directRoutes().isChangingSetup());
     closeButton.setButtonText (tr (Text::close));
 }
 
@@ -230,6 +239,8 @@ void SettingsSheet::resized()
     auto footer = area.removeFromBottom (theme::controlHeight + 1);
     closeButton.setBounds (footer.removeFromRight (104));
     folderButton.setBounds (footer.removeFromLeft (250));
+    footer.removeFromLeft (12);
+    microphonesButton.setBounds (footer.removeFromLeft (230));
     area.removeFromBottom (theme::gap);
     aboutPanel.setBounds (area.removeFromBottom (122));
     area.removeFromBottom (10);

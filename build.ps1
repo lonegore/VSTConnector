@@ -48,6 +48,35 @@ try {
     if ($Package) {
         cmake --build --preset $Preset --target package
         if ($LASTEXITCODE) { throw 'Packaging failed.' }
+
+        # Check the final archive, even when older packages are still in the build folder.
+        $config = Get-Content -Raw -LiteralPath "build/$Preset/CPackConfig.cmake"
+        if ($config -cnotmatch 'set\(CPACK_PACKAGE_FILE_NAME "(VST-Connector-[0-9.]+-x64)"\)') {
+            throw 'Unexpected CPack archive name.'
+        }
+        $name = $Matches[1]
+        $path = "build/$Preset/$name.zip"
+        $expected = @(
+            'VST Connector.exe', 'README.md', 'README.ru.md', 'LICENSE'
+            'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/icon.png'
+            'licenses/FST.txt', 'licenses/JUCE.md', 'licenses/VST3-SDK.txt', 'licenses/LV2.txt'
+            'licenses/HarfBuzz.txt', 'licenses/SheenBidi.txt', 'licenses/libpng.txt', 'licenses/jpeglib.txt', 'licenses/zlib.txt'
+            foreach ($lang in 'en', 'ru') {
+                "docs/download-$lang.png"
+                foreach ($page in 'main', 'direct', 'settings', 'import', 'folders') { "docs/screenshots/$page-$lang.png" }
+            }
+        )
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $path).Path)
+        try {
+            $files = @($zip.Entries | Where-Object Name)
+            $diff = Compare-Object ($expected | ForEach-Object { "$name/$_" }) $files.FullName -CaseSensitive
+            if ($diff) { throw "Unexpected or missing package files: $($diff.InputObject -join ', ')" }
+            if ($files | Where-Object Length -eq 0) { throw 'Empty file in package.' }
+            Write-Host "Verified $($files.Count) files in $path"
+        }
+        finally { $zip.Dispose() }
+        if ($env:GITHUB_OUTPUT) { "archive=$path" | Out-File $env:GITHUB_OUTPUT -Encoding utf8 -Append }
     }
 }
 finally { Pop-Location }

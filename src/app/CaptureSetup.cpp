@@ -1,0 +1,704 @@
+#include "app/CaptureSetup.h"
+
+#include "apo/CaptureApo.h"
+#include "apo/RegistryNames.h"
+#include "app/Sha256.h"
+#include "audio/Wasapi.h"
+
+#include <cfgmgr32.h>
+#include <winternl.h>
+#include <devicetopology.h>
+#include <initguid.h>
+#include <devpkey.h>
+#include <sddl.h>
+#include <shellapi.h>
+
+#include <optional>
+#include <vector>
+
+// Exported by Windows and documented as ZwDeleteKey, but missing in the headers of the SDK.
+extern "C" NTSTATUS NTAPI NtDeleteKey (HANDLE key);
+
+namespace
+{
+
+// Property names of effects, from the Windows SDK (audioenginebaseapo.h).
+constexpr auto effectProperty = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},";
+constexpr auto modesProperty = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},";
+constexpr auto effectsOffValue = L"{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
+constexpr auto defaultMode = L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
+constexpr auto deviceNameValue = L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6"; // DEVPKEY_DeviceInterface_FriendlyName
+constexpr auto captureEndpoint = "{0.0.1.00000000}.";
+constexpr auto renderEndpoint = "{0.0.0.00000000}.";
+constexpr auto effectList = "\\AudioEngine\\AudioProcessingObjects\\"; // within the registered classes
+
+enum Slot { legacyStream = 1, stream = 5, mode = 6, endpoint = 7, firstComposite = 13, lastComposite = 15 };
+
+std::wstring effectAt (int slot) { return effectProperty + std::to_wstring (slot); }
+std::wstring modesAt (int slot) { return modesProperty + std::to_wstring (slot); }
+
+std::wstring wide (const juce::String& text) { return text.toWideCharPointer(); }
+
+juce::String textOf (REFCLSID id)
+{
+    wchar_t text[40] {};
+    StringFromGUID2 (id, text, ARRAYSIZE (text));
+    return text;
+}
+
+bool isOurClass (const juce::String& text)
+{
+    CLSID id {};
+    return text.isNotEmpty() && SUCCEEDED (CLSIDFromString (text.toWideCharPointer(), &id)) && apo::isCaptureClass (id);
+}
+
+/** An open registry key. The functions return Windows errors. */
+class Key
+{
+public:
+    Key() = default;
+    ~Key() { close(); }
+    Key (const Key&) = delete;
+    Key& operator= (const Key&) = delete;
+
+    LSTATUS open (HKEY parent, const std::wstring& path, REGSAM access)
+    {
+        close();
+        return RegOpenKeyExW (parent, path.c_str(), 0, access, &key);
+    }
+
+    LSTATUS create (HKEY parent, const std::wstring& path, DWORD options = REG_OPTION_NON_VOLATILE)
+    {
+        close();
+        return RegCreateKeyExW (parent, path.c_str(), 0, nullptr, options, KEY_QUERY_VALUE | KEY_SET_VALUE | DELETE, nullptr, &key, nullptr);
+    }
+
+    bool has (const std::wstring& name) const { return RegQueryValueExW (key, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
+
+    juce::String text (const std::wstring& name) const
+    {
+        const auto all = texts (name);
+        return all[0];
+    }
+
+    /** REG_SZ or REG_MULTI_SZ. Empty if there is no such value. */
+    juce::StringArray texts (const std::wstring& name, bool* complete = nullptr) const
+    {
+        DWORD bytes = 0, type = 0;
+        juce::StringArray result;
+        constexpr DWORD kinds = RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ;
+        const auto status = RegGetValueW (key, nullptr, name.c_str(), kinds, &type, nullptr, &bytes);
+        if (complete)
+            *complete = status == ERROR_FILE_NOT_FOUND;
+        if (status != ERROR_SUCCESS)
+            return result;
+        std::vector<wchar_t> buffer (bytes / sizeof (wchar_t) + 2, L'\0');
+        if (RegGetValueW (key, nullptr, name.c_str(), kinds, &type, buffer.data(), &bytes) != ERROR_SUCCESS)
+            return result;
+        if (complete)
+            *complete = true;
+        for (const wchar_t* next = buffer.data(); *next != 0; next += wcslen (next) + 1)
+            result.add (next);
+        return result;
+    }
+
+    std::optional<DWORD> number (const std::wstring& name) const
+    {
+        DWORD value = 0, bytes = sizeof (value);
+        if (RegGetValueW (key, nullptr, name.c_str(), RRF_RT_REG_DWORD, nullptr, &value, &bytes) != ERROR_SUCCESS)
+            return std::nullopt;
+        return value;
+    }
+
+    LSTATUS set (const std::wstring& name, const std::wstring& value) const
+    {
+        return RegSetValueExW (key, name.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*> (value.c_str()),
+                               static_cast<DWORD> ((value.size() + 1) * sizeof (wchar_t)));
+    }
+
+    LSTATUS set (const std::wstring& name, DWORD value) const
+    {
+        return RegSetValueExW (key, name.c_str(), 0, REG_DWORD, reinterpret_cast<const BYTE*> (&value), sizeof (value));
+    }
+
+    LSTATUS setList (const std::wstring& name, const juce::StringArray& values) const
+    {
+        std::wstring all;
+        for (const auto& value : values)
+            all.append (wide (value)).push_back (L'\0');
+        all.push_back (L'\0');
+        return RegSetValueExW (key, name.c_str(), 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*> (all.data()),
+                               static_cast<DWORD> (all.size() * sizeof (wchar_t)));
+    }
+
+    LSTATUS removeValue (const std::wstring& name) const { return RegDeleteValueW (key, name.c_str()); }
+
+    /** RegDeleteKey would check the permissions anew, although this handle may already delete the key. */
+    LSTATUS removeIfEmpty()
+    {
+        DWORD values = 0, keys = 0;
+        const auto status = RegQueryInfoKeyW (key, nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr);
+        if (status != ERROR_SUCCESS || values > 0 || keys > 0)
+            return status;
+        const auto result = RtlNtStatusToDosError (NtDeleteKey (key));
+        close();
+        return static_cast<LSTATUS> (result);
+    }
+
+    juce::StringArray subKeys (bool* complete = nullptr) const
+    {
+        juce::StringArray result;
+        wchar_t name[256];
+        LSTATUS status;
+        for (DWORD length = ARRAYSIZE (name); (status = RegEnumKeyExW (key, static_cast<DWORD> (result.size()), name, &length, nullptr, nullptr, nullptr, nullptr)) == ERROR_SUCCESS;
+             length = ARRAYSIZE (name))
+            result.add (name);
+        if (complete)
+            *complete = status == ERROR_NO_MORE_ITEMS;
+        return result;
+    }
+
+private:
+    void close()
+    {
+        if (key != nullptr)
+            RegCloseKey (key);
+        key = nullptr;
+    }
+
+    HKEY key = nullptr;
+};
+
+juce::uint32 failed (LSTATUS status) noexcept { return static_cast<juce::uint32> (status); }
+
+/** The key of a capture endpoint within "devices". Empty for anything that is not a well-formed ID, because the
+    elevated instance gets it from outside. */
+juce::String deviceKey (const juce::String& endpointId)
+{
+    const auto prefix = endpointId.startsWith (renderEndpoint) ? renderEndpoint : captureEndpoint;
+    const auto guid = endpointId.fromFirstOccurrenceOf (prefix, false, false);
+    GUID parsed {};
+    if (! endpointId.startsWith (prefix) || guid.length() != 38 || FAILED (CLSIDFromString (guid.toWideCharPointer(), &parsed)))
+        return {};
+    return guid;
+}
+
+bool isUser (const juce::String& sidText)
+{
+    PSID sid = nullptr;
+    if (! ConvertStringSidToSidW (sidText.toWideCharPointer(), &sid))
+        return false;
+    wchar_t name[256] {}, domain[256] {};
+    DWORD nameLength = ARRAYSIZE (name), domainLength = ARRAYSIZE (domain);
+    SID_NAME_USE use {};
+    const auto found = LookupAccountSidW (nullptr, sid, name, &nameLength, domain, &domainLength, &use);
+    LocalFree (sid);
+    return found && use == SidTypeUser; // never a group, which would open the microphone to others
+}
+
+/** Lets this process create a key that only the audio service may otherwise create. The permissions stay as they are. */
+void allowRestore()
+{
+    HANDLE raw = nullptr;
+    if (! OpenProcessToken (GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &raw))
+        return;
+    const apo::Handle token (raw);
+    for (const auto* name : { L"SeRestorePrivilege", L"SeBackupPrivilege" })
+    {
+        TOKEN_PRIVILEGES change { 1, {} };
+        change.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if (LookupPrivilegeValueW (nullptr, name, &change.Privileges[0].Luid))
+            AdjustTokenPrivileges (token.get(), FALSE, &change, 0, nullptr, nullptr);
+    }
+}
+
+/** Creates or opens the settings of a device with the right to create and delete the key itself. */
+LSTATUS createProtected (const CaptureSetup::Places& places, Key& key, const std::wstring& path)
+{
+    if (places.needsElevation)
+        allowRestore();
+    return key.create (places.hive, path, places.needsElevation ? REG_OPTION_BACKUP_RESTORE : REG_OPTION_NON_VOLATILE);
+}
+
+/** Windows reads the effects of a device when it appears. This is what "disable" and "enable" in the device manager
+    do. Not marked as persistent, so even a crash in between leaves nothing behind after a restart. */
+bool restartAudioDevice (const juce::String& endpointId)
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    ComPtr<IDeviceTopology> topology;
+    ComPtr<IConnector> connector;
+    LPWSTR connected = nullptr;
+    if (FAILED (wasapi::createEnumerator (enumerator)) || FAILED (enumerator->GetDevice (endpointId.toWideCharPointer(), &device))
+        || FAILED (device->Activate (__uuidof (IDeviceTopology), CLSCTX_ALL, nullptr, reinterpret_cast<void**> (topology.GetAddressOf())))
+        || FAILED (topology->GetConnector (0, &connector)) || FAILED (connector->GetDeviceIdConnectedTo (&connected)))
+        return false;
+
+    // {2}.\\?\usb#...#{interface class}\name/pin
+    const auto path = juce::String (connected).fromFirstOccurrenceOf ("}.", false, false).upToLastOccurrenceOf ("/", false, false);
+    CoTaskMemFree (connected);
+    wchar_t instance[MAX_DEVICE_ID_LEN] {};
+    ULONG bytes = sizeof (instance);
+    DEVPROPTYPE type = 0;
+    DEVINST node = 0;
+    if (CM_Get_Device_Interface_PropertyW (path.toWideCharPointer(), &DEVPKEY_Device_InstanceId, &type, reinterpret_cast<BYTE*> (instance), &bytes, 0) != CR_SUCCESS
+        || CM_Locate_DevNodeW (&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+        return false;
+
+    const auto disabled = CM_Disable_DevNode (node, CM_DISABLE_UI_NOT_OK) == CR_SUCCESS;
+    if (disabled)
+        Sleep (500);
+
+    // The user must not lose the microphone because the driver was busy for a moment.
+    auto enabled = false;
+    for (int attempt = 0; attempt < 10 && ! enabled; ++attempt)
+    {
+        if (attempt > 0)
+            Sleep (300);
+        enabled = CM_Enable_DevNode (node, 0) == CR_SUCCESS;
+    }
+    return enabled && disabled;
+}
+
+} // namespace
+
+CaptureSetup::Places CaptureSetup::Places::ofWindows()
+{
+    return { HKEY_LOCAL_MACHINE,
+             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Capture",
+             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Audio",
+             "SOFTWARE\\Classes",
+             apo::registry::ownKey,
+             juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory).getChildFile ("VST Connector"),
+             true,
+             restartAudioDevice,
+             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render" };
+}
+
+const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
+{
+    return id.startsWith (renderEndpoint) ? outputs : devices;
+}
+
+CaptureSetup::CaptureSetup (Places placesToUse, juce::MemoryBlock dllBytes) : places (std::move (placesToUse)), dll (std::move (dllBytes))
+{
+    auto id = apo::captureClass;
+    juce::MemoryBlock hash;
+    hash.loadFromHexString (sha256 (dll));
+    if (hash.getSize() > apo::buildBytes)
+        std::memcpy (id.Data4 + sizeof (id.Data4) - apo::buildBytes, hash.getData(), apo::buildBytes);
+    currentClass = textOf (id);
+}
+
+juce::MemoryBlock CaptureSetup::embeddedDll()
+{
+    const auto resource = FindResourceW (nullptr, L"CAPTURE_APO", MAKEINTRESOURCEW (10)); // RT_RCDATA
+    const auto loaded = resource != nullptr ? LoadResource (nullptr, resource) : nullptr;
+    return loaded != nullptr ? juce::MemoryBlock (LockResource (loaded), SizeofResource (nullptr, resource)) : juce::MemoryBlock();
+}
+
+juce::String CaptureSetup::currentUser()
+{
+    HANDLE raw = nullptr;
+    if (! OpenProcessToken (GetCurrentProcess(), TOKEN_QUERY, &raw))
+        return {};
+    const apo::Handle token (raw);
+    alignas (TOKEN_USER) BYTE buffer[sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE] {};
+    DWORD bytes = 0;
+    LPWSTR text = nullptr;
+    if (! GetTokenInformation (token.get(), TokenUser, buffer, sizeof (buffer), &bytes)
+        || ! ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER*> (buffer)->User.Sid, &text))
+        return {};
+    const juce::String result (text);
+    LocalFree (text);
+    return result;
+}
+
+CaptureSetup::State CaptureSetup::state (const juce::String& endpointId) const
+{
+    const auto device = deviceKey (endpointId);
+    State result;
+    const auto& root = places.rootFor (endpointId);
+    if (places.hive == nullptr || device.isEmpty() || root.isEmpty())
+    {
+        result.obstacle = Obstacle::unknownDevice;
+        return result;
+    }
+
+    Key key, own, effects;
+    const auto isNoted = own.open (places.hive, wide (places.own + "\\" + endpointId), KEY_QUERY_VALUE) == ERROR_SUCCESS;
+    result.enabled = result.outdated = isNoted;
+    if (key.open (places.hive, wide (root + "\\" + device), KEY_QUERY_VALUE) != ERROR_SUCCESS)
+    {
+        result.obstacle = Obstacle::unknownDevice;
+        return result;
+    }
+
+    const auto opened = effects.open (places.hive, wide (root + "\\" + device + "\\FxProperties"), KEY_QUERY_VALUE);
+    if (opened == ERROR_SUCCESS)
+    {
+        const auto current = effects.text (effectAt (endpoint));
+        result.installed = isOurClass (current);
+        result.enabled = isNoted || result.installed;
+        result.outdated = result.enabled && (! isNoted || ! current.equalsIgnoreCase (currentClass) || own.text (apo::registry::user) != currentUser()
+                                             || ! isCurrent (dllOf (currentClass)));
+        auto isOccupied = (! result.installed && effects.has (effectAt (endpoint))) || effects.has (effectAt (2));
+
+        // Windows prefers lists of effects to single ones. We do not add ourselves to the lists of others.
+        for (int slot = firstComposite; slot <= lastComposite; ++slot)
+            isOccupied = isOccupied || effects.has (effectAt (slot));
+        if (const auto modes = effects.texts (modesAt (endpoint)); ! modes.isEmpty() && ! modes.contains (juce::String (defaultMode), true))
+            isOccupied = true;
+
+        if (isOccupied)
+            result.obstacle = Obstacle::occupied;
+        else if (effects.number (effectsOffValue).value_or (0) != 0)
+            result.obstacle = Obstacle::effectsOff;
+    }
+
+    else if (opened != ERROR_FILE_NOT_FOUND && opened != ERROR_PATH_NOT_FOUND)
+        result.obstacle = Obstacle::unknownDevice;
+
+    // Without this value of the user's own the audio service only loads components with a signature of Microsoft.
+    Key audio;
+    if (audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE) != ERROR_SUCCESS || audio.number (L"DisableProtectedAudioDG").value_or (0) == 0)
+        result.obstacle = Obstacle::protectedAudio;
+
+    return result;
+}
+
+std::vector<CaptureSetup::Microphone> CaptureSetup::enabled() const
+{
+    std::vector<Microphone> result;
+    Key devices, own;
+    if (places.hive == nullptr)
+        return result;
+
+    juce::StringArray ids;
+    if (own.open (places.hive, wide (places.own), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
+        ids = own.subKeys();
+    for (const auto* prefix : { captureEndpoint, renderEndpoint })
+    {
+        const auto& root = places.rootFor (prefix);
+        if (root.isNotEmpty() && devices.open (places.hive, wide (root), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
+            for (const auto& device : devices.subKeys())
+                ids.addIfNotAlreadyThere (prefix + device, true);
+    }
+
+    for (const auto& id : ids)
+        if (state (id).enabled)
+        {
+            Key note, properties;
+            const auto isOurs = note.open (places.hive, wide (places.own + "\\" + id), KEY_QUERY_VALUE) == ERROR_SUCCESS
+                             && note.text (apo::registry::user) == currentUser();
+            juce::String name;
+            if (properties.open (places.hive, wide (places.rootFor (id) + "\\" + deviceKey (id) + "\\Properties"), KEY_QUERY_VALUE) == ERROR_SUCCESS)
+                name = properties.text (deviceNameValue);
+            result.push_back ({ id, name.isEmpty() ? id : name, isOurs });
+        }
+    return result;
+}
+
+bool CaptureSetup::isActive (const juce::String& endpointId) const
+{
+    Key device;
+    return device.open (places.hive, wide (places.rootFor (endpointId) + "\\" + deviceKey (endpointId)), KEY_QUERY_VALUE) == ERROR_SUCCESS
+        && (device.number (L"DeviceState").value_or (0) & 0xf) == DEVICE_STATE_ACTIVE; // Windows keeps marks of its own above
+}
+
+namespace
+{
+
+/** Refers to nothing but its own copies, because the program may end while Windows still asks the user. */
+CaptureSetup::Outcome runWithRights (const std::wstring& program, const std::wstring& parameters)
+{
+    using Outcome = CaptureSetup::Outcome;
+    SHELLEXECUTEINFOW info { sizeof (info) };
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = program.c_str();
+    info.lpParameters = parameters.c_str();
+    info.nShow = SW_HIDE;
+
+    if (! ShellExecuteExW (&info) || info.hProcess == nullptr)
+    {
+        const auto error = GetLastError();
+        return { error == ERROR_CANCELLED ? Outcome::Kind::cancelled : Outcome::Kind::failed, error };
+    }
+
+    const apo::Handle process (info.hProcess);
+    DWORD exitCode = 0;
+    WaitForSingleObject (process.get(), INFINITE);
+    if (! GetExitCodeProcess (process.get(), &exitCode))
+        return { Outcome::Kind::failed, GetLastError() };
+    return Outcome::fromExitCode (exitCode);
+}
+
+} // namespace
+
+std::function<CaptureSetup::Outcome()> CaptureSetup::changeTask (const juce::StringArray& endpointIds, bool shouldInstall) const
+{
+    if (! places.needsElevation)
+        return [setup = *this, endpointIds, shouldInstall] { return setup.changeDirectly (endpointIds, shouldInstall, currentUser()); };
+
+    const auto program = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+    const juce::StringArray parameters { commandLineSwitch, shouldInstall ? "on" : "off", currentUser(), endpointIds.joinIntoString (" ") };
+    return [program = wide (program), parameters = wide (parameters.joinIntoString (" "))] { return runWithRights (program, parameters); };
+}
+
+int CaptureSetup::runElevated (const juce::StringArray& arguments)
+{
+    if (arguments.size() < 4 || (arguments[1] != "on" && arguments[1] != "off"))
+        return Outcome { Outcome::Kind::failed, ERROR_INVALID_PARAMETER }.toExitCode();
+
+    const auto com = CoInitializeEx (nullptr, COINIT_MULTITHREADED);
+    auto endpointIds = arguments;
+    endpointIds.removeRange (0, 3);
+    const auto result = CaptureSetup (Places::ofWindows()).changeDirectly (endpointIds, arguments[1] == "on", arguments[2]);
+    if (SUCCEEDED (com))
+        CoUninitialize();
+    return result.toExitCode();
+}
+
+/** One device that fails does not keep the others from being changed. The first failure is the one reported. */
+CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& endpointIds, bool shouldInstall, const juce::String& user) const
+{
+    const auto isValid = [this] (const juce::String& id) { return deviceKey (id).isNotEmpty() && places.rootFor (id).isNotEmpty(); };
+    if (places.hive == nullptr || endpointIds.isEmpty() || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
+        return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
+
+    Outcome result;
+    auto isAnyChanged = false, isAnyWaiting = false;
+    for (const auto& id : endpointIds)
+    {
+        const auto error = shouldInstall ? 0 : remove (id);
+        const auto outcome = shouldInstall ? install (id, user) : Outcome { error == 0 ? Outcome::Kind::done : Outcome::Kind::failed, error };
+        if (outcome.kind == Outcome::Kind::done)
+        {
+            isAnyChanged = true;
+            // An absent device is read when it appears.
+            isAnyWaiting = (isActive (id) && places.restartDevice && ! places.restartDevice (id)) || isAnyWaiting;
+        }
+        else if (result.kind == Outcome::Kind::done)
+            result = outcome;
+    }
+
+    if (isAnyChanged)
+        unregisterUnused(); // now that Windows has let go of it
+    if (result.kind == Outcome::Kind::done && isAnyWaiting)
+        result.kind = Outcome::Kind::reconnect;
+    return result;
+}
+
+CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, const juce::String& user) const
+{
+    if (const auto before = state (endpointId); before.obstacle != Obstacle::none)
+        return { Outcome::Kind::blocked, static_cast<juce::uint32> (before.obstacle) };
+    if (const auto error = registerDll(); error != 0)
+        return { Outcome::Kind::failed, error };
+
+    const auto path = wide (places.rootFor (endpointId) + "\\" + deviceKey (endpointId) + "\\FxProperties");
+    Key effects, own;
+    auto status = effects.open (places.hive, path, KEY_QUERY_VALUE | KEY_SET_VALUE);
+    const auto isMissing = status == ERROR_FILE_NOT_FOUND;
+    if (isMissing || status == ERROR_SUCCESS)
+        status = own.create (places.hive, wide (places.own + "\\" + endpointId));
+    if (status == ERROR_SUCCESS)
+        status = own.set (apo::registry::user, wide (user));
+    if (status == ERROR_SUCCESS && isMissing)
+        status = own.set (apo::registry::created, DWORD { 1 });
+    if (status == ERROR_SUCCESS && isMissing)
+        status = createProtected (places, effects, path);
+    if (status == ERROR_SUCCESS && isOurClass (effects.text (effectAt (endpoint))) && ! effects.text (effectAt (endpoint)).equalsIgnoreCase (currentClass))
+        status = effects.removeValue (effectAt (endpoint)); // an earlier build
+
+    // Name and effect. The effect itself comes last: it is what Windows acts upon.
+    std::vector<std::pair<int, std::wstring>> wanted;
+    const auto legacy = effects.text (effectAt (legacyStream));
+    if (legacy.isNotEmpty() && ! effects.has (effectAt (stream)) && ! effects.has (effectAt (mode)))
+        wanted.emplace_back (stream, wide (legacy)); // Windows ignores the old place as soon as a new one is used
+    wanted.emplace_back (endpoint, wide (currentClass));
+
+    const auto add = [&] (const std::wstring& name, const std::wstring& text, bool isList)
+    {
+        if (status != ERROR_SUCCESS || effects.has (name))
+            return;
+        auto added = own.texts (apo::registry::added);
+        for (int i = added.size(); --i >= 0;)
+            if (added[i].startsWith (juce::String (name.c_str()) + "="))
+                added.remove (i);
+        added.add (juce::String (name.c_str()) + "=" + text.c_str());
+        status = own.setList (apo::registry::added, added); // noted before it is done
+        if (status == ERROR_SUCCESS)
+            status = isList ? effects.setList (name, { juce::String (text.c_str()) }) : effects.set (name, text);
+    };
+
+    for (const auto& [slot, value] : wanted)
+    {
+        add (modesAt (slot), defaultMode, true);
+        add (effectAt (slot), value, false);
+    }
+
+    if (status == ERROR_SUCCESS)
+        return {};
+
+    remove (endpointId);
+    unregisterUnused();
+    return { Outcome::Kind::failed, failed (status) };
+}
+
+juce::uint32 CaptureSetup::remove (const juce::String& endpointId) const
+{
+    const auto ownPath = wide (places.own + "\\" + endpointId);
+    Key own, effects;
+    const auto noted = own.open (places.hive, ownPath, KEY_QUERY_VALUE);
+    if (noted != ERROR_SUCCESS && noted != ERROR_FILE_NOT_FOUND)
+        return failed (noted);
+
+    const auto path = wide (places.rootFor (endpointId) + "\\" + deviceKey (endpointId) + "\\FxProperties");
+    const auto opened = effects.open (places.hive, path, KEY_QUERY_VALUE | KEY_SET_VALUE);
+    if (opened != ERROR_SUCCESS && opened != ERROR_FILE_NOT_FOUND && opened != ERROR_PATH_NOT_FOUND)
+        return failed (opened);
+    if (opened == ERROR_SUCCESS)
+    {
+        for (const auto& entry : own.texts (apo::registry::added))
+        {
+            const auto name = wide (entry.upToFirstOccurrenceOf ("=", false, false));
+            if (effects.texts (name) == juce::StringArray (entry.fromFirstOccurrenceOf ("=", false, false)))
+                if (const auto status = effects.removeValue (name); status != ERROR_SUCCESS)
+                    return failed (status); // the note stays, so this can be repeated
+        }
+        // Without a note there is still no doubt whose effect this is.
+        if (isOurClass (effects.text (effectAt (endpoint))))
+            if (const auto status = effects.removeValue (effectAt (endpoint)); status != ERROR_SUCCESS)
+                return failed (status);
+
+        // Without effect of its own, an empty key may stay if Windows does not allow to remove it.
+        if (own.number (apo::registry::created) && createProtected (places, effects, path) == ERROR_SUCCESS)
+            effects.removeIfEmpty();
+    }
+
+    return noted == ERROR_SUCCESS ? failed (RegDeleteKeyW (places.hive, ownPath.c_str())) : 0;
+}
+
+juce::File CaptureSetup::dllOf (const juce::String& classId) const
+{
+    Key key;
+    if (key.open (places.hive, wide (places.classes + "\\CLSID\\" + classId + "\\InprocServer32"), KEY_QUERY_VALUE) != ERROR_SUCCESS)
+        return {};
+    const auto path = key.text ({});
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+}
+
+bool CaptureSetup::isCurrent (const juce::File& file) const
+{
+    juce::MemoryBlock found;
+    return file.getParentDirectory() == places.folder && file.getSize() == static_cast<juce::int64> (dll.getSize())
+        && file.loadFileAsData (found) && found == dll;
+}
+
+/** A DLL in use cannot be replaced, so every copy gets a name of its own. */
+juce::uint32 CaptureSetup::registerDll() const
+{
+    if (isCurrent (dllOf (currentClass)))
+        return 0;
+    if (dll.isEmpty())
+        return ERROR_RESOURCE_DATA_NOT_FOUND;
+
+    const auto file = places.folder.getChildFile ("CaptureApo-" + juce::Uuid().toString().substring (0, 8) + ".dll");
+    if (! places.folder.createDirectory() || ! file.replaceWithData (dll.getData(), dll.getSize()) || ! isCurrent (file))
+    {
+        file.deleteFile();
+        return ERROR_WRITE_FAULT;
+    }
+
+    Key server, effect;
+    auto status = server.create (places.hive, wide (places.classes + "\\CLSID\\" + currentClass + "\\InprocServer32"));
+    const auto keep = [&] (LSTATUS next) { status = status == ERROR_SUCCESS ? next : status; };
+    keep (server.set (L"ThreadingModel", std::wstring (L"Both")));
+    keep (effect.create (places.hive, wide (places.classes + effectList + currentClass)));
+    for (const auto& [name, value] : std::initializer_list<std::pair<const wchar_t*, std::wstring>> {
+             { L"FriendlyName", L"VST Connector Capture" }, { L"Copyright", L"VST Connector" },
+             { L"APOInterface0", L"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}" } }) // IAudioProcessingObject
+        keep (effect.set (name, value));
+    for (const auto& [name, value] : std::initializer_list<std::pair<const wchar_t*, DWORD>> {
+             { L"MajorVersion", 1 }, { L"MinorVersion", 0 }, { L"Flags", APO_FLAG_DEFAULT | APO_FLAG_INPLACE },
+             { L"MinInputConnections", 1 }, { L"MaxInputConnections", 1 }, { L"MinOutputConnections", 1 },
+             { L"MaxOutputConnections", 1 }, { L"MaxInstances", ~DWORD { 0 } }, { L"NumAPOInterfaces", 1 } })
+        keep (effect.set (name, value));
+    keep (server.set ({}, wide (file.getFullPathName())));
+
+    if (status != ERROR_SUCCESS)
+        file.deleteFile();
+    return failed (status);
+}
+
+bool CaptureSetup::classesInUse (juce::StringArray& result) const
+{
+    Key devices, effects;
+    for (const auto& root : { places.devices, places.outputs })
+    {
+        if (root.isEmpty())
+            continue;
+        if (devices.open (places.hive, wide (root), KEY_ENUMERATE_SUB_KEYS) != ERROR_SUCCESS)
+            return false;
+        bool complete = false;
+        const auto keys = devices.subKeys (&complete);
+        if (! complete)
+            return false;
+        for (const auto& device : keys)
+        {
+            const auto opened = effects.open (places.hive, wide (root + "\\" + device + "\\FxProperties"), KEY_QUERY_VALUE);
+            if (opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND)
+                continue;
+            if (opened != ERROR_SUCCESS)
+                return false;
+            result.addArray (effects.texts (effectAt (endpoint), &complete));
+            if (! complete)
+                return false;
+        }
+    }
+    return true;
+}
+
+/** Another microphone may still use the same build, or an older one. */
+void CaptureSetup::unregisterUnused() const
+{
+    juce::StringArray used;
+    if (! classesInUse (used))
+        return;
+    Key all;
+    juce::StringArray known;
+    if (all.open (places.hive, wide (places.classes + effectList), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
+        known = all.subKeys();
+
+    for (const auto& classId : known)
+        if (isOurClass (classId) && ! used.contains (classId, true))
+        {
+            const auto file = dllOf (classId);
+            RegDeleteTreeW (places.hive, wide (places.classes + "\\CLSID\\" + classId).c_str());
+            RegDeleteTreeW (places.hive, wide (places.classes + effectList + classId).c_str());
+            discard (file);
+        }
+
+    if (std::none_of (used.begin(), used.end(), isOurClass))
+    {
+        RegDeleteKeyW (places.hive, wide (places.own).c_str());
+        const auto folder = places.folder.getFullPathName();
+        if (! RemoveDirectoryW (folder.toWideCharPointer()) && places.needsElevation && places.folder.isDirectory()) // each only if it is empty
+            MoveFileExW (folder.toWideCharPointer(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+}
+
+/** Windows Audio may keep the DLL loaded for a while. */
+void CaptureSetup::discard (const juce::File& oldDll) const
+{
+    if (oldDll.getParentDirectory() != places.folder || ! oldDll.getFileName().startsWith ("CaptureApo-"))
+        return;
+    for (int attempt = 0; attempt < 10 && oldDll.existsAsFile(); ++attempt)
+        if (! oldDll.deleteFile())
+            Sleep (200);
+    if (places.needsElevation && oldDll.existsAsFile())
+        MoveFileExW (oldDll.getFullPathName().toWideCharPointer(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+}

@@ -19,6 +19,14 @@ void SignalPath::process (juce::AudioBuffer<float>& stereo) noexcept
 {
     const auto request = requested.load (std::memory_order_acquire);
     const auto editing = editIsRequested (request);
+
+    // From here on the message thread may be changing everything below.
+    if (editing && acknowledged.load (std::memory_order_relaxed) == request)
+    {
+        stereo.clear();
+        return;
+    }
+
     fade.setTargetValue (editing ? 0.0f : 1.0f);
 
     if (editing && ! fade.isSmoothing() && fade.getCurrentValue() == 0.0f)
@@ -36,11 +44,15 @@ void SignalPath::idle() noexcept
 {
     const auto request = requested.load (std::memory_order_acquire);
 
-    if (editIsRequested (request))
-    {
-        fade.setCurrentAndTargetValue (0.0f);
+    const auto editing = editIsRequested (request);
+
+    if (editing && acknowledged.load (std::memory_order_relaxed) == request)
+        return;
+
+    fade.setCurrentAndTargetValue (0.0f);
+
+    if (editing)
         acknowledged.store (request, std::memory_order_release);
-    }
 }
 
 SignalPath::ScopedEdit::ScopedEdit (SignalPath& owner, const std::function<bool()>& isAudioRunning)

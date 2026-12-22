@@ -10,6 +10,9 @@ class SettingsSheet final : public Sheet, private juce::Timer
 public:
     explicit SettingsSheet (AppController& controller);
 
+    /** Asks and then takes our effect out of all microphones. This sheet closes before. */
+    std::function<void()> onDisableMicrophones;
+
     void refresh() override;
     void resized() override;
 
@@ -38,5 +41,5 @@ private:
     updates::Status updateStatus = updates::Status::idle;
     updates::Release release;
     TextLabel aboutLabel { theme::secondaryText, juce::Justification::topLeft };
-    PushButton folderButton { theme::Icon::folder }, closeButton;
+    PushButton folderButton { theme::Icon::folder }, microphonesButton, closeButton;
 };

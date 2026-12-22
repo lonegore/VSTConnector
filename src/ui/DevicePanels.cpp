@@ -9,18 +9,13 @@ namespace
 
 constexpr int openSoundSettingsId = 1000;
 
-std::vector<Endpoint> endpointsOf (const EndpointCatalog& catalog, EndpointDirection direction, const juce::String& exceptId = {})
-{
-    std::vector<Endpoint> result;
-    std::copy_if (catalog.endpoints().begin(), catalog.endpoints().end(), std::back_inserter (result), [&] (const Endpoint& endpoint)
-                  { return endpoint.direction == direction && endpoint.id != exceptId; });
-    return result;
-}
-
 } // namespace
 
-void DeviceBox::show (const std::vector<Endpoint>& devices, const DeviceChoice& chosen)
+void DeviceBox::show (const EndpointCatalog& catalog, EndpointDirection direction, const DeviceChoice& chosen, const juce::String& exceptId)
 {
+    std::vector<Endpoint> devices;
+    std::copy_if (catalog.endpoints().begin(), catalog.endpoints().end(), std::back_inserter (devices), [&] (const Endpoint& endpoint)
+                  { return endpoint.direction == direction && endpoint.id != exceptId; });
     const auto selected = std::find_if (devices.begin(), devices.end(), [&chosen] (const Endpoint& device) { return device.id == chosen.id; });
     const auto isMissing = chosen.isSet() && selected == devices.end();
     juce::StringArray labels;
@@ -102,8 +97,8 @@ void AudioPanel::refresh()
     muteButton.setButtonText (tr (settings.muted ? Text::unmute : Text::mute));
     muteButton.setToggleState (settings.muted, juce::dontSendNotification);
 
-    inputBox.show (endpointsOf (controller.endpoints(), EndpointDirection::capture), settings.input);
-    outputBox.show (endpointsOf (controller.endpoints(), EndpointDirection::render), settings.output);
+    inputBox.show (controller.endpoints(), EndpointDirection::capture, settings.input);
+    outputBox.show (controller.endpoints(), EndpointDirection::render, settings.output);
 
     rateBox.clear (juce::dontSendNotification);
     const auto rate = route.input.sampleRateHz > 0.0 ? route.input.sampleRateHz : route.output.sampleRateHz;
@@ -146,23 +141,23 @@ void AudioPanel::updateMeters (AudioEngine::Peaks peaks, double seconds)
 
 void AudioPanel::resized()
 {
-    auto area = contentArea().withTrimmedTop (22);
+    auto area = contentArea().withTrimmedTop (18);
     const auto addRow = [&area] (juce::Component& label, juce::Component& control, int spaceBelow)
     {
         label.setBounds (area.removeFromTop (18));
-        area.removeFromTop (4);
+        area.removeFromTop (3);
         control.setBounds (area.removeFromTop (theme::controlHeight));
         area.removeFromTop (spaceBelow);
     };
 
     addRow (inputLabel, inputBox, 4);
     inputMeter.setBounds (area.removeFromTop (18));
-    area.removeFromTop (9);
+    area.removeFromTop (5);
     addRow (outputLabel, outputBox, 4);
     outputMeter.setBounds (area.removeFromTop (18));
-    area.removeFromTop (9);
-    addRow (rateLabel, rateBox, 12);
-    addRow (bufferLabel, bufferBox, 15);
+    area.removeFromTop (5);
+    addRow (rateLabel, rateBox, 8);
+    addRow (bufferLabel, bufferBox, 11);
 
     auto buttons = area.removeFromTop (theme::controlHeight + 1);
     startButton.setBounds (buttons.removeFromLeft ((buttons.getWidth() - 10) / 2));
@@ -193,7 +188,7 @@ void MonitorPanel::refresh()
     const auto isListening = controller.audioState().isListening();
     setTitle (tr (Text::monitoring));
     deviceBox.setTitle (tr (Text::monitoring));
-    deviceBox.show (endpointsOf (controller.endpoints(), EndpointDirection::render, settings.output.id), settings.monitor);
+    deviceBox.show (controller.endpoints(), EndpointDirection::render, settings.monitor, settings.output.id);
     levelSlider.setTitle (tr (Text::monitorLevel));
     levelSlider.setTooltip (tr (Text::monitorLevel));
     levelSlider.setValue (settings.monitorLevelDb, juce::dontSendNotification);
@@ -209,10 +204,10 @@ void MonitorPanel::resized()
 {
     auto area = contentArea().withTrimmedTop (23);
     deviceBox.setBounds (area.removeFromTop (theme::controlHeight));
-    area.removeFromTop (14);
+    area.removeFromTop (10);
     auto level = area.removeFromTop (24);
     levelLabel.setBounds (level.removeFromRight (52));
     levelSlider.setBounds (level);
-    area.removeFromTop (14);
+    area.removeFromTop (10);
     listenButton.setBounds (area.removeFromTop (theme::controlHeight + 1));
 }

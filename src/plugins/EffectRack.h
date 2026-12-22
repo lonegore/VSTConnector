@@ -1,6 +1,6 @@
 #pragma once
 
-#include "audio/AudioEngine.h"
+#include "audio/ChainRunner.h"
 #include "plugins/EffectInstance.h"
 #include "plugins/PluginHost.h"
 
@@ -9,13 +9,13 @@
 
 /** The live chain: loads and owns the plugins and hands the active ones to the audio engine.
 
-    Message thread only. Every change of the running chain goes through AudioEngine::editChain(),
+    Message thread only. Every change of the running chain goes through ChainRunner::editChain(),
     so a plugin is never destroyed, prepared or asked for its state while it processes audio.
 */
 class EffectRack
 {
 public:
-    explicit EffectRack (AudioEngine& engine);
+    explicit EffectRack (ChainRunner& engine);
     ~EffectRack();
 
     /** Called around code that may crash: the stage and the effect, or nullptr when it is over. */
@@ -41,7 +41,7 @@ public:
     bool discardSpare();
 
     /** The next position to load, or nullptr when everything has been tried. */
-    const EffectInstance* nextToLoad() const;
+    EffectInstance* nextToLoad() const;
     void loadNext();
 
     /** Leaves a position unloaded until reload() is called for it. */
@@ -49,6 +49,9 @@ public:
 
     /** Tries again to load a position that failed or was suspended, from the given plugin file. */
     void reload (const juce::String& id, const juce::PluginDescription& plugin);
+
+    /** Adds a position without instantiating the plugin. */
+    void insertRecord (EffectRecord record, int index);
 
     /** False, with an explanation, if the plugin does not load or the audio thread is stuck. */
     bool insert (const juce::PluginDescription& plugin, int index, juce::String& error);
@@ -60,7 +63,7 @@ public:
     bool setAllBypassed (bool bypassed);
     bool isAllBypassed() const noexcept { return allBypassed; }
 
-    /** Only while the engine is open but not running. */
+    /** Before the audio starts, or while the chain is being edited. */
     void prepare (double sampleRateHz, int blockFrames);
 
     /** Lets the plugins free what they only need while processing. The engine must be stopped. */
@@ -73,7 +76,6 @@ public:
     std::vector<juce::String> namesNotLoaded() const;
 
     void openEditor (const juce::String& id);
-    void closeEditors();
 
     /** Some plugin has changed since its state was last captured. */
     bool hasUncapturedChanges() const;
@@ -109,7 +111,7 @@ private:
     template <typename Edit>
     bool change (Edit&& edit);
 
-    AudioEngine& engine;
+    ChainRunner& engine;
     PluginHost host;
     Effects effects;
     std::vector<Spare> spares; // from the previous chain, never processing

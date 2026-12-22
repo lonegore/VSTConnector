@@ -1,5 +1,7 @@
 #include "ui/HeaderBar.h"
+#include "ui/DirectPage.h"
 
+#include "app/DirectRoutes.h"
 #include "app/Strings.h"
 
 namespace
@@ -15,6 +17,7 @@ juce::String statusName (AppController::Status status)
     switch (status)
     {
         case AppController::Status::stopped: return tr (Text::stopped);
+        case AppController::Status::ready:   return tr (Text::ready);
         case AppController::Status::running: return tr (Text::running);
         case AppController::Status::muted:   return tr (Text::muted);
         case AppController::Status::waiting: return tr (Text::waitingForDevice);
@@ -28,6 +31,7 @@ juce::Colour statusColour (AppController::Status status)
 {
     switch (status)
     {
+        case AppController::Status::ready:
         case AppController::Status::running: return theme::accent;
         case AppController::Status::muted:
         case AppController::Status::waiting: return theme::warning;
@@ -38,17 +42,27 @@ juce::Colour statusColour (AppController::Status status)
     return theme::secondaryText;
 }
 
+/** Names the modes only where it matters: without a cable-free microphone there is just one. */
+StatusLine currentStatus (AppController& controller, const juce::String& separator)
+{
+    const auto cable = controller.status(), direct = controller.directRoutes().status();
+    juce::StringArray parts;
+
+    if (direct == AppController::Status::stopped)
+        return { statusName (cable), cable };
+    if (cable != AppController::Status::stopped)
+        parts.add (tr (Text::cableTab) + ": " + statusName (cable));
+    parts.add (tr (Text::directMode) + ": " + statusName (direct));
+    return { parts.joinIntoString (separator), std::max (cable, direct) };
+}
+
 HeaderBar::HeaderBar (AppController& appController) : controller (appController)
 {
     for (auto* child : std::initializer_list<juce::Component*> { &profileLabel, &profileBox, &profilesButton, &settingsButton,
                                                                  &minimiseButton, &maximiseButton, &closeButton })
         addAndMakeVisible (child);
 
-    profileBox.onChange = [this]
-    {
-        if (const auto index = profileBox.getSelectedItemIndex(); juce::isPositiveAndBelow (index, profileIds.size()))
-            controller.switchProfile (profileIds[static_cast<size_t> (index)]);
-    };
+    profileBox.onChoose = [this] (const juce::String& id) { onProfileChosen (id); };
     profilesButton.onClick = [this] { onProfilesMenu (profilesButton); };
     settingsButton.onClick = [this] { onSettings(); };
     minimiseButton.onClick = [this] { onMinimise(); };
@@ -60,45 +74,29 @@ HeaderBar::HeaderBar (AppController& appController) : controller (appController)
         button->setWantsKeyboardFocus (false);
 }
 
-void HeaderBar::refresh()
+void HeaderBar::refresh (const DirectPage* direct)
 {
     profileLabel.setText (tr (Text::profile), juce::dontSendNotification);
     profilesButton.setButtonText (tr (Text::profilesButton));
     settingsButton.setButtonText (tr (Text::settings));
-    profileBox.setTitle (tr (Text::profile));
-    profileBox.setTextWhenNothingSelected (tr (Text::noProfile));
+    const auto* selected = direct ? direct->selectedRoute() : nullptr;
+    const auto id = ! direct ? controller.activeProfileId() : selected ? selected->sourceProfile() : juce::String();
+    profileBox.setEnabled (! direct || selected != nullptr);
+    profileBox.refresh (controller, id, direct != nullptr);
+    const auto unsaved = ! direct && controller.hasUnsavedChanges();
+    profileBox.setTooltip (profileBox.getText() + (unsaved ? "\n" + tr (Text::unsavedChanges) : juce::String()));
 
-    std::vector<juce::String> ids;
-    juce::StringArray names;
-
-    for (const auto& profile : controller.profiles())
-    {
-        ids.push_back (profile.id);
-        names.add (profile.name);
-    }
-
-    juce::StringArray shown;
-
-    for (int index = 0; index < profileBox.getNumItems(); ++index)
-        shown.add (profileBox.getItemText (index));
-
-    if (ids != profileIds || names != shown)
-    {
-        profileIds = ids;
-        profileBox.clear (juce::dontSendNotification);
-        profileBox.addItemList (names, 1);
-    }
-
-    const auto active = std::find (profileIds.begin(), profileIds.end(), controller.activeProfileId());
-    profileBox.setSelectedItemIndex (active == profileIds.end() ? -1 : static_cast<int> (active - profileIds.begin()),
-                                     juce::dontSendNotification);
-    const auto unsaved = controller.hasUnsavedChanges();
-    profileBox.setTooltip (controller.activeProfileName() + (unsaved ? "\n" + tr (Text::unsavedChanges) : juce::String()));
-
-    const auto loading = controller.loadingEffect();
-    statusText = loading.isNotEmpty() ? tr (Text::loadingEffect, { loading }) : statusName (controller.status());
-    statusColour = loading.isNotEmpty() ? theme::warning : ::statusColour (controller.status());
-    statusIsActive = loading.isNotEmpty() || controller.status() != AppController::Status::stopped;
+    auto loading = controller.preparingPlugin();
+    if (loading.isEmpty())
+        loading = controller.loadingEffect();
+    for (const auto& route : controller.directRoutes().all())
+        if (loading.isEmpty())
+            loading = route->loadingEffect();
+    const auto current = currentStatus (controller, "     ");
+    statusText = loading.isNotEmpty() ? tr (Text::loadingEffect, { loading }) : current.text;
+    shortStatusText = loading.isNotEmpty() ? statusText : statusName (current.status);
+    statusColour = loading.isNotEmpty() ? theme::warning : ::statusColour (current.status);
+    statusIsActive = loading.isNotEmpty() || current.status != AppController::Status::stopped;
     repaint();
 }
 
@@ -119,7 +117,7 @@ juce::Component::WindowControlKind HeaderBar::controlAt (juce::Point<int> point)
         return WindowControlKind::close;
 
     for (const auto* control : std::initializer_list<const juce::Component*> { &profileBox, &profilesButton, &settingsButton })
-        if (control->getBounds().contains (point))
+        if (control->isVisible() && control->getBounds().contains (point))
             return WindowControlKind::client;
 
     return getLocalBounds().contains (point) ? WindowControlKind::caption : WindowControlKind::client;
@@ -153,5 +151,7 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (statusColour);
     g.setFont (theme::font());
     const auto textX = statusX + 18;
-    g.drawText (statusText, textX, 0, profileLabel.getX() - textX - 8, getHeight(), juce::Justification::centredLeft, true);
+    const auto space = profileLabel.getX() - textX - 8;
+    const auto fits = juce::GlyphArrangement::getStringWidthInt (theme::font(), statusText) < space;
+    g.drawText (fits ? statusText : shortStatusText, textX, 0, space, getHeight(), juce::Justification::centredLeft, true);
 }

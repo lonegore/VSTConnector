@@ -2,6 +2,7 @@
 //
 //   vstc_load_bench <profile.vcprofile> [switch]    opens no audio device and writes nothing
 
+#include "audio/AudioEngine.h"
 #include "plugins/EffectRack.h"
 #include "state/ProfileStore.h"
 
