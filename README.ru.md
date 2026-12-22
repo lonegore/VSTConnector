@@ -1,5 +1,9 @@
 # VST Connector
 
+[![Релиз](https://img.shields.io/github/v/release/lonegore/VSTConnector?color=30363d&labelColor=21262d)](https://github.com/lonegore/VSTConnector/releases/latest)
+[![Загрузки](https://img.shields.io/github/downloads/lonegore/VSTConnector/total?color=30363d&labelColor=21262d)](https://github.com/lonegore/VSTConnector/releases)
+[![Лицензия](https://img.shields.io/github/license/lonegore/VSTConnector?color=30363d&labelColor=21262d)](LICENSE)
+
 **Windows 10/11 x64** · **VST2 + VST3** · **WASAPI Shared** · Автор: [Ayore](https://github.com/lonegore) · [English](README.md)
 
 VST Connector обрабатывает голос в реальном времени и передаёт его через виртуальный аудиокабель
