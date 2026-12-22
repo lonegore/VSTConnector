@@ -8,6 +8,7 @@
 #include "ui/Theme.h"
 
 #include <map>
+#include <optional>
 #include <sddl.h>
 
 namespace
@@ -62,6 +63,20 @@ public:
     }
 
     void remove (const juce::String& key) const { RegDeleteTreeW (HKEY_CURRENT_USER, path (key).toWideCharPointer()); }
+
+    void removeValue (const juce::String& key, const juce::String& name) const
+    {
+        RegDeleteKeyValueW (HKEY_CURRENT_USER, path (key).toWideCharPointer(), name.toWideCharPointer());
+    }
+
+    std::optional<DWORD> number (const juce::String& key, const juce::String& name) const
+    {
+        DWORD value = 0, bytes = sizeof (value);
+        if (RegGetValueW (HKEY_CURRENT_USER, path (key).toWideCharPointer(), name.toWideCharPointer(), RRF_RT_REG_DWORD,
+                          nullptr, &value, &bytes) != ERROR_SUCCESS)
+            return std::nullopt;
+        return value;
+    }
 
     /** An empty text gives the inherited rights back. */
     void setRights (const juce::String& key, const wchar_t* rules) const
@@ -182,6 +197,7 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         const juce::ScopeGuard restoreLook { [] { juce::LookAndFeel::setDefaultLookAndFeel (nullptr); } };
         verifyInstallAndRemove();
+        verifyProtectedAudio();
         verifyForeignEffects();
         verifyUpdates();
         verifyRefusals();
@@ -235,6 +251,68 @@ private:
         expect (setup.change (firstMicrophone, true).kind == Kind::reconnect && setup.state (firstMicrophone).installed);
         expect (setup.change (firstMicrophone, false).kind == Kind::reconnect);
         expect (registry.content() == before);
+    }
+
+    void verifyProtectedAudio()
+    {
+        beginTest ("Protected Audio is turned off while the effect is in use and the old value comes back");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        const CaptureSetup setup (registry.places, dll ("one"));
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto before = registry.content();
+        const auto initial = setup.state (firstMicrophone);
+        expect (! initial.enabled && ! initial.outdated && initial.obstacle == Obstacle::none);
+
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        expect (registry.number ("Audio", "DisableProtectedAudioDG") == DWORD { 1 });
+        expect (setup.state (firstMicrophone).installed && ! setup.state (firstMicrophone).outdated);
+        expectEquals (static_cast<int> (setup.enabled().size()), 1);
+        expect (setup.change (secondMicrophone, true).kind == Kind::done);
+        expect (setup.change (firstMicrophone, false).kind == Kind::done);
+        expect (registry.number ("Audio", "DisableProtectedAudioDG") == DWORD { 1 }, "the second microphone still needs it");
+        expect (setup.change (secondMicrophone, false).kind == Kind::done);
+        expect (registry.content() == before);
+
+        beginTest ("An absent protection value is restored as absent");
+        registry.removeValue ("Audio", "DisableProtectedAudioDG");
+        const auto missing = registry.content();
+        expect (! registry.number ("Audio", "DisableProtectedAudioDG").has_value());
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        expect (registry.number ("Audio", "DisableProtectedAudioDG") == DWORD { 1 });
+        expect (setup.change (firstMicrophone, false).kind == Kind::done);
+        expect (registry.content() == missing);
+        expect (! registry.number ("Audio", "DisableProtectedAudioDG").has_value());
+
+        beginTest ("An already disabled protection is left alone");
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
+        const auto already = registry.content();
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        expect (! setup.state (firstMicrophone).outdated);
+        expect (setup.change (firstMicrophone, false).kind == Kind::done);
+        expect (registry.content() == already);
+
+        beginTest ("Protection reset by another program needs a repair, and its later change is kept");
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto reset = setup.state (firstMicrophone);
+        expect (reset.installed && reset.outdated && reset.obstacle == Obstacle::none);
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        expect (registry.number ("Audio", "DisableProtectedAudioDG") == DWORD { 1 });
+        expect (! setup.state (firstMicrophone).outdated);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 2);
+        expect (setup.change (firstMicrophone, false).kind == Kind::done);
+        expect (registry.number ("Audio", "DisableProtectedAudioDG") == DWORD { 2 }, "a change by someone else stays");
+        expect (! registry.places.folder.exists());
+
+        beginTest ("A missing audio settings key fails cleanly");
+        TestRegistry other (folder.path.getChildFile ("Other"));
+        const CaptureSetup failing (other.places, dll ("one"));
+        other.remove ("Audio");
+        const auto withoutAudio = other.content();
+        const auto outcome = failing.change (firstMicrophone, true);
+        expect (outcome.kind == Kind::failed && outcome.code == ERROR_FILE_NOT_FOUND);
+        expect (other.content() == withoutAudio && ! other.places.folder.exists());
     }
 
     void verifyForeignEffects()
@@ -316,8 +394,6 @@ private:
         refuses (firstMicrophone, Obstacle::effectsOff);
         registry.setText (registry.effects (speakers), juce::String (effectName) + "2", foreign);
         refuses (speakers, Obstacle::occupied);
-        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
-        refuses (secondMicrophone, Obstacle::protectedAudio);
         expect (CaptureSetup ({}, {}).state (firstMicrophone).obstacle == Obstacle::unknownDevice);
         expect (CaptureSetup ({}, {}).change (firstMicrophone, true).kind == Kind::failed);
 

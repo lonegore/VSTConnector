@@ -31,6 +31,9 @@ constexpr auto deviceNameValue = L"{b3f8fa53-0004-438e-9003-51a46e139bfc},6"; //
 constexpr auto captureEndpoint = "{0.0.1.00000000}.";
 constexpr auto renderEndpoint = "{0.0.0.00000000}.";
 constexpr auto effectList = "\\AudioEngine\\AudioProcessingObjects\\"; // within the registered classes
+constexpr auto protectedAudioValue = L"DisableProtectedAudioDG";
+constexpr auto savedProtectedAudio = L"ProtectedAudio"; // our note: the DWORD the value had before
+constexpr auto savedProtectedAudioMissing = L"ProtectedAudioMissing"; // our note: the value did not exist
 
 enum Slot { legacyStream = 1, stream = 5, mode = 6, endpoint = 7, firstComposite = 13, lastComposite = 15 };
 
@@ -170,6 +173,16 @@ private:
 };
 
 juce::uint32 failed (LSTATUS status) noexcept { return static_cast<juce::uint32> (status); }
+
+/** Windows Audio loads only signed effects while Protected Audio DG is on. The value turns the check off system-wide. */
+bool isProtectedAudioDisabled (const CaptureSetup::Places& places)
+{
+    Key audio;
+    if (audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE) != ERROR_SUCCESS)
+        return false;
+    const auto value = audio.number (protectedAudioValue);
+    return value.has_value() && *value == 1;
+}
 
 /** The key of a capture endpoint within "devices". Empty for anything that is not a well-formed ID, because the
     elevated instance gets it from outside. */
@@ -360,10 +373,9 @@ CaptureSetup::State CaptureSetup::state (const juce::String& endpointId) const
     else if (opened != ERROR_FILE_NOT_FOUND && opened != ERROR_PATH_NOT_FOUND)
         result.obstacle = Obstacle::unknownDevice;
 
-    // Without this value of the user's own the audio service only loads components with a signature of Microsoft.
-    Key audio;
-    if (audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE) != ERROR_SUCCESS || audio.number (L"DisableProtectedAudioDG").value_or (0) == 0)
-        result.obstacle = Obstacle::protectedAudio;
+    // Without value 1 of the user's own the audio service only loads components with a signature of Microsoft.
+    if (result.enabled && ! isProtectedAudioDisabled (places))
+        result.outdated = true;
 
     return result;
 }
@@ -485,7 +497,11 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
     }
 
     if (isAnyChanged)
-        unregisterUnused(); // now that Windows has let go of it
+    {
+        const auto cleanup = unregisterUnused(); // now that Windows has let go of it
+        if (cleanup != 0 && (result.kind == Outcome::Kind::done || result.kind == Outcome::Kind::reconnect))
+            result = { Outcome::Kind::failed, cleanup };
+    }
     if (result.kind == Outcome::Kind::done && isAnyWaiting)
         result.kind = Outcome::Kind::reconnect;
     return result;
@@ -497,6 +513,11 @@ CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, con
         return { Outcome::Kind::blocked, static_cast<juce::uint32> (before.obstacle) };
     if (const auto error = registerDll(); error != 0)
         return { Outcome::Kind::failed, error };
+    if (const auto error = disableProtectedAudio(); error != 0)
+    {
+        unregisterUnused();
+        return { Outcome::Kind::failed, error };
+    }
 
     const auto path = wide (places.rootFor (endpointId) + "\\" + deviceKey (endpointId) + "\\FxProperties");
     Key effects, own;
@@ -634,6 +655,71 @@ juce::uint32 CaptureSetup::registerDll() const
     return failed (status);
 }
 
+/** Equalizer APO does the same during setup: Windows only loads unsigned effects while this value is 1. */
+juce::uint32 CaptureSetup::disableProtectedAudio() const
+{
+    Key audio;
+    auto status = audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE | KEY_SET_VALUE);
+    if (status != ERROR_SUCCESS)
+        return failed (status);
+    const auto current = audio.number (protectedAudioValue);
+    if (current.has_value() && *current == 1)
+        return 0;
+
+    Key own;
+    status = own.create (places.hive, wide (places.own));
+    if (status != ERROR_SUCCESS)
+        return failed (status);
+    const auto noted = own.has (savedProtectedAudio) || own.has (savedProtectedAudioMissing);
+    if (! noted)
+    {
+        status = current.has_value() ? own.set (savedProtectedAudio, *current)
+                                     : own.set (savedProtectedAudioMissing, DWORD { 1 });
+        if (status != ERROR_SUCCESS)
+            return failed (status);
+    }
+
+    status = audio.set (protectedAudioValue, DWORD { 1 });
+    if (status != ERROR_SUCCESS)
+    {
+        if (! noted)
+        {
+            own.removeValue (savedProtectedAudio);
+            own.removeValue (savedProtectedAudioMissing);
+        }
+        return failed (status);
+    }
+    return 0;
+}
+
+/** Gives the previous setting back when the last effect goes, unless another program has changed it meanwhile. */
+juce::uint32 CaptureSetup::restoreProtectedAudio() const
+{
+    Key own;
+    const auto opened = own.open (places.hive, wide (places.own), KEY_QUERY_VALUE | KEY_SET_VALUE);
+    if (opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND)
+        return 0;
+    if (opened != ERROR_SUCCESS)
+        return failed (opened);
+    const auto hadValue = own.has (savedProtectedAudio);
+    const auto wasMissing = own.number (savedProtectedAudioMissing).value_or (0) != 0;
+    if (! hadValue && ! wasMissing)
+        return 0;
+
+    Key audio;
+    const auto status = audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE | KEY_SET_VALUE);
+    if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND)
+        return 0;
+    if (status != ERROR_SUCCESS)
+        return failed (status);
+    const auto current = audio.number (protectedAudioValue);
+    if (! current.has_value() || *current != 1)
+        return 0;
+    if (wasMissing)
+        return failed (audio.removeValue (protectedAudioValue));
+    return failed (audio.set (protectedAudioValue, own.number (savedProtectedAudio).value_or (0)));
+}
+
 bool CaptureSetup::classesInUse (juce::StringArray& result) const
 {
     Key devices, effects;
@@ -663,11 +749,11 @@ bool CaptureSetup::classesInUse (juce::StringArray& result) const
 }
 
 /** Another microphone may still use the same build, or an older one. */
-void CaptureSetup::unregisterUnused() const
+juce::uint32 CaptureSetup::unregisterUnused() const
 {
     juce::StringArray used;
     if (! classesInUse (used))
-        return;
+        return 0;
     Key all;
     juce::StringArray known;
     if (all.open (places.hive, wide (places.classes + effectList), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
@@ -684,11 +770,15 @@ void CaptureSetup::unregisterUnused() const
 
     if (std::none_of (used.begin(), used.end(), isOurClass))
     {
-        RegDeleteKeyW (places.hive, wide (places.own).c_str());
+        const auto restored = restoreProtectedAudio();
+        if (restored == 0)
+            RegDeleteKeyW (places.hive, wide (places.own).c_str());
         const auto folder = places.folder.getFullPathName();
         if (! RemoveDirectoryW (folder.toWideCharPointer()) && places.needsElevation && places.folder.isDirectory()) // each only if it is empty
             MoveFileExW (folder.toWideCharPointer(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        return restored;
     }
+    return 0;
 }
 
 /** Windows Audio may keep the DLL loaded for a while. */

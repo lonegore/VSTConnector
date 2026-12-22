@@ -37,7 +37,7 @@ enum class Text
     directRefresh, directUnavailable, directSelect, directMetrics,
     linkDevice, linkedDevices, unlinkDevice, importApo, apoPreview, apoFailed, apoParametersFailed,
     captureEnable, captureDisable, captureUpdate, captureRestore, captureRepair, captureDisableAll, captureDisableAllQuestion, captureEnableQuestion, captureDisableQuestion, captureChanging, captureOff,
-    captureWaiting, captureRunning, captureMuted, capturePaused, captureDuplicate, captureUnavailable, captureProtected, captureOccupied,
+    captureWaiting, captureRunning, captureMuted, capturePaused, captureDuplicate, captureUnavailable, captureOccupied,
     captureEffectsOff, captureOutdated, captureReset, captureFound, captureTwice, captureRemoveHint, captureReconnect, captureSetupFailed,
     foldGroup, unfoldGroup,
     // Settings dialog

@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.2.0/VST-Connector-0.2.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.2.1/VST-Connector-0.2.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -72,9 +72,10 @@ This tab processes microphones, headphones and other playback devices. Select yo
 in Discord or OBS: its sound comes through your chain without a virtual cable.
 
 **Check first whether your computer qualifies.** By default Windows loads only audio components with a
-Microsoft signature, and VST Connector has none. This mode works where that check is already turned off, for
-example by an audio tool that uses the same technique. The app reads this setting and never changes it.
-If Windows will not load the component, the tab says so. Use the virtual cable in that case.
+Microsoft signature, and VST Connector has none. Enabling a device therefore turns off system-wide Protected
+Audio DG protection (`DisableProtectedAudioDG=1`), as Equalizer APO does. This may affect playback of protected
+DRM audio. The previous value is restored when the last device is disabled. If the component does not load
+right away, restart Windows.
 
 1. Select a microphone or playback device. Add plugins with **+**, drag them into order or copy a profile.
 2. Click **Enable** and approve the administrator prompt. Windows may briefly disconnect the device.

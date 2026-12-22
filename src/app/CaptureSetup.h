@@ -9,8 +9,10 @@ struct HKEY__;
 /** Puts our effect into the signal path of one microphone and takes it out again.
 
     Only empty places in the settings of the device are filled, and every value that was added is noted. Removing
-    the effect deletes exactly those values, unless someone else has changed them meanwhile. Nothing is ever
-    overwritten, no permission is changed and no protection of Windows is switched off.
+    the effect deletes exactly those values, unless someone else has changed them meanwhile. To let Windows load
+    the unsigned DLL, enabling also turns off the Protected Audio check for the whole system, keeping the previous
+    setting and restoring it when the last effect is removed. Nothing else is ever overwritten and no permission
+    is changed.
 */
 class CaptureSetup
 {
@@ -36,7 +38,6 @@ public:
     {
         none,
         unknownDevice,
-        protectedAudio, // Windows would refuse the DLL, because it has no signature of Microsoft
         occupied,       // another effect works in the same place
         effectsOff      // the user has switched off the effects of this device
     };
@@ -92,7 +93,9 @@ private:
     juce::uint32 remove (const juce::String& endpointId) const;
     bool isActive (const juce::String& endpointId) const;
     juce::uint32 registerDll() const;
-    void unregisterUnused() const;
+    juce::uint32 disableProtectedAudio() const;
+    juce::uint32 restoreProtectedAudio() const;
+    juce::uint32 unregisterUnused() const;
     bool classesInUse (juce::StringArray& result) const;
     juce::File dllOf (const juce::String& classId) const;
     bool isCurrent (const juce::File& file) const;

@@ -169,10 +169,14 @@ constexpr std::array table {
             "Windows will ask for administrator rights and disconnect the devices for a few seconds." },
     Entry { Text::captureEnableQuestion,
             "Звук устройства «%1» будет проходить через эту цепочку без кабеля.\n\n"
-            "Windows попросит права администратора. Устройство отключится на пару секунд: звук в программах, которые его используют, прервётся.\n\n"
+            "Windows попросит права администратора. Чтобы загрузить компонент без подписи Microsoft, программа "
+            "отключит общую защиту Protected Audio DG — это может повлиять на воспроизведение защищённого DRM-звука. "
+            "Устройство отключится на пару секунд: звук в программах, которые его используют, прервётся.\n\n"
             "Для обработки оставь VST Connector в трее.",
             "Audio for \"%1\" will go through this chain without a cable.\n\n"
-            "Windows will ask for administrator rights. The device disconnects for a few seconds, which interrupts the programs that use it.\n\n"
+            "Windows will ask for administrator rights. To load the component without a Microsoft signature, the app "
+            "will turn off system-wide Protected Audio DG protection, which may affect protected DRM audio playback. "
+            "The device disconnects for a few seconds, which interrupts the programs that use it.\n\n"
             "Keep VST Connector running in the tray for processing." },
     Entry { Text::captureDisableQuestion,
             "«%1» снова будет работать без VST Connector. Цепочка сохранится.\n\n"
@@ -188,8 +192,6 @@ constexpr std::array table {
             "Plugins are not loaded, processing is paused" },
     Entry { Text::captureDuplicate, "Для этого устройства уже есть цепочка", "Another chain already uses this device" },
     Entry { Text::captureUnavailable, "Нет доступа к настройкам устройства", "The device settings are not accessible" },
-    Entry { Text::captureProtected, "Windows не загрузит компонент без подписи Microsoft. Используй режим с кабелем",
-            "Windows does not load a component without a Microsoft signature. Use the virtual cable instead" },
     Entry { Text::captureOccupied, "Место занято другим эффектом", "Another effect already uses this place" },
     Entry { Text::captureEffectsOff, "Эффекты Windows для устройства отключены", "Windows enhancements are off for this device" },
     Entry { Text::captureOutdated, "Нужно обновить компонент", "The component needs an update" },

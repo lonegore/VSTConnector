@@ -188,7 +188,6 @@ std::optional<Text> DirectRoute::setupProblem() const
 {
     switch (setupState.obstacle)
     {
-        case CaptureSetup::Obstacle::protectedAudio: return Text::captureProtected;
         case CaptureSetup::Obstacle::occupied:       return Text::captureOccupied;
         case CaptureSetup::Obstacle::effectsOff:     return Text::captureEffectsOff;
         case CaptureSetup::Obstacle::unknownDevice:  return {};

@@ -119,13 +119,15 @@ one step, after the user has agreed. It
 
 1. writes the DLL, an embedded resource, to `%ProgramFiles%\VST Connector` and registers it;
 2. notes in `HKLM\SOFTWARE\VST Connector Capture` who enabled the device and what will be added;
-3. adds the DLL as the endpoint effect of the device, but only to an empty place;
-4. disables and enables the device, because Windows reads its effects only when it appears.
+3. sets `DisableProtectedAudioDG` to 1 for Windows Audio, noting the previous value or its absence in the same key;
+4. adds the DLL as the endpoint effect of the device, but only to an empty place;
+5. disables and enables the device, because Windows reads its effects only when it appears.
 
 An effect of the old kind in place 1 would be ignored as soon as a new place is in use. It is therefore entered as the
 stream effect too, where it goes on working. Removal deletes exactly the values that were added and still
-unchanged, a key that did not exist before, the registration and the DLL. Windows Audio may keep the file open;
-then it is deleted at the next restart.
+unchanged, a key that did not exist before, the registration and the DLL. When the last effect is removed, the previous
+value of `DisableProtectedAudioDG` is restored as well, unless another program has changed it meanwhile. Windows Audio
+may keep the file open; then it is deleted at the next restart.
 
 Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
 from the contents of the DLL: an update is a new class, and two versions can serve two devices side by side.
@@ -140,12 +142,14 @@ not stop the others.
 The second instance may wait for the user's answer without limit. The waiting thread therefore owns copies only and is
 detached: the program can end meanwhile, and the second instance finishes its work alone.
 
-The page offers no enabling, and explains why, if the place is taken, if the user has turned the enhancements of the device
-off or if Windows accepts signed effects only.
+The page offers no enabling, and explains why, if the place is taken or if the user has turned the enhancements of
+the device off.
 
 **Signature.** By default Windows Audio is a protected process and loads only APOs with a Microsoft signature.
-Ours has none. It works where the registry value `DisableProtectedAudioDG` is 1, which some audio tools set. The
-program reads this value and never changes it. On all other computers the virtual cable remains the way to go.
+Ours has none. Enabling the effect therefore sets `DisableProtectedAudioDG` to 1 for the whole system, as Equalizer
+APO does, and restores the previous value when the last effect is removed. This affects protected DRM playback but
+does not change driver signature checks, Secure Boot, HVCI or other protections. A restart of Windows may be needed
+for the change to take effect.
 
 **Outputs.** The same DLL serves render endpoints. Each endpoint has a separate worker, clock and rack.
 A shared group copies plugin settings and order to the other racks, with independent effect IDs. Muting
