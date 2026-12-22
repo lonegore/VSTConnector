@@ -5,10 +5,10 @@
     Uses its own temporary data folder and devices that do not exist. The chain consists of the
     test effect, so the numbers show the host and not any particular plugin.
 .EXAMPLE
-    .\bench\measure.ps1 -Effects 10
+    .\tests\bench\measure.ps1 -Effects 10
 #>
 param(
-    [string] $Build = (Join-Path $PSScriptRoot '..\build\release'),
+    [string] $Build = (Join-Path $PSScriptRoot '..\..\build\release'),
     [int] $Effects = 10,
     [int] $Seconds = 10
 )

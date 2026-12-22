@@ -14,7 +14,9 @@ Microphone ─ WasapiStream ─ AudioEngine ─ SignalPath ─ EffectChain ─�
 | `src/state` | Settings, profiles, atomic files, detection of interrupted runs, Light Host import |
 | `src/app` | `AppController`: the one model behind window and tray. Texts, log, startup entry |
 | `src/ui` | Window, panels, dialogs, tray icon. Panels read the model and call its commands |
-| `tests`, `bench` | Tests with own test plugins; measuring tools that are not part of the product |
+| `src/resources` | Application and tray icons, Windows resource script |
+| `tests` | Automated tests and their test plugins |
+| `tests/bench` | Performance measurement tools, excluded from the release package |
 
 ## Threads
 

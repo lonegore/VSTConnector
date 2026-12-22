@@ -1,6 +1,6 @@
 # VST Connector
 
-**Windows 10/11 x64** · **VST2 + VST3** · **WASAPI Shared** · By [Ayore](https://github.com/lonegore) · [Русский](README.ru.md)
+**Windows 10/11 x64** · **VST2 + VST3** · **WASAPI Shared** · [Русский](README.ru.md)
 
 Process your microphone in real time with VST plugins. Send the result to Discord, OBS or any
 app that accepts a microphone through a virtual audio cable. Listen to the same mix in your

@@ -109,8 +109,8 @@ juce_add_gui_app(VSTConnector
     BUNDLE_ID "org.vstconnector.app"
     VERSION ${PROJECT_VERSION})
 
-target_sources(VSTConnector PRIVATE src/Main.cpp resources/Icons.rc)
-target_include_directories(VSTConnector PRIVATE resources)
+target_sources(VSTConnector PRIVATE src/Main.cpp src/resources/Icons.rc)
+target_include_directories(VSTConnector PRIVATE src/resources)
 target_link_libraries(VSTConnector PRIVATE vstc_core juce::juce_recommended_lto_flags)
 vstc_enable_warnings(VSTConnector)
 
@@ -120,7 +120,7 @@ if(VSTC_BUILD_TESTS)
 endif()
 
 if(VSTC_BUILD_BENCH)
-    add_subdirectory(bench)
+    add_subdirectory(tests/bench)
 endif()
 
 # Package only the app component, excluding JUCE development files.

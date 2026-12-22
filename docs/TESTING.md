@@ -23,7 +23,7 @@ Set `VSTC_SNAPSHOTS` to a folder to keep the pictures the Ui group renders.
 
 Windows 10 22H2 x64, Ryzen 7 5800X3D, 48 kHz, Release, 2026-12-22.
 
-**Host without sound** (`bench/measure.ps1`; processing stopped, test effects, 8 s per line):
+**Host without sound** (`tests/bench/measure.ps1`; processing stopped, test effects, 8 s per line):
 
 | State | CPU, one core | Working set | Private memory | Threads |
 |---|---|---|---|---|
