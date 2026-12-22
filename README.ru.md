@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/icon.png" width="32" height="32" alt="" align="absmiddle"> VST Connector</h1>
+<h1 align="center"><img src="docs/icon.png" width="24" height="24" alt=""> VST Connector</h1>
 
 <h2 align="center">Эффекты для микрофона и наушников в реальном времени</h2>
 
@@ -10,8 +10,6 @@
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="LICENSE">Лицензия</a></p>
-
-**Версия 0.2.0** · Windows 10 / 11 x64 · [Что нового](https://github.com/lonegore/VSTConnector/releases/tag/v0.2.0)
 
 В режиме **«Через кабель»** можно передавать обработанный голос в другие приложения и отдельно
 регулировать громкость прослушивания. На совместимых компьютерах режим

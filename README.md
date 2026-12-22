@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/icon.png" width="32" height="32" alt="" align="absmiddle"> VST Connector</h1>
+<h1 align="center"><img src="docs/icon.png" width="24" height="24" alt=""> VST Connector</h1>
 
 <h2 align="center">Real-time effects for your microphone and headphones</h2>
 
@@ -10,8 +10,6 @@
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
-
-**Version 0.2.0** · Windows 10 / 11 x64 · [Release notes](https://github.com/lonegore/VSTConnector/releases/tag/v0.2.0)
 
 Use **Virtual cable** to send your processed microphone to other apps and monitor it at a separate
 volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
