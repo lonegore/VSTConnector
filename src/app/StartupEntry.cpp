@@ -14,6 +14,14 @@ namespace
 
 constexpr int maxPathLength = 32768;
 
+// IShellLink::GetPath expands 8.3 names, including those in parent directories.
+juce::File longPath (const juce::File& file)
+{
+    juce::HeapBlock<wchar_t> path (maxPathLength);
+    const auto length = GetLongPathNameW (file.getFullPathName().toWideCharPointer(), path, maxPathLength);
+    return length > 0 && length < maxPathLength ? juce::File (juce::String (path.get())) : file;
+}
+
 struct Shortcut
 {
     juce::File target;
@@ -76,8 +84,8 @@ HRESULT writeShortcut (const juce::File& file, const juce::File& target, const j
 
 } // namespace
 
-StartupEntry::StartupEntry (juce::File startupFolder, juce::File program)
-    : shortcut (startupFolder.getChildFile ("VST Connector.lnk")), executable (std::move (program))
+StartupEntry::StartupEntry (const juce::File& startupFolder, const juce::File& program)
+    : shortcut (startupFolder.getChildFile ("VST Connector.lnk")), executable (longPath (program))
 {
 }
 

@@ -438,6 +438,12 @@ private:
         expectEquals (startupFolder.getNumberOfChildFiles (juce::File::findFiles), 2);
         expect (StartupEntry (startupFolder, program).isEnabled(), "survives a restart");
 
+        // Some volumes do not generate 8.3 aliases.
+        wchar_t shortPath[MAX_PATH] {};
+        const auto length = GetShortPathNameW (program.getFullPathName().toWideCharPointer(), shortPath, MAX_PATH);
+        if (length > 0 && length < MAX_PATH)
+            expect (StartupEntry (startupFolder, juce::File (juce::String (shortPath))).isEnabled(), "same program via its short path");
+
         const auto moved = folder.path.getChildFile ("new folder").getChildFile ("VST Connector.exe");
         moved.create();
         StartupEntry movedEntry (startupFolder, moved);

@@ -12,7 +12,7 @@ class StartupEntry
 public:
     static constexpr auto argument = "--autostart";
 
-    StartupEntry (juce::File startupFolder, juce::File executable);
+    StartupEntry (const juce::File& startupFolder, const juce::File& executable);
 
     /** The startup folder of the current user. */
     static juce::File userStartupFolder();
