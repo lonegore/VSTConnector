@@ -57,10 +57,15 @@ void ClockBridge::prepare (double newWriterRateHz, double readerRateHz, int maxW
     publish ({});
     lastWriterPosition = {};
     readFrame.store (0);
-    underrunCount.store (0);
-    overrunCount.store (0);
+    resetDropouts();
     averageFill.store (targetFill);
     restart();
+}
+
+void ClockBridge::resetDropouts() noexcept
+{
+    underrunCount.store (0, std::memory_order_relaxed);
+    overrunCount.store (0, std::memory_order_relaxed);
 }
 
 void ClockBridge::buildKernel (double cutoff)

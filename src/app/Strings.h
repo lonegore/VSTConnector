@@ -24,9 +24,9 @@ enum class Text
     // Catalogue
     plugins, searchHint, unknownVendor, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,
     // Status bar
-    buffer, pluginLatency, dropouts, milliseconds, audioDetails,
+    buffer, pluginLatency, dropouts, milliseconds, audioDetails, resetCounters,
     // Tray
-    showWindow, activeEffects, availablePlugins, exitProgram, trayHintTitle, trayHint, noTrayIcon,
+    showWindow, activeEffects, availablePlugins, exitProgram, exitAll, engineFailed, trayHintTitle, trayHint, noTrayIcon,
     // Profiles
     newProfile, profileSaved, saveProfileAs, renameProfile, deleteProfile, importLightHost, profileName, defaultProfileName,
     cableProfileCopy, cableProfileDelete, importLibraryIntro, importLibraryDone,
@@ -34,11 +34,14 @@ enum class Text
     // Main pages and the cable-free one
     cableTab, directTab, directMode, directEnabled, directConnected, directHint, directRecovered, directReadFailed, directSaveFailed,
     addInput, addOutput, directFormat, directPeriod,
-    directRefresh, directUnavailable, directSelect, directMetrics,
+    directRefresh, deviceEffectsOn, deviceEffectsOff, directUnavailable, directSelect, directMetrics,
     linkDevice, linkedDevices, unlinkDevice, importApo, apoPreview, apoFailed, apoParametersFailed,
-    captureEnable, captureDisable, captureUpdate, captureRestore, captureRepair, captureDisableAll, captureDisableAllQuestion, captureEnableQuestion, captureDisableQuestion, captureChanging, captureOff,
-    captureWaiting, captureRunning, captureMuted, capturePaused, captureDuplicate, captureUnavailable, captureOccupied,
+    captureUpdate, captureRestore, captureRepair,
+    installApo, installApoHint, uninstallApo, uninstallApoHint, uninstallApoAll, uninstallApoAllHint, uninstallApoAllQuestion,
+    captureEnableQuestion, uninstallApoQuestion, moveApo, moveApoQuestion, captureChanging,
+    capturePaused, captureDuplicate, captureUnavailable, captureOccupied, occupiedBy, manageApo, replaceApo, replaceApoQuestion,
     captureEffectsOff, captureOutdated, captureReset, captureFound, captureTwice, captureRemoveHint, captureReconnect, captureSetupFailed,
+    restartPrompt, restartDevice, restartFailed,
     foldGroup, unfoldGroup,
     // Settings dialog
     settingsTitle, settingsStartup, settingsAudio, settingsInterface, settingsAbout, startWithWindows, startMinimised, startProcessing,

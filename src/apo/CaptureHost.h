@@ -30,12 +30,13 @@ public:
     bool stop();
     bool isProcessing() const noexcept override { return worker.joinable(); }
 
-    /** Answers with silence while the chain is incomplete. */
+    /** Incomplete capture chains stay silent. Playback passes through during initial loading. */
     void setHeld (bool shouldBeHeld) noexcept { held = shouldBeHeld; }
     bool isHeld() const noexcept { return held; }
 
     /** Silences the answers after the effects. The stream stays silent if this program ends while muted. */
     void setMuted (bool shouldBeMuted) noexcept;
+    void setEffectsStopped (bool stopped) noexcept { effectsStopped = stopped; }
 
     enum class Link
     {
@@ -49,6 +50,7 @@ public:
 
     /** Packets of the current stream that this host did not answer in time. */
     int lostPackets() const noexcept { return lost.load (std::memory_order_relaxed); }
+    void resetDropouts() noexcept { lost.store (0, std::memory_order_relaxed); }
     int processedPackets() const noexcept { return processed.load (std::memory_order_relaxed); }
     int packetFrames() const noexcept { return lastFrames.load(); }
     float loadPercent() const noexcept { return load.load(); }
@@ -80,7 +82,7 @@ private:
     std::mutex offerLock; // never held while audio is processed
     Offer offer;
     std::atomic<std::uint64_t> prepared { 0 }; // the session that the effects are ready for
-    std::atomic<bool> connected { false }, held { false }, muted { false };
+    std::atomic<bool> connected { false }, held { false }, muted { false }, effectsStopped { false };
     std::atomic<int> processed { 0 }, lost { 0 };
     std::atomic<int> lastFrames { 0 };
     std::atomic<float> load { 0 };

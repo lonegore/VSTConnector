@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.2.1/VST-Connector-0.2.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.0/VST-Connector-0.3.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -74,32 +74,36 @@ in Discord or OBS: its sound comes through your chain without a virtual cable.
 **Check first whether your computer qualifies.** By default Windows loads only audio components with a
 Microsoft signature, and VST Connector has none. Enabling a device therefore turns off system-wide Protected
 Audio DG protection (`DisableProtectedAudioDG=1`), as Equalizer APO does. This may affect playback of protected
-DRM audio. The previous value is restored when the last device is disabled. If the component does not load
+DRM audio. Uninstalling the APO from the last device restores the previous value. If the component does not load
 right away, restart Windows.
 
 1. Select a microphone or playback device. Add plugins with **+**, drag them into order or copy a profile.
-2. Click **Enable** and approve the administrator prompt. Windows may briefly disconnect the device.
+2. Click **Install APO** and approve the administrator prompt. Windows may briefly disconnect the device.
    On a USB headset this can interrupt both capture and playback.
-   If prompted, reconnect it or restart Windows. Adding plugins later requires no restart.
-3. Use the device and check for **Processing**. The latency estimate includes plugins and one Windows packet.
+   If prompted, click **Restart device**. The selected input or output briefly turns off and back on.
+   If Windows cannot re-enable it, check the device in Windows sound settings. Adding plugins later requires no restart.
+3. Use the device and check for **Running** in the header. The latency estimate includes plugins and one Windows packet.
    Load shows the share of packet time spent processing, not total CPU usage.
 
-- While VST Connector is closed, the microphone works without processing. To keep it processed, let the
-  app start with Windows and minimised to the tray.
-- **Mute** silences microphone routes in both modes. Playback continues. If you close the app while muted, the microphone stays silent until you start the
-  app again or the other program reopens the microphone.
+- Cable-free effects keep running after **Exit**. A separate instance of `VST Connector.exe` starts at
+  Windows sign-in while any device is enabled. Reopen the app to control the same plugins.
+- **Mute** silences microphone routes in both modes. Playback continues. Cable-free microphones stay
+  muted after **Exit**. Reopen the app to unmute them.
 - One Windows packet, usually 10 ms, is added to the latency of the plugins.
-- **Disable** brings back the previous settings of the device. The file of the component may disappear only
-  after a restart.
-- **Before you delete the app**, click **Settings → Disable on all devices**. If the app is already gone, download it
+- **Uninstall APO** removes the APO from this device only and keeps your plugin chain.
+  Windows may need a restart to delete the component file.
+- **Before you delete the app**, click **Settings → Uninstall APO from all devices**. If the app is already gone, download it
   again: it finds the devices that are still enabled.
 - If Windows or a driver resets the device settings, the app says so. Click **Repair**.
-- Other effects of the device are kept. If the required place is taken, the app changes nothing.
+- If another APO blocks installation, the row shows its name when available. For the legacy Equalizer APO
+  Pre-Mix and Post-Mix pair, **Manage APO → Replace APO** switches just this device to VST Connector.
+  **Uninstall APO** restores the pair if Equalizer APO is still installed and the slots are free.
+  Other conflicting effects stay in place.
 - Stop the cable route before enabling one of its devices here. The app blocks double processing.
 - RAW streams and unsupported formats bypass processing and mute. Use a hardware mute switch or
   disconnect the microphone if you need to guarantee silence.
 
-To share a chain, use **Add a device sharing this chain** and select another device. Enable each separately.
+To share a chain, use **Add a device sharing this chain** and select another device. Install the APO on each device separately.
 Each has its own plugin instances. Close the plugin editor to apply changes to the other devices.
 To keep the current settings and edit them separately, click **+** on a linked device and choose
 **Make this chain independent**.
@@ -109,7 +113,19 @@ Both tabs share the **Profiles…** menu. On **Cable-free APO**, select a device
 for a new name to keep the cable settings intact. **Import from Light Host** adds a profile to the library.
 Choose **None** in the device row or the top profile list to keep the group's plugins and settings
 without a named profile. The original profile stays in the library.
+Use **⏻** in a device header to pass audio through that input or output without effects.
+This choice survives a restart and stays independent for each device, even with a shared chain.
+To move an installed APO, turn off **⏻** in its row, select a free device of the same kind and confirm
+**Move APO**. The chain keeps its settings and stays off. Both devices may briefly disconnect.
+
+While plugins load at startup, each output plays without effects until its own chain is ready.
+Volume can change when effects take over. Microphones with processing enabled wait in silence.
+
+**Stop** next to **Mute** pauses effects on all APO devices until **Start** or a full exit.
+**Start** respects each device's switch and plugin bypass settings. Mute still works when stopped.
+
 Click the status bar for **Audio details** across devices. Hover over a value for an explanation.
+**Reset** clears the current mode's error counters without interrupting audio.
 
 **Profiles… → Import Equalizer APO**
 previews `Device` and `VSTPlugin` lines from a trusted `config.txt`. Scan the VST2
@@ -127,8 +143,11 @@ profiles, edit effects, including those of cable-free devices, or **Exit**. The 
 ready, grey when stopped, amber when muted or waiting for a device, and red on error. Hover for the exact status
 of both modes.
 
-Under **Settings → Startup**, you can start with Windows, open in the tray and start processing
-automatically. Each option is off by default. Monitoring stays off on launch.
+**Exit** closes the interface and stops cable processing. **Stop all processing and exit** also stops
+the APO engine until you reopen the app or sign in again. Uninstalling the APO from the last device removes its startup shortcut.
+
+**Settings → Startup** controls the interface and cable mode. All three options are off by default.
+Monitoring stays off on launch.
 
 Drag panels by their titles. Each tab remembers its own layout. Right-click a title to restore
 that tab's default layout. On **Cable-free APO**, drag the dotted handle to the left of a device
@@ -144,7 +163,8 @@ run inside the host, so a faulty plugin can close it. See [known limitations](do
 Open **Settings → Check for updates** to check the latest stable release on GitHub.
 Checks run only on request. If an update is available, choose:
 
-- **Download ZIP** to download the full package in your browser. Exit the host from the tray before replacing files.
+- **Download ZIP** to download the full package in your browser. Before replacing files, choose
+  **Stop all processing and exit** in the tray, or **Exit** if no APO device is enabled.
 - **Update and restart** to download and verify the ZIP against GitHub's SHA-256 digest, save the profile
   and restart from the same folder. Leave Settings open until the restart. Audio stops during the restart
   and resumes according to your startup settings.

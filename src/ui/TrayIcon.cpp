@@ -115,7 +115,7 @@ struct TrayIcon::Native
             return TRUE;
         }
 
-        if (message == iconMessage)
+        if (message == iconMessage && self->data.hIcon)
         {
             switch (LOWORD (lParam))
             {
@@ -136,8 +136,10 @@ struct TrayIcon::Native
     NOTIFYICONDATAW data {};
 };
 
-TrayIcon::TrayIcon (AppController& appController) : controller (appController), native (std::make_unique<Native> (*this))
+TrayIcon::TrayIcon (AppController& appController, bool sessionEventsOnly) : controller (appController), native (std::make_unique<Native> (*this))
 {
+    if (sessionEventsOnly)
+        return;
     controller.addChangeListener (this);
     refresh();
 }

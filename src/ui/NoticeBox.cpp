@@ -2,21 +2,27 @@
 
 #include "app/Strings.h"
 
-NoticeBox::NoticeBox (AppController& appController) : controller (appController)
+NoticeBox::NoticeBox (AppController& appController, AppController::Page target) : controller (appController), page (target)
 {
     addAndMakeVisible (actionButton);
     addAndMakeVisible (closeButton);
-    actionButton.onClick = [this] { controller.runNoticeAction(); };
-    closeButton.onClick = [this] { controller.dismissNotice(); };
+    actionButton.onClick = [this] { controller.runNoticeAction (page); };
+    closeButton.onClick = [this] { controller.dismissNotice (page); };
     closeButton.iconSize = 13.0f;
 }
 
 void NoticeBox::refresh()
 {
-    const auto& notice = controller.notice();
-    setVisible (notice.has_value());
-
-    if (! notice.has_value())
+    const auto& notice = controller.notice (page);
+    if (showing != notice.has_value())
+    {
+        showing = notice.has_value();
+        setEnabled (showing);
+        if (showing)
+            setVisible (true);
+        motion.start (false);
+    }
+    if (! notice)
         return;
 
     text = notice->text;
@@ -32,11 +38,32 @@ void NoticeBox::refresh()
         case AppController::NoticeAction::startAnyway:       actionButton.setButtonText (tr (Text::startAnyway)); break;
         case AppController::NoticeAction::loadPlugins:       actionButton.setButtonText (tr (Text::retryEffect)); break;
         case AppController::NoticeAction::repairMicrophones: actionButton.setButtonText (tr (Text::captureRepair)); break;
+        case AppController::NoticeAction::restartDevice:     actionButton.setButtonText (tr (Text::restartDevice)); break;
     }
 
     actionButton.setVisible (notice->action != AppController::NoticeAction::none);
     resized();
     repaint();
+}
+
+bool NoticeBox::animate (double share)
+{
+    const auto moving = RowMotion::approach (percent, showing ? 100.0 : 0.0, share);
+    setAlpha (static_cast<float> (percent / 100.0));
+    if (! moving && ! showing)
+        setVisible (false);
+    if (auto* parent = getParentComponent())
+        parent->resized();
+    return moving;
+}
+
+void NoticeBox::placeAtBottom (juce::Rectangle<int>& area)
+{
+    if (! isVisible())
+        return;
+    const auto fraction = percent / 100.0;
+    setBounds (area.removeFromBottom (juce::roundToInt (heightFor (area.getWidth()) * fraction)));
+    area.removeFromBottom (juce::roundToInt (6 * fraction));
 }
 
 int NoticeBox::heightFor (int width) const

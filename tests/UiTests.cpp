@@ -237,7 +237,7 @@ private:
                 controller.directRoutes().all().back()->chooseDevice (*phones);
             view.refresh();
             juce::Array<DropDown*> profiles;
-            juce::Array<IconButton*> folds, remove, retry;
+            juce::Array<IconButton*> folds, remove, retry, power;
             const auto collect = [&] (auto& self, juce::Component& parent) -> void
             {
                 for (auto* child : parent.getChildren())
@@ -250,6 +250,8 @@ private:
                             folds.add (button);
                         if (button->getTitle() == tr (Text::directRefresh))
                             retry.add (button);
+                        if (button->getTitle() == tr (Text::deviceEffectsOn))
+                            power.add (button);
                         if (button->getTitle().startsWith (tr (Text::remove)))
                             remove.add (button);
                     }
@@ -258,6 +260,7 @@ private:
             };
             collect (collect, *add->getParentComponent());
             expect (retry.size() == 2 && retry[0]->isEnabled() && retry[1]->isEnabled(), "Both devices are connected");
+            expect (power.size() == 2 && ! power[0]->isEnabled() && ! power[1]->isEnabled());
             expect (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2);
             if (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2)
             {
@@ -293,16 +296,39 @@ private:
                 profiles[0]->findParentComponentOfClass<juce::Viewport>()->setViewPosition (0, 0);
                 auto& routes = controller.directRoutes();
                 for (const auto& route : routes.all())
-                    expect (! route->setupProblem().has_value(), route->device().label);
+                    expect (route->setupProblem().isEmpty(), route->device().label);
                 const auto& mic = *routes.all().front();
-                routes.setEnabled (mic, true);
+                auto* install = findButton (*profiles[0]->getParentComponent(), tr (Text::installApo));
+                expect (install && install->getTooltip() == tr (Text::installApoHint));
+                routes.changeDevice (mic, CaptureSetup::Action::install);
                 expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && mic.link() == CaptureHost::Link::connected
                                                       && mic.loadingEffect().isEmpty() && mic.chain().namesNotLoaded().empty(); }, 5000));
-                expect (! controller.notice().has_value());
+                expect (! controller.notice (AppController::Page::direct));
                 view.refresh();
+                auto* uninstall = findButton (*profiles[0]->getParentComponent(), tr (Text::uninstallApo));
+                expect (uninstall && uninstall->getTooltip() == tr (Text::uninstallApoHint));
+                juce::String details;
+                for (auto* child : profiles[0]->getParentComponent()->getChildren())
+                    if (auto* label = dynamic_cast<juce::Label*> (child))
+                        details = label->getText();
+                expect (details.startsWith (formatRate (48000)), "Device details start with the format, without repeating the header: " + details);
                 snapshot (view, "direct-" + code);
                 expectTextsFit (view, "direct");
-                routes.setEnabled (mic, false);
+                if (power.size() == 2)
+                {
+                    expect (power[0]->isEnabled() && power[0]->getToggleState() && ! power[1]->isEnabled());
+                    folds[0]->onClick();
+                    expect (power[0]->isVisible() && ! mic.isExpanded());
+                    power[0]->onClick();
+                    view.refresh();
+                    expect (! mic.areEffectsOn() && ! power[0]->getToggleState() && mic.isEnabled() && ! routes.isChangingSetup());
+                    power[0]->onClick();
+                    folds[0]->onClick();
+                    view.refresh();
+                    expect (mic.areEffectsOn() && power[0]->getToggleState());
+                }
+                verifyNotices (controller, view);
+                routes.changeDevice (mic, CaptureSetup::Action::uninstall);
                 expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && ! mic.isEnabled(); }, 5000));
                 folds[0]->onClick();
                 folds[1]->onClick();
@@ -324,6 +350,145 @@ private:
         expect (! direct->getToggleState() && cable->getToggleState() && view.panels().isVisible());
         expect (input == controller.appSettings().input && output == controller.appSettings().output);
         expect (profile == controller.activeProfileId() && controller.chain().size() == 10);
+    }
+
+    void verifyAnimations (AppController& controller)
+    {
+        beginTest ("The notice fades in and out on a live window and follows Windows animation settings");
+        juce::Component window;
+        NoticeBox box (controller, AppController::Page::cable);
+        window.addChildComponent (box);
+        // JUCE's Windows VBlank listener needs a window intersecting a monitor.
+        window.setBounds (0, 0, 380, 100);
+        window.setAlpha (0.0f);
+        window.addToDesktop (juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses
+                             | juce::ComponentPeer::windowIgnoresMouseClicks);
+        window.setVisible (true);
+        const auto intermediate = [&] { return box.getAlpha() > 0.0f && box.getAlpha() < 1.0f; };
+        controller.report (tr (Text::captureTwice));
+        box.refresh();
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil (intermediate, 1500), "opening");
+        expect (test::pumpUntil ([&] { return box.isVisible() && box.getAlpha() == 1.0f; }, 1500));
+        controller.dismissNotice();
+        box.refresh();
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil (intermediate, 1500), "closing");
+        expect (test::pumpUntil ([&] { return ! box.isVisible(); }, 1500));
+
+        beginTest ("Opening one input above five outputs leaves the headers aligned throughout the animation");
+        DirectRoutes routes (controller, {}, {});
+        routes.open (false);
+        routes.all().front()->setExpanded (false);
+        for (int i = 0; i < 5; ++i)
+            routes.add (EndpointDirection::render).setExpanded (false);
+        DirectPage page (controller, routes);
+        window.setSize (1080, 570);
+        page.setBounds (window.getLocalBounds());
+        page.refresh (true);
+        window.addAndMakeVisible (page);
+        juce::ListBox* list = nullptr;
+        findChainList (page, list);
+        if (! list)
+            return expect (false, "missing chain");
+        auto* row = list->getParentComponent()->getParentComponent();
+        auto* viewport = row->findParentComponentOfClass<juce::Viewport>();
+        auto* first = viewport->getViewedComponent()->getChildComponent (0);
+        for (auto* child : first->getChildren())
+            if (auto* fold = dynamic_cast<IconButton*> (child); fold && fold->getTitle() == tr (Text::unfoldGroup))
+            {
+                expect (! viewport->getVerticalScrollBar().isVisible());
+                const auto width = first->getWidth();
+                expect (row->getWidth() == width);
+                snapshot (page, "devices-closed");
+                fold->onClick();
+                expect (viewport->getVerticalScrollBar().isVisible());
+                expect (first->getWidth() == width && row->getWidth() == width, "input and output widths during expansion");
+                snapshot (page, "devices-opening");
+                test::pumpMessages (220);
+                snapshot (page, "devices-open");
+                verifyDeviceWheel (page, *first, *viewport);
+                fold->onClick();
+                expect (! viewport->getVerticalScrollBar().isVisible() && first->getWidth() == width && row->getWidth() == width);
+                snapshot (page, "devices-closing");
+                return;
+            }
+        expect (false, "missing device header");
+    }
+
+    void verifyDeviceWheel (DirectPage& page, juce::Component& group, juce::Viewport& devices)
+    {
+        beginTest ("One wheel event scrolls either the plugin chain or the devices");
+        juce::ListBox* list = nullptr;
+        findChainList (group, list);
+        if (! list)
+            return expect (false, "missing input chain");
+        auto& chain = *list->getViewport();
+        const auto wheel = [&] (juce::Component& area)
+        {
+            auto* target = area.getComponentAt (60, 16);
+            if (! target)
+                return expect (false, "missing wheel target");
+            const auto now = juce::Time::getCurrentTime();
+            const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), {}, {}, juce::MouseInputSource::defaultPressure,
+                                           0.0f, 0.0f, 0.0f, 0.0f, target, target, now, {}, now, 0, false };
+            const juce::MouseWheelDetails delta { 0.0f, -0.2f, false, false, false };
+            target->mouseWheelMove (event, delta);
+            // JUCE also notifies the group's recursive listener with the original event.
+            if (target != &group)
+                group.mouseWheelMove (event, delta);
+        };
+        wheel (*list);
+        expect (chain.getViewPositionY() > 0 && devices.getViewPositionY() == 0, "inside a long chain");
+        chain.setViewPosition (0, chain.getViewedComponent()->getHeight());
+        wheel (*list);
+        expectEquals (devices.getViewPositionY(), 0, "at the end of the chain");
+        chain.setViewPosition (0, 0);
+        wheel (group);
+        expect (devices.getViewPositionY() > 0 && chain.getViewPositionY() == 0, "on the device header");
+        devices.setViewPosition (0, 0);
+        const auto height = page.getHeight();
+        page.setSize (page.getWidth(), 740);
+        expect (! list->getVerticalScrollBar().isVisible() && devices.getVerticalScrollBar().isVisible());
+        wheel (*list);
+        expect (devices.getViewPositionY() > 0, "all plugins fit");
+        devices.setViewPosition (0, 0);
+        page.setSize (page.getWidth(), height);
+    }
+
+    void verifyNotices (AppController& controller, MainView& view)
+    {
+        beginTest ("A cable start conflict stays on the cable page, even when APO reports its own warning");
+        NoticeBox* cable = nullptr;
+        NoticeBox* direct = nullptr;
+        const auto find = [&] (auto& self, juce::Component& parent) -> void
+        {
+            for (auto* child : parent.getChildren())
+                if (auto* box = dynamic_cast<NoticeBox*> (child))
+                    (box->findParentComponentOfClass<DirectPage>() ? direct : cable) = box;
+                else
+                    self (self, *child);
+        };
+        find (find, view);
+        expect (cable && direct);
+        if (! cable || ! direct)
+            return;
+
+        view.showDirectPage (false);
+        controller.start();
+        view.refresh();
+        expect (cable->isVisible() && cable->getTooltip() == tr (Text::captureTwice));
+        view.showDirectPage (true);
+        expect (! direct->isVisible());
+        controller.report (AppController::Page::direct, tr (Text::captureDuplicate));
+        view.refresh();
+        expect (direct->isVisible() && direct->getTooltip() == tr (Text::captureDuplicate));
+        controller.dismissNotice (AppController::Page::direct);
+        view.refresh();
+        expect (! direct->isVisible() && cable->isVisible() && cable->getTooltip() == tr (Text::captureTwice));
+        controller.dismissNotice();
+        view.refresh();
+        expect (! cable->isVisible());
     }
 
     void verifyDeviceProfiles (AppController& controller, MainView& view, DirectPage& page)
@@ -467,6 +632,20 @@ private:
         sendMouse (second, &juce::Component::mouseDrag, 200, 20);
         sendMouse (second, &juce::Component::mouseUp, 20, 20);
         expect (routes.all().front().get() == input && second.getY() > first.getY());
+
+        beginTest ("Clicking below the device rows clears the selection");
+        auto* viewport = first.findParentComponentOfClass<juce::Viewport>();
+        auto* panel = viewport->getParentComponent();
+        const auto y = viewport->getBottom() - 10;
+        expect (page.selectedRoute() == output);
+        expect (panel->getComponentAt (viewport->getX() + 40, y) == panel);
+        sendMouse (*panel, &juce::Component::mouseDown, y, y);
+        expect (page.selectedRoute() == nullptr);
+        page.refresh();
+        expect (page.selectedRoute() == nullptr);
+        sendMouse (first, &juce::Component::mouseDown, 20, 20);
+        sendMouse (first, &juce::Component::mouseUp, 20, 20);
+        expect (page.selectedRoute() == input);
     }
 
     void verifyDraftChain (AppController& controller, MainView& view, juce::Component& first, juce::Component& second)
@@ -541,7 +720,8 @@ private:
             expect (store.load (route.sourceProfile(), updated, warning).wasOk() && updated.effects.size() == 3
                     && updated.effects[1].bypassed && updated.effects[2].state == chain[2].record.state);
             expect (store.save (music).wasOk(), "restore the fixture for the second language");
-            controller.dismissNotice();
+            expect (controller.notice (AppController::Page::direct) && controller.notice (AppController::Page::direct)->isConfirmation);
+            controller.dismissNotice (AppController::Page::direct);
         }
         draft.removeEffect (juce::String (chain[2].record.id));
         sendMouse (first, &juce::Component::mouseDown, 20, 20);
@@ -564,13 +744,18 @@ private:
             DirectRoutes routes (controller, {}, {});
             routes.open (false);
             DirectPage page (controller, routes);
-            page.setSize (1000, 500);
+            page.setSize (1000, reopen ? 1000 : 500);
             page.refresh (true);
             juce::ListBox* list = nullptr;
             findChainList (page, list);
             expect (list != nullptr);
             if (! list)
                 return;
+            auto& panel = *list->getParentComponent();
+            const auto line = panel.createComponentSnapshot ({ list->getX(), list->getY() - 1, list->getWidth(), 1 });
+            expect (list->getVerticalScrollBar().isVisible() == ! reopen);
+            expect (line.getPixelAt (list->getRowPosition (0, true).getWidth() - 1, 0) == theme::border);
+            expect ((line.getPixelAt (line.getWidth() - 1, 0) == theme::border) == reopen, "separator stops before the scrollbar");
             auto& group = dynamic_cast<ChainController&> (*list->getParentComponent()->getParentComponent());
             const auto& chain = group.chain();
             expect (chain.size() == 10 && ! chain[0].isLoaded() && chain.indexOf (id) == (reopen ? 1 : 0));
@@ -597,6 +782,7 @@ private:
                 plugin->getParameters()[0]->setValueNotifyingHost (0.75f);
             group.setAllBypassed (true); // destruction must flush before the debounce expires
         }
+        verifyAnimations (controller);
         expect (file.replaceWithText ("{\"format\":\"vst-connector-apo-drafts\",\"version\":42}"));
         const auto newer = file.loadFileAsString();
         {
@@ -632,6 +818,11 @@ private:
                 expect (! child->getBounds().isEmpty() && settings->getLocalBounds().contains (child->getBounds()), child->getName());
                 if (auto* button = dynamic_cast<PushButton*> (child))
                 {
+                    if (button->getButtonText() == tr (Text::uninstallApoAll))
+                    {
+                        expectEquals (button->getTooltip(), tr (Text::uninstallApoAllHint));
+                        expect (juce::GlyphArrangement::getStringWidthInt (theme::font(), button->getButtonText()) <= button->getWidth() - 12);
+                    }
                     if (button->getButtonText() == tr (Text::checkUpdates))
                     {
                         expect (button->isVisible() && button->isEnabled() && button->onClick != nullptr);
@@ -663,8 +854,15 @@ private:
             show (std::make_unique<NameSheet> (Text::newProfile, Text::create, "Name", [] (const juce::String&) {}), "name");
             show (std::make_unique<QuestionSheet> (Text::deleteProfile, tr (Text::deleteProfileQuestion, { "Voice chat" }), Text::remove, [] {}), "delete");
 
-            show (std::make_unique<QuestionSheet> (Text::captureEnable, tr (Text::captureEnableQuestion, { "Microphone (USB Audio Device)" }),
-                                                   Text::captureEnable, [] {}), "enable");
+            show (std::make_unique<QuestionSheet> (Text::installApo, tr (Text::captureEnableQuestion, { "Microphone (USB Audio Device)" }),
+                                                   Text::installApo, [] {}), "install-apo");
+            show (std::make_unique<QuestionSheet> (Text::manageApo, tr (Text::replaceApoQuestion,
+                                                   { "1.2.1.0", "C:\\Program Files\\EqualizerAPO\\EqualizerAPO.dll", "Line 1 (Virtual Audio Cable)" }),
+                                                   Text::replaceApo, [] {}), "manage-apo");
+            show (std::make_unique<QuestionSheet> (Text::uninstallApo, tr (Text::uninstallApoQuestion, { "Microphone (USB Audio Device)" }),
+                                                   Text::uninstallApo, [] {}), "uninstall-device");
+            show (std::make_unique<QuestionSheet> (Text::uninstallApoAll, tr (Text::uninstallApoAllQuestion, { "USB Microphone, Speakers" }),
+                                                   Text::uninstallApo, [] {}), "uninstall-apo");
 
             auto import = std::make_unique<ImportSheet> (controller);
             import->open (importFile);
@@ -1096,6 +1294,11 @@ private:
             controller.setLanguage (language);
             DetailsSheet sheet (controller, direct);
             sheet.placeIn ({ MainView::minimumWidth, MainView::minimumHeight });
+            auto* reset = findButton (sheet, tr (Text::resetCounters));
+            auto* close = findButton (sheet, tr (Text::close));
+            expect (reset && close && reset->getRight() < close->getX() && reset->getY() == close->getY());
+            if (reset)
+                reset->onClick();
             juce::Label* hint = nullptr;
 
             for (auto* child : sheet.getChildren())

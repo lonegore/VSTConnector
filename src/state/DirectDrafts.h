@@ -13,6 +13,8 @@ struct DirectDraft
     bool bypassed = false;
     bool expanded = true;
     juce::String groupId;
+    bool effectsOn = true;
+    DeviceChoice moveTarget;
 };
 
 /** A missing file starts with the current microphone. An explicitly empty list stays empty. */

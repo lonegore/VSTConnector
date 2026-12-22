@@ -14,6 +14,8 @@
 class SignalPath
 {
 public:
+    static constexpr auto fadeSeconds = 0.005;
+
     /** While no audio thread runs, or within a safe ScopedEdit. The sound fades in afterwards. */
     void prepare (double sampleRateHz, int maxBlockFrames);
 
@@ -45,6 +47,7 @@ public:
     EffectChain& chainForEditing() noexcept { return chain; }
 
     int invalidBlocks() const noexcept { return chain.invalidBlocks(); }
+    void resetInvalidBlocks() noexcept { chain.resetInvalidBlocks(); }
 
 private:
     bool editIsRequested (std::uint32_t request) const noexcept { return (request & 1) != 0; }

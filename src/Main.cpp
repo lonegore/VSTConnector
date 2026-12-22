@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "app/BackgroundAudio.h"
 #include "app/CaptureSetup.h"
 #include "apo/CaptureSession.h"
 #include "app/Strings.h"
@@ -27,6 +28,11 @@ bool isAutostart (const juce::String& commandLine)
     return juce::StringArray::fromTokens (commandLine, true).contains (StartupEntry::argument);
 }
 
+bool isEngine()
+{
+    return juce::JUCEApplicationBase::getCommandLineParameterArray().contains (StartupEntry::engineArgument);
+}
+
 } // namespace
 
 /** Connects the model with the window and the tray icon. */
@@ -35,7 +41,8 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
     const juce::String getApplicationName() override
     {
         const auto folder = testFolder();
-        return folder == juce::File() ? juce::String ("VST Connector") : "VST Connector test " + juce::String::toHexString (folder.hashCode64());
+        auto name = folder == juce::File() ? juce::String ("VST Connector") : "VST Connector test " + juce::String::toHexString (folder.hashCode64());
+        return isEngine() ? name + " APO" : name;
     }
 
     const juce::String getApplicationVersion() override { return VSTC_VERSION; }
@@ -46,18 +53,23 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         const auto folder = testFolder();
         const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
-        controller = std::make_unique<AppController> (
-            folder == juce::File() ? AppController::Options { AppPaths::forCurrentUser(), StartupEntry::userStartupFolder(), executable, 60.0,
-                                                              CaptureSetup::Places::ofWindows(), apo::systemPrefix }
-                                   : AppController::Options { { folder.getChildFile ("data") }, folder.getChildFile ("startup"), executable });
+        auto options = folder == juce::File() ? AppController::Options { AppPaths::forCurrentUser(), StartupEntry::userStartupFolder(), executable, 60.0,
+                                                                         CaptureSetup::Places::ofWindows(), apo::systemPrefix }
+                                             : BackgroundAudio::testOptions (folder, executable);
+        options.role = isEngine() ? AppController::Role::engine : AppController::Role::interfaceOnly;
+        controller = std::make_unique<AppController> (std::move (options));
+        trayIcon = std::make_unique<TrayIcon> (*controller, isEngine());
+        trayIcon->onSessionEnd = [this] { systemRequestedQuit(); };
+        if (isEngine())
+        {
+            controller->launch();
+            return;
+        }
         window = std::make_unique<MainWindow> (*controller);
-        trayIcon = std::make_unique<TrayIcon> (*controller);
         window->onCloseRequest = [this] { closeToTray(); };
         trayIcon->onClick = [this] { window->showOnTop(); };
         trayIcon->makeMenu = [this]
         { return menus::tray (*controller, window->view(), [this] { window->showOnTop(); }, [this] { quit(); }); };
-
-        trayIcon->onSessionEnd = [this] { systemRequestedQuit(); };
 
         controller->addChangeListener (this);
         controller->launch();
@@ -143,9 +155,17 @@ JUCE_MAIN_FUNCTION
         return 1;
 
     if (arguments[0] == CaptureSetup::commandLineSwitch)
-        return CaptureSetup::runElevated (arguments);
+        return CaptureSetup::runSetup (arguments);
 
     updates::waitForPreviousInstance (arguments);
+    // An unattended start must not retry the plugin that crashed the engine.
+    if (isEngine())
+    {
+        const auto folder = testFolder();
+        const auto paths = folder == juce::File() ? AppPaths::forCurrentUser() : AppPaths { folder.getChildFile ("data") };
+        if (paths.engineSession().existsAsFile())
+            return 0;
+    }
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main();
 }

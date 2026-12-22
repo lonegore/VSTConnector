@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 
 #include "app/DirectRoutes.h"
+#include "app/BackgroundAudio.h"
 #include "app/Strings.h"
 #include "audio/Wasapi.h"
 #include "plugins/Vst3Factory.h"
@@ -47,7 +48,8 @@ double nowSeconds()
 } // namespace
 
 AppController::AppController (Options appOptions)
-    : options (std::move (appOptions)), log (options.paths.log()), guard (options.paths.session()),
+    : options (std::move (appOptions)), log (options.role == Role::engine ? options.paths.root.getChildFile ("apo-log.txt") : options.paths.log()),
+      guard (options.role == Role::engine ? options.paths.engineSession() : options.paths.session()),
       settings (loadSettings (options.paths.settings(), settingsWarning)), store (options.paths.profiles()),
       startup (options.startupFolder, options.executable), endpointCatalog (options.devices), audio (settings, engine, endpointCatalog, rack),
       unattendedStart (options.deviceWaitSeconds), pluginCatalog (PluginCatalog::load (options.paths.catalog())),
@@ -118,19 +120,31 @@ AppController::~AppController()
 void AppController::launch()
 {
     log.write ("Start " + juce::String (VSTC_VERSION));
-    refreshProfiles();
+    if (options.role != Role::engine)
+        refreshProfiles();
 
-    if (settings.activeProfileId.isNotEmpty() && ! loadProfile (settings.activeProfileId))
+    if (options.role != Role::engine && settings.activeProfileId.isNotEmpty() && ! loadProfile (settings.activeProfileId))
         settings.activeProfileId.clear();
 
     direct->open (true);
-    // Keep the cable profile available without loading a second copy of every plugin at login.
-    cableDeferred = cableInUseByApo();
 
-    if (guard.previousInterruption().has_value() && (rack.size() > 0 || direct->hasEnabled()))
+    auto interruption = guard.previousInterruption();
+    if (options.role == Role::interfaceOnly && ! direct->background->running())
     {
-        safeStart = guard.previousInterruption();
+        if (direct->hasEnabled())
+        {
+            if (const auto previous = SessionGuard (options.paths.engineSession()).previousInterruption())
+                interruption = previous;
+        }
+        else
+            options.paths.engineSession().deleteFile();
+    }
+
+    if (interruption && (rack.size() > 0 || direct->hasEnabled()))
+    {
+        safeStart = interruption;
         loadingPaused = true;
+        direct->refresh();
         log.write ("The previous run was interrupted: " + safeStart->stage + " " + safeStart->effectName);
     }
     else
@@ -139,7 +153,7 @@ void AppController::launch()
         direct->setPaused (false);
     }
 
-    if (settings.startProcessing && ! cableDeferred)
+    if (options.role != Role::engine && settings.startProcessing && ! cableDeferred)
     {
         if (safeStart.has_value())
             report (tr (Text::startAfterCrash));
@@ -171,45 +185,52 @@ AppController::Status AppController::status() const
 
 void AppController::report (const juce::String& text, NoticeAction action, bool isError)
 {
+    report (Page::cable, text, action, isError);
+}
+
+void AppController::report (Page page, const juce::String& text, NoticeAction action, bool isError, DeviceChoice restartTarget)
+{
     log.write (text);
-    currentNotice = Notice { text, action, isError, false, ++noticeSerial };
+    notices[static_cast<int> (page)] = Notice { text, action, isError, false, ++noticeSerial, std::move (restartTarget) };
     sendChangeMessage();
 }
 
-bool AppController::noteSaved (const juce::Result& result, juce::String& problem, bool isRetry)
+bool AppController::noteSaved (const juce::Result& result, juce::String& problem, bool isRetry, Page page)
 {
     const auto previous = std::exchange (problem, result.getErrorMessage());
 
     if (result.failed())
     {
         if (! isRetry || previous != problem)
-            report (tr (Text::saveFailed, { problem }));
+            report (page, tr (Text::saveFailed, { problem }));
         return false;
     }
 
     if (previous.isNotEmpty())
     {
         log.write ("Saved after a failure");
-        if (currentNotice.has_value() && currentNotice->text == tr (Text::saveFailed, { previous }))
-            dismissNotice();
+        if (notice (page) && notice (page)->text == tr (Text::saveFailed, { previous }))
+            dismissNotice (page);
     }
     return true;
 }
 
-void AppController::dismissNotice()
+void AppController::dismissNotice (Page page)
 {
-    currentNotice.reset();
-    audioFailed = false;
+    notices[static_cast<int> (page)].reset();
+    if (page == Page::cable)
+        audioFailed = false;
     sendChangeMessage();
 }
 
-void AppController::runNoticeAction()
+void AppController::runNoticeAction (Page page)
 {
-    if (! currentNotice.has_value())
+    if (! notice (page))
         return;
 
-    const auto action = currentNotice->action;
-    dismissNotice();
+    const auto action = notice (page)->action;
+    const auto target = notice (page)->restartTarget;
+    dismissNotice (page);
 
     switch (action)
     {
@@ -221,6 +242,10 @@ void AppController::runNoticeAction()
             scheduleLoading();
             break;
         case NoticeAction::repairMicrophones: direct->repair(); break;
+        case NoticeAction::restartDevice:
+            if (target.isSet())
+                direct->changeSetup ({ target.id }, { target.label }, CaptureSetup::Action::restartEndpoint);
+            break;
     }
 }
 
@@ -234,6 +259,31 @@ juce::String AppController::loadingEffect() const
 bool AppController::cableInUseByApo() const
 {
     return direct->uses (settings.input.id) || direct->uses (settings.output.id);
+}
+
+void AppController::updateCableLoading()
+{
+    const auto defer = cableInUseByApo();
+    if (cableDeferred == defer || cableActive())
+        return;
+
+    cableDeferred = defer;
+    if (! defer)
+        return scheduleLoading();
+
+    ++loadingTicket;
+    // Close idle cable editors when APO takes over, including edits the plugin never reported.
+    for (int i = 0; i < rack.size(); ++i)
+        if (rack[i].isLoaded())
+        {
+            auto records = currentEffects();
+            if (! flushProfile())
+                return;
+            if (! rack.setRecords (std::move (records)))
+                return report (tr (Text::pluginStuck));
+            discardSpares();
+            return;
+        }
 }
 
 void AppController::start()
@@ -276,8 +326,7 @@ void AppController::startNow()
         return;
     }
 
-    currentNotice.reset();
-    audioFailed = false;
+    dismissNotice();
     log.write ("Processing started: " + formatRate (engine.sampleRateHz()) + ", " + juce::String (engine.blockFrames()));
     confirmStart();
     sendChangeMessage();
@@ -604,6 +653,8 @@ juce::Result AppController::loadFromCatalog (EffectRack& target, const juce::Str
 
 void AppController::setLoadingPaused (bool paused)
 {
+    if (! paused && options.role == Role::interfaceOnly && ! direct->background->running())
+        options.paths.engineSession().deleteFile();
     loadingPaused = paused;
     direct->setPaused (paused);
 }
@@ -855,7 +906,7 @@ bool AppController::activate (const Profile& profile)
     structureChanged = false;
     profileProblem.clear();
     loadingPaused = false;
-    cableDeferred = false;
+    cableDeferred = cableInUseByApo();
     safeStart.reset();
     saveSettings();
     scheduleLoading();
@@ -891,19 +942,20 @@ juce::String AppController::createProfile (const juce::String& name, std::vector
     profile.name = store.uniqueName (name);
     profile.effects = std::move (effects);
 
-    if (! storeProfile (profile) || (use == ProfileUse::cable && ! activate (profile)))
+    if (! storeProfile (profile, use == ProfileUse::cable ? Page::cable : Page::direct)
+        || (use == ProfileUse::cable && ! activate (profile)))
         return {};
     return profile.id;
 }
 
-bool AppController::storeProfile (const Profile& profile)
+bool AppController::storeProfile (const Profile& profile, Page page)
 {
     // The cable rack owns its active file and autosaves to it.
     if (profile.id == activeProfileId())
         return false;
     if (const auto result = store.save (profile); result.failed())
     {
-        report (tr (Text::saveFailed, { result.getErrorMessage() }));
+        report (page, tr (Text::saveFailed, { result.getErrorMessage() }));
         return false;
     }
 
@@ -926,18 +978,18 @@ void AppController::saveProfile()
     confirmProfileSaved (profileName);
 }
 
-void AppController::confirmProfileSaved (const juce::String& name)
+void AppController::confirmProfileSaved (const juce::String& name, Page page)
 {
     // The confirmation goes away by itself and gives way to a question that is still open.
-    const auto previous = currentNotice;
-    report (tr (Text::profileSaved, { name }), NoticeAction::none, false);
-    currentNotice->isConfirmation = true;
-    juce::Timer::callAfterDelay (confirmationMs, [self = juce::WeakReference<AppController> (this), previous, serial = noticeSerial]
+    const auto previous = notice (page);
+    report (page, tr (Text::profileSaved, { name }), NoticeAction::none, false);
+    notices[static_cast<int> (page)]->isConfirmation = true;
+    juce::Timer::callAfterDelay (confirmationMs, [self = juce::WeakReference<AppController> (this), page, previous, serial = noticeSerial]
     {
-        if (self == nullptr || ! self->currentNotice.has_value() || self->currentNotice->serial != serial)
+        if (self == nullptr || ! self->notice (page) || self->notice (page)->serial != serial)
             return;
 
-        self->currentNotice = previous.has_value() && previous->action != NoticeAction::none ? previous : std::nullopt;
+        self->notices[static_cast<int> (page)] = previous && previous->action != NoticeAction::none ? previous : std::nullopt;
         self->sendChangeMessage();
     });
 }
@@ -1012,7 +1064,7 @@ void AppController::resolveSafeStart (SafeStartChoice choice)
 
     const auto suspect = safeStart->effectId;
     safeStart.reset();
-    currentNotice.reset();
+    dismissNotice();
 
     if (choice == SafeStartChoice::withoutPlugins)
     {
@@ -1069,7 +1121,12 @@ bool AppController::installUpdate (const updates::Result& result)
         return false;
 
     const auto testFolder = options.paths.root == AppPaths::forCurrentUser().root ? juce::File() : options.paths.root.getParentDirectory();
-    return updates::install (result, options.executable, testFolder);
+    if (! direct->stopBackground())
+        return false;
+    if (updates::install (result, options.executable, testFolder))
+        return true;
+    direct->refresh();
+    return false;
 }
 
 void AppController::saveSettings (bool isRetry)

@@ -161,8 +161,17 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
     : Sheet (460, 468), controller (appController), direct (showDirect)
 {
     addAndMakeVisible (hint);
+    addAndMakeVisible (resetButton);
     addAndMakeVisible (closeButton);
     hint.setInterceptsMouseClicks (false, false);
+    resetButton.onClick = [this]
+    {
+        if (direct)
+            controller.directRoutes().resetDropouts();
+        else
+            controller.resetCounters();
+        refresh();
+    };
     closeButton.onClick = [this] { close(); };
     refresh();
     startTimerHz (2);
@@ -171,6 +180,7 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
 void DetailsSheet::refresh()
 {
     setHeading (tr (Text::audioDetails));
+    resetButton.setButtonText (tr (Text::resetCounters));
     closeButton.setButtonText (tr (Text::close));
     lines = direct ? directLines() : cableLines();
     hint.setText (tr (pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint), juce::dontSendNotification);
@@ -231,6 +241,7 @@ void DetailsSheet::resized()
 {
     auto area = contentArea();
     placeButtons (area, { &closeButton });
+    resetButton.setBounds (closeButton.getBounds().withX (area.getX()));
     area.setTop (lineArea (static_cast<int> (lines.size())).getY() + 12);
     hint.setBounds (area.withHeight (58));
 }

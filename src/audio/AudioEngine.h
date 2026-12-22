@@ -96,6 +96,7 @@ public:
 
     Peaks takePeaks() noexcept;
     Counters counters() const noexcept;
+    void resetCounters() noexcept;
 
 private:
     struct CaptureClient final : WasapiStream::Client

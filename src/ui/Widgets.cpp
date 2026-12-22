@@ -202,8 +202,9 @@ void IconButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
         g.drawRect (getLocalBounds());
     }
 
+    const auto ink = icon == theme::Icon::power && getToggleState() ? theme::accent : colour;
     theme::drawIcon (g, icon, getLocalBounds().toFloat().withSizeKeepingCentre (iconSize, iconSize),
-                     ! isEnabled() ? theme::disabledText : isOver ? colour.brighter (0.3f) : colour);
+                     ! isEnabled() ? theme::disabledText : isOver ? ink.brighter (0.3f) : ink);
 }
 
 namespace

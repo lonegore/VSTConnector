@@ -3,7 +3,6 @@
 namespace
 {
 
-constexpr auto fadeSeconds = 0.005;
 constexpr auto editTimeoutMs = 2000;
 
 } // namespace

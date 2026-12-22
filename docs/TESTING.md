@@ -14,7 +14,7 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | Import | Light Host order and key rules, damaged and hostile files, matching, states of both formats |
 | State | Profiles, backup, newer versions, failed writes, settings, interrupted runs, texts |
 | App | Chain, latency, profiles and taking over plugins, independent copies for devices, repeated saving of locked files, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
-| Capture | Capture and playback on isolated registry keys, simultaneous streams, overlapping microphone sessions, other effects, updates, refusals, safe start, mute, status and tray menu |
+| Capture | Capture and playback on isolated registry keys, simultaneous streams, overlapping microphone sessions, conflict names, confirmed Equalizer APO replacement and restoration, updates, refusals, safe start, mute, status and tray menu |
 | Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection |
 | Process | The real program: eight startup combinations, second start, closing to the tray, end of session, killed process, replacement and restart of a disposable executable |
 
@@ -37,10 +37,15 @@ cable effects only load on Start.
 
 ### Cable-free devices
 
+`Capture` holds the message thread during startup and checks dry playback alongside silent capture.
+It moves a powered-off test chain between two simulated devices, verifies the processed level after
+powering it back on and checks rollback with an occupied destination and a write-denied source.
+
 `Ui` checks independent input and output groups in both languages, including selection, dragging,
 keyboard bypass, catalogue insertion, deletion and opening a separate test VST3 editor. Switching
 tabs preserves edits. The tests move device rows, cancel a drag with Escape and reload the saved
-order. Moving the catalogue on one tab must preserve the layout on the other tab.
+order. Device headers keep their width when expanding a chain brings up the scrollbar. The power button
+works even with a collapsed chain. Moving the catalogue on one tab must preserve the layout on the other tab.
 The dragged effect and device rows must both retain the full selection stripe and cast a shadow.
 Collapsed devices use the same height, separators and frame timing as effects. Drag slowly through
 several rows, reverse mid-slide and hold at the viewport edge to exercise scrolling.
@@ -59,6 +64,13 @@ old kind, values that others have changed meanwhile, occupied places, another ve
 reasons to refuse. It also covers missing notes, a refused removal, settings reset by Windows, repairing and disabling all
 microphones, one failure among several, and the end of the program during a change. A program without a window then processes a simulated stream, also after a restart. After a
 simulated crash it loads no plugin until the user has chosen, and the microphone itself goes on working.
+
+`Capture` simulates a failed driver restart and clicks **Restart device** with identically named input and output
+endpoints. Only the original endpoint may switch. Re-enabling is retried and an already disabled endpoint stays off.
+
+`Capture` also launches the real `--apo-engine` with a temporary startup shortcut, an isolated device
+registry and a synthetic audio stream. It checks VST3 output across interface exit and reconnect,
+live edits, mute, full exit, safe start, shortcut launch and removal of the final device.
 
 `PluginFormats` starts `CapturePeer`, a second process that loads the DLL directly through its class factory. It
 checks both initialization structures of Windows, aggregation, format rejection, latency, reset, re-lock and unload.
@@ -225,7 +237,8 @@ by extra VST2 files to scan for this run. Use absolute paths. `check-input <endp
 
 ## Known limitations
 
-- Plugins run inside the program. One that crashes ends it; the next start then offers to leave it out.
+- Plugins share the host for their mode. One that crashes can stop cable processing or the APO engine;
+  the next interface start then offers safe start.
   One that hangs forever cannot be stopped; exit the program.
 - In cable mode, input and output must be set to the same sample rate in Windows. The headphones may differ.
 - Cable-free devices need a computer where Windows accepts unsigned audio components. RAW mode and

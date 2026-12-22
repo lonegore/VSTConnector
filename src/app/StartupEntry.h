@@ -2,22 +2,20 @@
 
 #include <juce_core/juce_core.h>
 
-/** "Start with Windows": one shortcut in the user's startup folder.
-
-    The shortcut is the only source of truth. It is created and removed on the user's request
-    only, and shortcuts that belong to something else are never touched.
-*/
+/** Separate shortcuts for the interface and enabled APO devices in the user's startup folder. */
 class StartupEntry
 {
 public:
     static constexpr auto argument = "--autostart";
+    static constexpr auto engineArgument = "--apo-engine";
 
-    StartupEntry (const juce::File& startupFolder, const juce::File& executable);
+    StartupEntry (const juce::File& startupFolder, const juce::File& executable, bool engine = false, const juce::File& testFolder = {});
 
     /** The startup folder of the current user. */
     static juce::File userStartupFolder();
 
     bool isEnabled() const;
+    bool start() const { return executable.startAsProcess (arguments); }
 
     /** The shortcut exists, but the user has switched it off in the Task Manager. */
     bool isDisabledByWindows() const;
@@ -31,4 +29,5 @@ private:
 
     juce::File shortcut;
     juce::File executable;
+    juce::String arguments;
 };

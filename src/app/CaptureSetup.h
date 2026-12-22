@@ -6,9 +6,10 @@
 
 struct HKEY__;
 
-/** Puts our effect into the signal path of one microphone and takes it out again.
+/** Puts our effect into the signal path of one audio device and takes it out again.
 
-    Only empty places in the settings of the device are filled, and every value that was added is noted. Removing
+    An explicit replacement can first save and detach Equalizer APO's legacy pair on one device.
+    Only empty places are filled, and every value that was added is noted. Removing
     the effect deletes exactly those values, unless someone else has changed them meanwhile. To let Windows load
     the unsigned DLL, enabling also turns off the Protected Audio check for the whole system, keeping the previous
     setting and restoring it when the last effect is removed. Nothing else is ever overwritten and no permission
@@ -29,6 +30,7 @@ public:
         bool needsElevation = false;
         std::function<bool (const juce::String& endpointId)> restartDevice;
         juce::String outputs;
+        std::function<bool (const juce::String& endpointId, bool enabled)> setEndpointEnabled;
 
         static Places ofWindows();
         const juce::String& rootFor (const juce::String& id) const;
@@ -42,12 +44,16 @@ public:
         effectsOff      // the user has switched off the effects of this device
     };
 
+    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move };
+
     struct State
     {
         bool enabled = false;   // by the user, until they disable it again
         bool installed = false; // the device uses the effect. Windows or a driver can reset its settings
         bool outdated = false;  // enabled, but not installed or by another version or for another user
         Obstacle obstacle = Obstacle::none;
+        juce::String conflictingEffects;
+        juce::File replaceableEqualizer;
     };
 
     struct Outcome
@@ -77,27 +83,33 @@ public:
     /** Changes the system and lets Windows open the devices again. With places that need it, this asks for
         administrator rights and waits for a second instance of the program. Not on the message thread.
         The task does not refer to this object. The program may end meanwhile; the second instance finishes its work. */
-    std::function<Outcome()> changeTask (const juce::StringArray& endpointIds, bool install) const;
-    Outcome change (const juce::String& endpointId, bool install) const { return changeTask (juce::StringArray (endpointId), install)(); }
+    std::function<Outcome()> changeTask (const juce::StringArray& endpointIds, Action) const;
+    Outcome change (const juce::String& endpointId, bool install) const
+    {
+        return changeTask (juce::StringArray (endpointId), install ? Action::install : Action::uninstall)();
+    }
 
-    /** That second instance: --capture-setup on|off <user> <endpoint>... */
+    /** That second instance: --capture-setup on|off|replace-equalizer|restart|move <user> <endpoint>... */
     static constexpr auto commandLineSwitch = "--capture-setup";
-    static int runElevated (const juce::StringArray& arguments);
+    static int runSetup (const juce::StringArray& arguments);
 
     static juce::String currentUser(); // the SID
 
 private:
     static juce::MemoryBlock embeddedDll();
-    Outcome changeDirectly (const juce::StringArray& endpointIds, bool install, const juce::String& user) const;
-    Outcome install (const juce::String& endpointId, const juce::String& user) const;
-    juce::uint32 remove (const juce::String& endpointId) const;
+    Outcome changeDirectly (const juce::StringArray& endpointIds, Action, const juce::String& user) const;
+    Outcome move (const juce::String& from, const juce::String& to, const juce::String& user) const;
+    Outcome install (const juce::String& endpointId, const juce::String& user, bool replaceEqualizer, void* transaction = nullptr) const;
+    juce::uint32 remove (const juce::String& endpointId, void* transaction = nullptr) const;
     bool isActive (const juce::String& endpointId) const;
+    Outcome restartEndpoint (const juce::String& endpointId) const;
     juce::uint32 registerDll() const;
     juce::uint32 disableProtectedAudio() const;
     juce::uint32 restoreProtectedAudio() const;
     juce::uint32 unregisterUnused() const;
     bool classesInUse (juce::StringArray& result) const;
     juce::File dllOf (const juce::String& classId) const;
+    juce::File equalizerDll() const;
     bool isCurrent (const juce::File& file) const;
     void discard (const juce::File& oldDll) const;
 

@@ -114,13 +114,14 @@ private:
         std::vector<DirectDraft> loaded;
         expect (DirectDrafts::load (file, loaded) == Status::missing);
         const std::vector<DirectDraft> drafts {
-            { EndpointDirection::capture, { "missing", "Test mic" }, profile.id, profile.effects, true, false },
+            { EndpointDirection::capture, { "missing", "Test mic" }, profile.id, profile.effects, true, false, {}, false },
             { EndpointDirection::render, {}, {}, {}, false, true }
         };
         expect (DirectDrafts::save (file, drafts, false).wasOk());
         expect (DirectDrafts::load (file, loaded) == Status::loaded && loaded.size() == 2);
         if (loaded.size() != 2)
             return;
+        expect (! loaded[0].effectsOn && loaded[1].effectsOn, "missing switch defaults to on for existing files");
         expect (loaded[0].direction == EndpointDirection::capture && loaded[0].device == drafts[0].device
                 && loaded[0].sourceProfile == profile.id && loaded[0].bypassed && ! loaded[0].expanded);
         expect (loaded[1].direction == EndpointDirection::render && ! loaded[1].device.isSet()

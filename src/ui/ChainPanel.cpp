@@ -7,7 +7,7 @@ namespace
 
 juce::String secondaryTextFor (const EffectInstance& effect, bool isLoading)
 {
-    if (! effect.isLoaded())
+    if (! effect.isAvailable())
         return isLoading && effect.problem.isEmpty() && ! effect.record.suspended ? juce::String() : tr (Text::notLoaded);
 
     switch (effect.stateTransfer)
@@ -230,8 +230,8 @@ private:
 ChainPanel::ChainPanel (AppController& appController)
     : ChainPanel (static_cast<ChainController&> (appController))
 {
-    noticeBox = std::make_unique<NoticeBox> (appController);
-    addAndMakeVisible (*noticeBox);
+    noticeBox = std::make_unique<NoticeBox> (appController, AppController::Page::cable);
+    addChildComponent (*noticeBox);
 }
 
 ChainPanel::ChainPanel (ChainController& target)
@@ -269,7 +269,7 @@ void ChainPanel::refresh()
     const auto& chain = controller.chain();
     setTitle (tr (Text::effectChain));
     auto active = 0;
-    if (! chain.isAllBypassed())
+    if (! controller.effectsStopped() && ! chain.isAllBypassed())
         for (int i = 0; i < chain.size(); ++i)
             if (! chain[i].record.bypassed && controller.canOpen (chain[i]))
                 ++active;
@@ -302,13 +302,11 @@ void ChainPanel::resized()
 
     footer = area.removeFromBottom (noticeBox ? 46 : 0);
 
-    if (noticeBox && noticeBox->isVisible())
-    {
-        noticeBox->setBounds (area.removeFromBottom (noticeBox->heightFor (area.getWidth())));
-        area.removeFromBottom (6);
-    }
+    if (noticeBox)
+        noticeBox->placeAtBottom (area);
 
     list->setBounds (area);
+    repaint (area.getX(), area.getY() - 1, area.getWidth(), 1);
     emptyLabel.setBounds (area.withHeight (juce::jmin (area.getHeight(), 120)).reduced (40, 0));
 }
 
@@ -317,7 +315,7 @@ void ChainPanel::paint (juce::Graphics& g)
     if (noticeBox)
         GroupPanel::paint (g);
     g.setColour (theme::border);
-    g.fillRect (list->getX(), list->getY() - 1, list->getWidth(), 1);
+    g.fillRect (list->getX(), list->getY() - 1, list->getVisibleContentWidth(), 1);
 
     if (footer.isEmpty())
         return;
@@ -456,7 +454,7 @@ void ChainPanel::paintOverChildren (juce::Graphics& g)
 
     const auto y = list->getY() + insertionIndex * rowHeight - list->getViewport()->getViewPositionY();
     g.setColour (theme::accent);
-    g.fillRect (list->getX(), juce::jlimit (list->getY(), list->getBottom() - 2, y - 1), list->getWidth(), 2);
+    g.fillRect (list->getX(), juce::jlimit (list->getY(), list->getBottom() - 2, y - 1), list->getVisibleContentWidth(), 2);
 }
 
 // --- Moving rows -------------------------------------------------------------------------------

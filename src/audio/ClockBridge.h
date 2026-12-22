@@ -37,6 +37,7 @@ public:
     void pull (float* const* destination, int frames, double nowSeconds) noexcept;
 
     Stats stats() const noexcept;
+    void resetDropouts() noexcept;
 
 private:
     static constexpr int kernelTaps = 32;

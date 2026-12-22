@@ -1,5 +1,6 @@
 #include "app/DirectRoutes.h"
 
+#include "app/BackgroundAudio.h"
 #include "app/Strings.h"
 #include "audio/Wasapi.h"
 
@@ -7,6 +8,7 @@ namespace
 {
 
 constexpr int loadingPauseMs = 20; // lets the window paint between two plugins
+constexpr auto directPage = AppController::Page::direct;
 constexpr int saveDelayMs = 500;
 constexpr auto quietSecondsBeforeCapture = 0.7;
 constexpr juce::uint32 captureIntervalMs = 5000;
@@ -47,7 +49,7 @@ DirectRoute::DirectRoute (DirectRoutes& routes, EndpointDirection flow, DeviceCh
     };
     rack.onEditorClosed = [this]
     {
-        if (groupId.isNotEmpty() && rack.captureStates())
+        if (groupId.isNotEmpty() && (! owner.background || ! owner.background->isEngine()) && rack.captureStates())
             owner.syncGroup (*this);
         owner.scheduleSave();
     };
@@ -58,6 +60,10 @@ DirectRoute::DirectRoute (DirectRoutes& routes, DirectDraft&& saved) : DirectRou
     profileId = saved.sourceProfile;
     groupId = saved.groupId;
     expanded = saved.expanded;
+    effectsOn = saved.effectsOn;
+    moveTarget = std::move (saved.moveTarget);
+    if (moveTarget.isSet())
+        finishMove();
     rack.setRecords (std::move (saved.effects));
     rack.setAllBypassed (saved.bypassed);
 }
@@ -71,13 +77,32 @@ DirectRoute::~DirectRoute()
 
 DirectDraft DirectRoute::snapshot() const
 {
-    return { direction, choice, profileId, rack.records(), rack.isAllBypassed(), expanded, groupId };
+    return { direction, choice, profileId, rack.records(), rack.isAllBypassed(), expanded, groupId, effectsOn, moveTarget };
+}
+
+bool DirectRoute::effectsStopped() const noexcept
+{
+    return ! effectsOn || owner.areEffectsStopped();
+}
+
+void DirectRoute::setEffectsOn (bool on)
+{
+    if (effectsOn == on || ! isEnabled() || ! owner.canToggleEffects() || owner.fileState() == DirectRoutes::FileState::unreadable)
+        return;
+
+    // The background host reads this switch from the device draft, independently of the shared rack.
+    effectsOn = on;
+    owner.dirty = true;
+    if (! owner.write (false))
+        effectsOn = ! on;
+    host.setEffectsStopped (effectsStopped());
+    owner.changed();
 }
 
 void DirectRoute::edited (bool succeeded)
 {
     if (! succeeded)
-        owner.controller.report (tr (Text::pluginStuck));
+        owner.controller.report (directPage, tr (Text::pluginStuck));
     else if (groupId.isNotEmpty())
     {
         rack.captureStates();
@@ -99,7 +124,9 @@ void DirectRoute::chooseDevice (const Endpoint& endpoint)
         return;
     // An earlier draft must not take over a device from a running chain further down the list.
     if (owner.uses (endpoint.id))
-        return owner.controller.report (tr (Text::captureDuplicate));
+        return owner.controller.report (directPage, tr (Text::captureDuplicate));
+    if (choice.id != endpoint.id)
+        effectsOn = true;
     choice = { endpoint.id, endpoint.name };
     owner.scheduleSave();
     owner.refresh();
@@ -160,9 +187,19 @@ void DirectRoute::setAllBypassed (bool bypassed) { edited (rack.setAllBypassed (
 
 juce::Result DirectRoute::loadEffect (const juce::String& id)
 {
+    if (owner.background && ! owner.background->isEngine() && isEnabled())
+    {
+        owner.background->edit (id, false);
+        return juce::Result::ok();
+    }
     const auto result = owner.controller.loadFromCatalog (rack, id);
     if (result.wasOk())
-        edited();
+    {
+        if (owner.background && owner.background->isEngine())
+            owner.scheduleSave();
+        else
+            edited();
+    }
     else
         owner.changed();
     return result;
@@ -173,6 +210,8 @@ void DirectRoute::openEditor (const juce::String& id)
     const auto index = rack.indexOf (id);
     if (index < 0 || rack[index].record.suspended)
         return;
+    if (owner.background && ! owner.background->isEngine() && isEnabled())
+        return owner.background->edit (id, true);
     if (! rack[index].isLoaded())
         loadEffect (id);
     rack.openEditor (id);
@@ -180,22 +219,74 @@ void DirectRoute::openEditor (const juce::String& id)
 
 juce::String DirectRoute::loadingEffect() const
 {
+    if (owner.background && ! owner.background->isEngine())
+        return remoteLoading;
     const auto* next = isActive() && ! owner.paused ? rack.nextToLoad() : nullptr;
     return next != nullptr ? next->record.plugin.name : juce::String();
 }
 
-std::optional<Text> DirectRoute::setupProblem() const
+static juce::String problemFor (const CaptureSetup::State& state)
 {
-    switch (setupState.obstacle)
+    switch (state.obstacle)
     {
-        case CaptureSetup::Obstacle::occupied:       return Text::captureOccupied;
-        case CaptureSetup::Obstacle::effectsOff:     return Text::captureEffectsOff;
+        case CaptureSetup::Obstacle::occupied:
+            return state.conflictingEffects.isEmpty() ? tr (Text::captureOccupied)
+                                                      : tr (Text::occupiedBy, { state.conflictingEffects });
+        case CaptureSetup::Obstacle::effectsOff:     return tr (Text::captureEffectsOff);
         case CaptureSetup::Obstacle::unknownDevice:  return {};
         case CaptureSetup::Obstacle::none:           break;
     }
-    if (! setupState.outdated)
+    if (! state.outdated)
         return {};
-    return setupState.installed ? Text::captureOutdated : Text::captureReset;
+    return tr (state.installed ? Text::captureOutdated : Text::captureReset);
+}
+
+juce::String DirectRoute::setupProblem() const { return problemFor (setupState); }
+
+bool DirectRoute::canMoveApo() const
+{
+    return isEnabled() && ! effectsOn && setupState.installed && ! setupState.outdated
+        && setupState.obstacle == CaptureSetup::Obstacle::none && ! owner.isChangingSetup()
+        && owner.fileState() != DirectRoutes::FileState::unreadable;
+}
+
+bool DirectRoute::checkMoveTarget (const Endpoint& endpoint) const
+{
+    if (! canMoveApo() || endpoint.direction != direction || choice.id.equalsIgnoreCase (endpoint.id))
+        return false;
+    const auto target = owner.setup.state (endpoint.id);
+    auto problem = problemFor (target);
+    if (! owner.controller.endpoints().find (endpoint.id, direction) || target.obstacle == CaptureSetup::Obstacle::unknownDevice)
+        problem = tr (Text::captureUnavailable);
+    else if (target.enabled || std::any_of (owner.routes.begin(), owner.routes.end(), [&] (const auto& other)
+             { return other->choice.id.equalsIgnoreCase (endpoint.id); }))
+        problem = tr (Text::captureDuplicate);
+    if (problem.isEmpty())
+        return true;
+    owner.controller.report (directPage, endpoint.name + ": " + problem);
+    return false;
+}
+
+void DirectRoute::moveApo (const Endpoint& endpoint)
+{
+    if (checkMoveTarget (endpoint))
+        owner.changeSetup ({ choice.id, endpoint.id }, { choice.label, endpoint.name }, CaptureSetup::Action::move, this);
+}
+
+void DirectRoute::finishMove()
+{
+    // The setup helper can outlive the UI. The registry tells us which side of the transaction survived.
+    if (directionOf (moveTarget.id) == direction && ! owner.setup.state (choice.id).enabled
+        && owner.setup.state (moveTarget.id).installed)
+    {
+        if (isActive() && ! host.stop())
+            owner.controller.report (directPage, tr (Text::pluginStuck));
+        choice = moveTarget;
+        remote = {};
+        remoteLoading.clear();
+        sampleRate = maximumFrames = 0;
+    }
+    moveTarget = {};
 }
 
 AppController::Status DirectRoute::status() const
@@ -207,8 +298,15 @@ AppController::Status DirectRoute::status() const
         return Status::stopped;
 
     const auto isMuted = direction == EndpointDirection::capture && owner.controller.appSettings().muted;
+    if (effectsStopped())
+        return isMuted ? Status::muted : Status::stopped;
     if (link() == CaptureHost::Link::connected)
-        return isMuted ? Status::muted : Status::running;
+    {
+        if (isMuted)
+            return Status::muted;
+        const auto frames = isActive() ? host.packetFrames() : remote.frames;
+        return frames > 0 ? Status::running : Status::ready;
+    }
     if (owner.controller.endpoints().find (choice.id, direction) == nullptr)
         return Status::waiting;
     if (setupState.outdated || setupState.obstacle != CaptureSetup::Obstacle::none)
@@ -221,6 +319,8 @@ AppController::Status DirectRoute::status() const
 DirectRoutes::DirectRoutes (AppController& appController, CaptureSetup::Places places, juce::String sessionPrefix)
     : controller (appController), setup (std::move (places)), prefix (std::move (sessionPrefix))
 {
+    if (controller.options.role != AppController::Role::local)
+        background = std::make_unique<BackgroundAudio> (*this);
 }
 
 DirectRoutes::~DirectRoutes()
@@ -247,14 +347,34 @@ void DirectRoutes::setPaused (bool shouldBePaused)
     refresh();
 }
 
+CaptureHost::Link DirectRoute::link() const noexcept
+{
+    return owner.background && ! owner.background->isEngine() && ! isActive() ? remote.link : host.link();
+}
+
+int DirectRoute::lostPackets() const noexcept
+{
+    return owner.background && ! owner.background->isEngine() ? remote.lost : host.lostPackets();
+}
+
+DirectRoute::Statistics DirectRoute::statistics() const
+{
+    if (effectsStopped())
+        return { link(), isActive() ? host.packetFrames() : remote.frames, lostPackets() };
+    if (owner.background && ! owner.background->isEngine())
+        return remote;
+    return { host.link(), host.packetFrames(), host.lostPackets(), rack.latencySamples(), rack.activeCount(), host.loadPercent() };
+}
+
 juce::String DirectRoute::metrics() const
 {
-    if (link() != CaptureHost::Link::connected || sampleRate <= 0 || ! host.packetFrames())
+    const auto stats = statistics();
+    if (stats.link != CaptureHost::Link::connected || sampleRate <= 0 || ! stats.frames)
         return {};
-    const auto plugins = rack.latencySamples() * 1000.0 / sampleRate;
-    return tr (Text::directMetrics, { juce::String (sampleRate, 0), juce::String (host.packetFrames()),
+    const auto plugins = stats.latency * 1000.0 / sampleRate;
+    return tr (Text::directMetrics, { juce::String (sampleRate, 0), juce::String (stats.frames),
                                      juce::String (plugins, 1), juce::String (plugins + maximumFrames * 1000.0 / sampleRate, 1),
-                                     juce::String (host.loadPercent(), 1), juce::String (lostPackets()) });
+                                     juce::String (stats.load, 1), juce::String (stats.lost) });
 }
 
 DirectRoutes::Summary DirectRoutes::summary() const
@@ -272,25 +392,34 @@ DirectRoutes::Summary DirectRoutes::summary() const
             ++result.inputs;
         else
             ++result.outputs;
-        result.lost += route->lostPackets();
-        result.activePlugins += route->rack.activeCount();
+        const auto stats = route->statistics();
+        result.lost += stats.lost;
+        result.activePlugins += stats.active;
 
         const auto rate = route->sampleRate;
-        const auto frames = route->host.packetFrames();
+        const auto frames = stats.frames;
         if (rate <= 0 || frames <= 0)
             continue;
 
         // Independent chains run in parallel. Compare complete paths, never add their delays.
         const auto msPerFrame = 1000.0 / rate;
-        const auto pluginMs = route->rack.latencySamples() * msPerFrame;
+        const auto pluginMs = stats.latency * msPerFrame;
         result.lowestRate = result.lowestRate == 0 ? rate : std::min (result.lowestRate, rate);
         result.highestRate = std::max (result.highestRate, rate);
         result.longestPacketMs = std::max (result.longestPacketMs, frames * msPerFrame);
         result.maxPluginMs = std::max (result.maxPluginMs, pluginMs);
         result.maxTotalMs = std::max (result.maxTotalMs, pluginMs + route->maximumFrames * msPerFrame);
-        result.maxLoadPercent = std::max<double> (result.maxLoadPercent, route->host.loadPercent());
+        result.maxLoadPercent = std::max (result.maxLoadPercent, stats.load);
     }
     return result;
+}
+
+void DirectRoutes::resetDropouts()
+{
+    if (background && ! background->isEngine() && ! paused)
+        return background->updateControls (true);
+    for (const auto& route : routes)
+        route->host.resetDropouts();
 }
 
 bool DirectRoutes::uses (const juce::String& id) const
@@ -304,6 +433,16 @@ bool DirectRoutes::hasEnabled() const
     return std::any_of (routes.begin(), routes.end(), [] (const auto& route) { return route->isEnabled() && route->rack.size() > 0; });
 }
 
+bool DirectRoutes::hasDevices() const
+{
+    return std::any_of (routes.begin(), routes.end(), [] (const auto& route) { return route->isEnabled(); });
+}
+
+bool DirectRoutes::stopBackground()
+{
+    return ! background || background->flush (true, true);
+}
+
 AppController::Status DirectRoutes::status() const
 {
     auto result = AppController::Status::stopped;
@@ -312,11 +451,27 @@ AppController::Status DirectRoutes::status() const
     return result;
 }
 
+void DirectRoutes::setEffectsStopped (bool stopped)
+{
+    if (effectsStopped == stopped)
+        return;
+    effectsStopped = stopped;
+    if (background && ! background->isEngine())
+        background->updateControls();
+    else
+        for (const auto& route : routes)
+            route->host.setEffectsStopped (route->effectsStopped());
+    changed();
+}
+
 void DirectRoutes::applyMute()
 {
+    if (background && ! background->isEngine() && ! paused)
+        return background->updateControls();
     for (const auto& route : routes)
         route->host.setMuted (route->direction == EndpointDirection::capture && controller.appSettings().muted);
-    refresh();
+    if (paused || ! background)
+        refresh();
 }
 
 void DirectRoutes::suspendEffect (const juce::String& id)
@@ -332,6 +487,8 @@ void DirectRoutes::suspendEffect (const juce::String& id)
 
 bool DirectRoutes::stop()
 {
+    if (background && ! background->isEngine())
+        background->flush (true);
     paused = true;
     ++loadingTicket;
     auto stopped = true;
@@ -346,7 +503,7 @@ DirectRoute& DirectRoutes::add (EndpointDirection direction, DeviceChoice device
     auto& route = *routes.back();
     if (direction == EndpointDirection::capture)
         if (const auto result = route.copyProfile (controller.activeProfileId()); result.failed())
-            controller.report (result.getErrorMessage());
+            controller.report (directPage, result.getErrorMessage());
     if (fileStatus == DirectDrafts::Status::missing)
         fileStatus = DirectDrafts::Status::loaded;
     scheduleSave();
@@ -356,11 +513,14 @@ DirectRoute& DirectRoutes::add (EndpointDirection direction, DeviceChoice device
 
 DirectRoute& DirectRoutes::linkDevice (DirectRoute& source)
 {
+    if (background)
+        background->flush();
     source.rack.captureStates();
     if (source.groupId.isEmpty())
         source.groupId = juce::Uuid().toString();
     auto draft = source.snapshot();
     draft.device = {};
+    draft.effectsOn = true;
     for (auto& effect : draft.effects)
         effect.id = EffectRecord().id;
     routes.push_back (std::make_unique<DirectRoute> (*this, std::move (draft)));
@@ -422,7 +582,7 @@ void DirectRoutes::syncGroup (DirectRoute& source)
             scheduleLoading();
         }
         if (! ok || ! target.setAllBypassed (source.rack.isAllBypassed()))
-            controller.report (tr (Text::pluginStuck));
+            controller.report (directPage, tr (Text::pluginStuck));
         else
             peer->profileId = source.profileId;
     }
@@ -430,7 +590,7 @@ void DirectRoutes::syncGroup (DirectRoute& source)
 
 void DirectRoutes::remove (const DirectRoute& route)
 {
-    if (route.isEnabled())
+    if (route.isEnabled() || changingSetup)
         return;
     std::erase_if (routes, [&route] (const auto& candidate) { return candidate.get() == &route; });
     scheduleSave();
@@ -462,6 +622,9 @@ bool DirectRoutes::move (int from, int to)
 void DirectRoutes::refresh()
 {
     juce::StringArray served;
+    const bool remote = background && ! background->isEngine();
+    // Safe start can silence the microphone even when the crashed engine must stay off.
+    const bool muteLocally = remote && controller.loadingPaused && controller.appSettings().muted && ! background->running();
     for (const auto& route : routes)
     {
         const auto& id = route->choice.id;
@@ -469,8 +632,24 @@ void DirectRoutes::refresh()
         route->setupState = valid ? setup.state (id) : CaptureSetup::State();
         route->duplicate = valid && ! served.addIfNotAlreadyThere (id, true);
 
+        if (remote)
+        {
+            if (! route->isEnabled())
+            {
+                route->remote = {};
+                route->remoteLoading.clear();
+            }
+            background->updateOwnership (*route);
+            if (! muteLocally)
+            {
+                if (route->isActive())
+                    route->host.stop();
+                continue;
+            }
+        }
         if (route->isEnabled() && (! paused || (route->direction == EndpointDirection::capture && controller.appSettings().muted)))
         {
+            route->host.setEffectsStopped (route->effectsStopped());
             if (! route->isActive())
             {
                 route->host.setHeld (true);
@@ -479,8 +658,12 @@ void DirectRoutes::refresh()
             }
         }
         else if (! route->host.stop())
-            controller.report (tr (Text::pluginStuck));
+            controller.report (directPage, tr (Text::pluginStuck));
     }
+    if (! changingSetup && (! background || remote))
+        controller.updateCableLoading();
+    if (background)
+        background->refresh();
     reportSetupProblems();
     changed();
 }
@@ -536,7 +719,7 @@ bool DirectRoutes::loadNext()
             for (const auto& name : route->rack.namesNotLoaded())
                 names.add (name);
             if (! names.isEmpty())
-                controller.report (route->choice.label + ": " + tr (Text::effectsNotLoaded, { names.joinIntoString (", ") }));
+                controller.report (directPage, route->choice.label + ": " + tr (Text::effectsNotLoaded, { names.joinIntoString (", ") }));
             changed();
         }
 
@@ -563,7 +746,7 @@ DirectRoutes::FileState DirectRoutes::fileState() const noexcept
 void DirectRoutes::scheduleSave()
 {
     dirty = true;
-    startTimer (saveDelayMs);
+    startTimer (background && ! background->isEngine() && hasDevices() ? 50 : saveDelayMs);
 }
 
 void DirectRoutes::timerCallback()
@@ -578,13 +761,13 @@ bool DirectRoutes::captureStates (bool alsoWhileTalking)
 {
     for (const auto& route : routes)
     {
-        const auto isHeard = (route->direction == EndpointDirection::render || ! controller.appSettings().muted)
+        const auto isHeard = ! route->effectsStopped() && (route->direction == EndpointDirection::render || ! controller.appSettings().muted)
                           && route->host.link() == CaptureHost::Link::connected && route->host.quietSeconds() < quietSecondsBeforeCapture;
         if ((alsoWhileTalking || ! isHeard) && (route->rack.hasUncapturedChanges() || hasOpenEditor (route->rack)))
             if (route->rack.captureStates())
             {
                 dirty = true;
-                if (route->groupId.isNotEmpty() && hasOpenEditor (route->rack))
+                if (route->groupId.isNotEmpty() && hasOpenEditor (route->rack) && (! background || ! background->isEngine()))
                     syncGroup (*route);
             }
     }
@@ -602,6 +785,8 @@ bool DirectRoutes::save()
 void DirectRoutes::saveProfile (DirectRoute& route, const juce::String& newName)
 {
     if (fileState() == FileState::unreadable)
+        return;
+    if (background && ! background->flush())
         return;
 
     Profile profile;
@@ -621,18 +806,18 @@ void DirectRoutes::saveProfile (DirectRoute& route, const juce::String& newName)
     if (! save())
         return;
     if (route.rack.hasUncapturedChanges())
-        return controller.report (tr (Text::pluginStuck));
+        return controller.report (directPage, tr (Text::pluginStuck));
 
     profile.effects = route.rack.records();
     for (auto& effect : profile.effects)
         effect.id = EffectRecord().id;
-    if (! controller.storeProfile (profile))
+    if (! controller.storeProfile (profile, directPage))
         return;
 
     setSourceProfile (route, profile.id);
     if (! write (false))
         return;
-    controller.confirmProfileSaved (profile.name);
+    controller.confirmProfileSaved (profile.name, directPage);
 }
 
 void DirectRoutes::setSourceProfile (DirectRoute& route, const juce::String& id)
@@ -670,18 +855,23 @@ void DirectRoutes::saveWhenQuiet()
         write (true);
 }
 
+juce::Result DirectRoutes::saveDrafts() const
+{
+    std::vector<DirectDraft> drafts;
+    for (const auto& route : routes)
+        drafts.push_back (route->snapshot());
+    return DirectDrafts::save (controller.paths().directDrafts(), drafts, fileStatus == DirectDrafts::Status::recovered);
+}
+
 bool DirectRoutes::write (bool isRetry)
 {
     if (! dirty || fileState() == FileState::unreadable)
         return true;
 
-    std::vector<DirectDraft> drafts;
-    for (const auto& route : routes)
-        drafts.push_back (route->snapshot());
     const auto before = fileState();
-    const auto result = DirectDrafts::save (controller.paths().directDrafts(), drafts, fileStatus == DirectDrafts::Status::recovered);
+    const auto result = background ? background->write() : saveDrafts();
     lastWriteMs = juce::Time::getMillisecondCounter();
-    const auto isSaved = controller.noteSaved (result, lastSaveError, isRetry);
+    const auto isSaved = controller.noteSaved (result, lastSaveError, isRetry, directPage);
     if (isSaved)
     {
         dirty = false;
@@ -717,7 +907,7 @@ void DirectRoutes::addMissingRoutes()
         return;
     if (fileStatus == DirectDrafts::Status::missing)
         fileStatus = DirectDrafts::Status::loaded;
-    controller.report (tr (Text::captureFound, { names.joinIntoString (", ") }), AppController::NoticeAction::none, false);
+    controller.report (directPage, tr (Text::captureFound, { names.joinIntoString (", ") }), AppController::NoticeAction::none, false);
     scheduleSave();
 }
 
@@ -728,23 +918,23 @@ void DirectRoutes::reportSetupProblems()
 
     juce::StringArray lines;
     for (const auto& route : routes)
-        if (const auto problem = route->setupProblem(); route->isEnabled() && problem.has_value())
-            lines.add (route->choice.label + ": " + tr (*problem));
+        if (const auto problem = route->setupProblem(); route->isEnabled() && problem.isNotEmpty())
+            lines.add (route->choice.label + ": " + problem);
 
     const auto previous = std::exchange (reportedProblem, lines.joinIntoString ("\n"));
     if (reportedProblem.isEmpty())
     {
-        if (const auto& notice = controller.notice(); previous.isNotEmpty() && notice.has_value() && notice->text == previous)
-            controller.dismissNotice();
+        if (const auto& notice = controller.notice (directPage); previous.isNotEmpty() && notice && notice->text == previous)
+            controller.dismissNotice (directPage);
     }
     else if (reportedProblem != previous)
-        controller.report (reportedProblem, namesToRepair().isEmpty() ? AppController::NoticeAction::none : AppController::NoticeAction::repairMicrophones);
+        controller.report (directPage, reportedProblem, namesToRepair().isEmpty() ? AppController::NoticeAction::none : AppController::NoticeAction::repairMicrophones);
 }
 
-void DirectRoutes::setEnabled (const DirectRoute& route, bool shouldBeEnabled)
+void DirectRoutes::changeDevice (const DirectRoute& route, CaptureSetup::Action action)
 {
     if (route.choice.id.isNotEmpty() && ! route.duplicate && directionOf (route.choice.id) == route.direction)
-        changeSetup (juce::StringArray (route.choice.id), juce::StringArray (route.choice.label), shouldBeEnabled);
+        changeSetup (juce::StringArray (route.choice.id), juce::StringArray (route.choice.label), action);
 }
 
 juce::StringArray DirectRoutes::namesToRepair() const
@@ -762,7 +952,7 @@ void DirectRoutes::repair()
     for (const auto& route : routes)
         if (route->needsRepair())
             ids.add (route->choice.id);
-    changeSetup (ids, namesToRepair(), true);
+    changeSetup (ids, namesToRepair(), CaptureSetup::Action::install);
 }
 
 juce::StringArray DirectRoutes::namesEnabled() const
@@ -778,54 +968,91 @@ void DirectRoutes::disableAll()
     juce::StringArray ids;
     for (const auto& microphone : setup.enabled())
         ids.add (microphone.id);
-    changeSetup (ids, namesEnabled(), false);
+    changeSetup (ids, namesEnabled(), CaptureSetup::Action::uninstall);
 }
 
-void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::StringArray& names, bool shouldBeEnabled)
+void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::StringArray& names, CaptureSetup::Action action, DirectRoute* moving)
 {
-    if (changingSetup || ids.isEmpty())
+    if (changingSetup || ids.isEmpty() || (action == CaptureSetup::Action::move) != (moving != nullptr))
         return;
-    if (shouldBeEnabled && controller.cableActive()
+    if (action != CaptureSetup::Action::uninstall && controller.cableActive()
         && (ids.contains (controller.appSettings().input.id, true) || ids.contains (controller.appSettings().output.id, true)))
     {
-        controller.report (tr (Text::captureTwice));
+        controller.report (directPage, tr (Text::captureTwice));
         return;
     }
 
+    const auto restarting = action == CaptureSetup::Action::restartEndpoint;
+    if (! restarting && background && ! background->flush (true))
+        return;
+    if (moving)
+    {
+        moving->moveTarget = { ids[1], names[1] };
+        dirty = true;
+    }
+    if (! restarting && (background || moving) && ! save())
+    {
+        if (moving)
+            moving->moveTarget = {};
+        return;
+    }
+    if (const auto& notice = controller.notice (directPage); notice && notice->action == AppController::NoticeAction::restartDevice)
+        controller.dismissNotice (directPage);
     changingSetup = true;
-    setupDevices = names.joinIntoString (", ");
+    const DeviceChoice target { ids.size() == 1 ? ids[0] : juce::String(), names.joinIntoString (", ") };
 
     // Nobody can close the question of Windows for the user, so the thread must not hold up the end of the program.
-    std::thread ([self = juce::WeakReference<DirectRoutes> (this), task = setup.changeTask (ids, shouldBeEnabled)]
+    std::thread ([self = juce::WeakReference<DirectRoutes> (this), task = setup.changeTask (ids, action), target, action]
     {
         const wasapi::ComScope com (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); // for ShellExecuteEx
-        juce::MessageManager::callAsync ([self, outcome = task()]
+        juce::MessageManager::callAsync ([self, outcome = task(), target, action]
         {
             if (self != nullptr)
-                self->setupFinished (outcome);
+                self->setupFinished (outcome, target, action);
         });
     }).detach();
     changed();
 }
 
-void DirectRoutes::setupFinished (CaptureSetup::Outcome outcome)
-{
-    changingSetup = false;
-    refresh();
-    if (const auto text = describe (outcome); text.isNotEmpty())
-        controller.report (text, AppController::NoticeAction::none, outcome.kind == CaptureSetup::Outcome::Kind::failed);
-}
-
-juce::String DirectRoutes::describe (CaptureSetup::Outcome outcome) const
+void DirectRoutes::setupFinished (CaptureSetup::Outcome outcome, DeviceChoice target, CaptureSetup::Action action)
 {
     using Kind = CaptureSetup::Outcome::Kind;
+    if (action == CaptureSetup::Action::move)
+        for (auto& route : routes)
+            if (route->moveTarget.isSet())
+            {
+                if (outcome.kind == Kind::reconnect && (outcome.code == 1 || outcome.code == 2))
+                    target = outcome.code == 1 ? route->choice : route->moveTarget;
+                route->finishMove();
+                dirty = true;
+                write (false);
+                break;
+            }
+    changingSetup = false;
+    refresh();
+
+    using NoticeAction = AppController::NoticeAction;
+    const auto endpointName = [&]
+    {
+        return tr (directionOf (target.id) == EndpointDirection::capture ? Text::input : Text::output) + " · " + target.label;
+    };
     switch (outcome.kind)
     {
-        case Kind::reconnect: return tr (Text::captureReconnect, { setupDevices });
-        case Kind::failed:    return tr (Text::captureSetupFailed, { setupDevices, juce::String (outcome.code) });
-        case Kind::blocked:   return tr (Text::captureSetupFailed, { setupDevices, "-" });
+        case Kind::reconnect:
+            if (target.isSet())
+                controller.report (directPage, tr (Text::restartPrompt, { endpointName() }), NoticeAction::restartDevice, false, target);
+            else
+                controller.report (directPage, tr (Text::captureReconnect, { target.label }), NoticeAction::none, false);
+            break;
+        case Kind::failed:
+        case Kind::blocked:
+            if (action == CaptureSetup::Action::restartEndpoint)
+                controller.report (directPage, tr (Text::restartFailed, { endpointName() }));
+            else
+                controller.report (directPage, tr (Text::captureSetupFailed, { target.label, outcome.kind == Kind::failed ? juce::String (outcome.code) : "-" }),
+                                   NoticeAction::none, outcome.kind == Kind::failed);
+            break;
         case Kind::cancelled:
         case Kind::done:      break;
     }
-    return {};
 }

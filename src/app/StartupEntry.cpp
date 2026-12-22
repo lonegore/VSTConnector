@@ -73,7 +73,8 @@ HRESULT writeShortcut (const juce::File& file, const juce::File& target, const j
     if (const auto code = link->SetPath (target.getFullPathName().toWideCharPointer()); FAILED (code))
         return code;
 
-    link->SetArguments (arguments.toWideCharPointer());
+    if (const auto code = link->SetArguments (arguments.toWideCharPointer()); FAILED (code))
+        return code;
     link->SetWorkingDirectory (target.getParentDirectory().getFullPathName().toWideCharPointer());
 
     if (const auto code = link.As (&storage); FAILED (code))
@@ -84,9 +85,12 @@ HRESULT writeShortcut (const juce::File& file, const juce::File& target, const j
 
 } // namespace
 
-StartupEntry::StartupEntry (const juce::File& startupFolder, const juce::File& program)
-    : shortcut (startupFolder.getChildFile ("VST Connector.lnk")), executable (longPath (program))
+StartupEntry::StartupEntry (const juce::File& startupFolder, const juce::File& program, bool engine, const juce::File& testFolder)
+    : shortcut (startupFolder.getChildFile (engine ? "VST Connector APO.lnk" : "VST Connector.lnk")), executable (longPath (program)),
+      arguments (engine ? engineArgument : argument)
 {
+    if (testFolder != juce::File())
+        arguments += " --test-folder=" + testFolder.getFullPathName().quoted();
 }
 
 juce::File StartupEntry::userStartupFolder()
@@ -101,7 +105,7 @@ juce::File StartupEntry::userStartupFolder()
 bool StartupEntry::ownsShortcut() const
 {
     Shortcut found;
-    return shortcut.existsAsFile() && SUCCEEDED (readShortcut (shortcut, found)) && found.arguments == argument
+    return shortcut.existsAsFile() && SUCCEEDED (readShortcut (shortcut, found)) && found.arguments == arguments
         && found.target.getFileName().equalsIgnoreCase (executable.getFileName());
 }
 
@@ -130,7 +134,7 @@ juce::Result StartupEntry::setEnabled (bool shouldBeEnabled)
 
     if (shouldBeEnabled)
     {
-        if (const auto code = writeShortcut (shortcut, executable, argument); FAILED (code))
+        if (const auto code = writeShortcut (shortcut, executable, arguments); FAILED (code))
             return failure (code);
     }
     else if (shortcut.exists() && DeleteFileW (shortcut.getFullPathName().toWideCharPointer()) == 0)

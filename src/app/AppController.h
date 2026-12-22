@@ -29,10 +29,11 @@ struct ChainController
     virtual void openEditor (const juce::String& id) = 0;
     virtual void reloadEffect (const juce::String& id) = 0;
     virtual juce::String loadingEffect() const { return {}; }
+    virtual bool effectsStopped() const noexcept { return false; }
     virtual bool loadsOnDemand() const { return true; }
     bool canOpen (const EffectInstance& effect) const
     {
-        return effect.isLoaded() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty());
+        return effect.isAvailable() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty());
     }
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ChainController)
@@ -46,6 +47,7 @@ struct ChainController
 class AppController final : public ChainController, public juce::ChangeBroadcaster, private juce::Timer, private juce::AsyncUpdater
 {
 public:
+    enum class Role { local, interfaceOnly, engine };
     struct Options
     {
         AppPaths paths;
@@ -55,6 +57,8 @@ public:
         CaptureSetup::Places captureSetup; // by default no microphone can be enabled
         juce::String capturePrefix = "Local\\VstConnectorTest-";
         EndpointCatalog::Source* devices = nullptr;
+        Role role = Role::local;
+        juce::File testFolder;
     };
 
     explicit AppController (Options options);
@@ -75,16 +79,18 @@ public:
         error
     };
 
+    enum class Page { cable, direct };
     enum class NoticeAction
     {
         none,
         start,
         startAnyway,
         loadPlugins,
-        repairMicrophones
+        repairMicrophones,
+        restartDevice
     };
 
-    /** The last thing the user should know about. */
+    /** Each page keeps its own message and pending action. */
     struct Notice
     {
         juce::String text;
@@ -92,20 +98,22 @@ public:
         bool isError = true;
         bool isConfirmation = false; // disappears by itself
         int serial = 0; // changes with every new notice
+        DeviceChoice restartTarget;
     };
 
     /** Of the cable mode. DirectRoutes has its own. */
     Status status() const;
     bool cableActive() const { return audio.isRunning() || startAfterLoading || unattendedStart.isPending(); }
     bool cableInUseByApo() const;
-    const std::optional<Notice>& notice() const noexcept { return currentNotice; }
-    void dismissNotice();
-    void runNoticeAction();
+    const std::optional<Notice>& notice (Page page = Page::cable) const noexcept { return notices[static_cast<int> (page)]; }
+    void dismissNotice (Page page = Page::cable);
+    void runNoticeAction (Page page = Page::cable);
     void report (const juce::String& text, NoticeAction action = NoticeAction::none, bool isError = true);
+    void report (Page page, const juce::String& text, NoticeAction action = NoticeAction::none, bool isError = true, DeviceChoice restartTarget = {});
 
     /** Tells the user about a file that could not be written, and takes that back later. "problem" is kept by the
         caller. A retry that fails for the same reason says nothing. Returns whether the file is written. */
-    bool noteSaved (const juce::Result& result, juce::String& problem, bool isRetry);
+    bool noteSaved (const juce::Result& result, juce::String& problem, bool isRetry, Page page = Page::cable);
     static constexpr juce::uint32 saveRetryMs = 2000;
 
     /** The effect being loaded, or empty. */
@@ -131,6 +139,7 @@ public:
     const EndpointCatalog& endpoints() const noexcept { return endpointCatalog; }
     AudioEngine::Peaks takePeaks() noexcept { return engine.takePeaks(); }
     AudioEngine::Counters counters() const noexcept { return engine.counters(); }
+    void resetCounters() noexcept { engine.resetCounters(); }
     const AudioEngine& audioEngine() const noexcept { return engine; }
 
     // --- Chain ---------------------------------------------------------------------------------
@@ -206,10 +215,12 @@ public:
 
 private:
     friend class DirectRoutes;
+    friend class BackgroundAudio;
     bool prepareFactory (const EffectInstance&, std::function<void()> resume);
     void handleAsyncUpdate() override;
     void timerCallback() override;
     void devicesChanged();
+    void updateCableLoading();
     void scheduleLoading();
     void continueLoading();
     void finishedLoading();
@@ -232,8 +243,8 @@ private:
     bool writeProfile (bool isRetry = false);
     void saveSettings (bool isRetry = false);
     void refreshProfiles();
-    bool storeProfile (const Profile& profile);
-    void confirmProfileSaved (const juce::String& name);
+    bool storeProfile (const Profile& profile, Page page = Page::cable);
+    void confirmProfileSaved (const juce::String& name, Page page = Page::cable);
     void chainEdited (bool succeeded);
     bool isLoading() const { return ! loadingPaused && ! cableDeferred && rack.nextToLoad() != nullptr; }
 
@@ -274,7 +285,7 @@ private:
     juce::uint32 lastDeviceCheckMs = 0;
     int lastLatency = 0;
 
-    std::optional<Notice> currentNotice;
+    std::optional<Notice> notices[2];
     int noticeSerial = 0;
     bool audioFailed = false;
     std::optional<SessionGuard::Interruption> safeStart;

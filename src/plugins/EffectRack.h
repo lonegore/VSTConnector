@@ -90,6 +90,7 @@ public:
     std::vector<EffectRecord> records() const;
 
 private:
+    friend class BackgroundAudio;
     using Effects = std::vector<std::unique_ptr<EffectInstance>>;
 
     struct Spare

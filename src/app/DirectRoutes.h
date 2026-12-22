@@ -7,6 +7,7 @@
 #include "state/DirectDrafts.h"
 
 class DirectRoutes;
+class BackgroundAudio;
 
 /** One device with a chain of its own. A microphone that the user has enabled is processed whenever the program runs,
     whether its page or any window is visible or not. */
@@ -25,8 +26,11 @@ public:
     void unlink();
     void setExpanded (bool shouldBeExpanded);
 
-    /** Only while the microphone is not enabled. */
+    /** A draft can be reassigned directly. Installed devices require a confirmed move. */
     void chooseDevice (const Endpoint& endpoint);
+    bool canMoveApo() const;
+    bool checkMoveTarget (const Endpoint&) const;
+    void moveApo (const Endpoint&);
 
     /** Copies a profile. An empty ID only detaches the existing chain from its profile. */
     juce::Result copyProfile (const juce::String& id);
@@ -45,16 +49,20 @@ public:
 
     // The microphone
     const CaptureSetup::State& setup() const noexcept { return setupState; }
-    CaptureHost::Link link() const noexcept { return host.link(); }
-    int lostPackets() const noexcept { return host.lostPackets(); }
+    CaptureHost::Link link() const noexcept;
+    int lostPackets() const noexcept;
     juce::String metrics() const;
 
     /** Another chain comes first for the same device. */
     bool isDuplicate() const noexcept { return duplicate; }
     bool isEnabled() const noexcept { return setupState.enabled && ! duplicate; }
+    /** Independent of APO installation, linked chains and the master switch. */
+    bool areEffectsOn() const noexcept { return effectsOn; }
+    bool effectsStopped() const noexcept override;
+    void setEffectsOn (bool on);
 
     /** Why Windows does not or will not use the effect. */
-    std::optional<Text> setupProblem() const;
+    juce::String setupProblem() const;
 
     /** Enabling it again would help. */
     bool needsRepair() const noexcept { return isEnabled() && setupState.outdated && setupState.obstacle == CaptureSetup::Obstacle::none; }
@@ -62,21 +70,33 @@ public:
 
 private:
     friend class DirectRoutes;
+    friend class BackgroundAudio;
 
     DirectDraft snapshot() const;
+    void finishMove();
     void edited (bool succeeded = true);
     bool isActive() const noexcept { return host.isProcessing(); }
 
     DirectRoutes& owner;
-    DeviceChoice choice;
+    DeviceChoice choice, moveTarget;
     juce::String profileId, groupId;
     bool expanded = true;
+    bool effectsOn = true;
     bool duplicate = false;
     CaptureSetup::State setupState;
     CaptureHost host;
     double sampleRate = 0;
     int maximumFrames = 0;
     EffectRack rack { host };
+    struct Statistics
+    {
+        CaptureHost::Link link {};
+        int frames = 0, lost = 0, latency = 0, active = 0;
+        double load = 0;
+    };
+    Statistics statistics() const;
+    Statistics remote;
+    juce::String remoteLoading;
 };
 
 /** All cable-free chains: keeps them in their file, loads the plugins of the enabled ones and lets the user enable them. */
@@ -93,6 +113,11 @@ public:
     void open (bool paused);
     void setPaused (bool shouldBePaused);
     bool hasEnabled() const;
+    bool hasDevices() const;
+    bool canToggleEffects() const { return ! paused && ! changingSetup && hasDevices(); }
+    bool areEffectsStopped() const noexcept { return effectsStopped; }
+    void setEffectsStopped (bool stopped);
+    bool stopBackground();
     bool uses (const juce::String& id) const;
 
     struct Summary
@@ -103,6 +128,7 @@ public:
         double maxPluginMs = 0, maxTotalMs = 0, maxLoadPercent = 0;
     };
     Summary summary() const;
+    void resetDropouts();
 
     /** The one that needs the most attention. */
     AppController::Status status() const;
@@ -127,7 +153,7 @@ public:
     void refresh();
 
     /** Asks Windows to use or to leave out the effect. Takes a few seconds; the result is reported. */
-    void setEnabled (const DirectRoute& route, bool shouldBeEnabled);
+    void changeDevice (const DirectRoute& route, CaptureSetup::Action);
     bool isChangingSetup() const noexcept { return changingSetup; }
 
     /** Enables all again that need it, with a single question of Windows. */
@@ -152,6 +178,8 @@ public:
 
 private:
     friend class DirectRoute;
+    friend class AppController;
+    friend class BackgroundAudio;
 
     void timerCallback() override;
     void changed();
@@ -159,29 +187,29 @@ private:
     void setSourceProfile (DirectRoute& route, const juce::String& id);
     void addMissingRoutes();
     void reportSetupProblems();
-    void changeSetup (const juce::StringArray& ids, const juce::StringArray& names, bool shouldBeEnabled);
-    void setupFinished (CaptureSetup::Outcome outcome);
+    void changeSetup (const juce::StringArray& ids, const juce::StringArray& names, CaptureSetup::Action, DirectRoute* moving = nullptr);
+    void setupFinished (CaptureSetup::Outcome outcome, DeviceChoice target, CaptureSetup::Action);
     juce::String nameOf (const CaptureSetup::Microphone& microphone) const;
     void scheduleSave();
+    juce::Result saveDrafts() const;
     bool write (bool isRetry);
     void scheduleLoading();
     std::function<void()> loadingStep();
     bool loadNext();
     bool captureStates (bool alsoWhileTalking);
-    juce::String describe (CaptureSetup::Outcome outcome) const;
 
     AppController& controller;
     const CaptureSetup setup;
     const juce::String prefix;
     std::vector<std::unique_ptr<DirectRoute>> routes;
+    std::unique_ptr<BackgroundAudio> background;
     DirectDrafts::Status fileStatus = DirectDrafts::Status::missing;
-    bool dirty = false, paused = true;
+    bool dirty = false, paused = true, effectsStopped = false;
     juce::String lastSaveError;
     int loadingTicket = 0;
     juce::uint32 lastCaptureMs = 0, lastWriteMs = 0;
 
     bool changingSetup = false;
-    juce::String setupDevices;    // that are being changed
     juce::String reportedProblem; // so that the user hears of it once
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (DirectRoutes)

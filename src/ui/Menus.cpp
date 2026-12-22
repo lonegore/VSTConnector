@@ -36,7 +36,7 @@ juce::PopupMenu effectMenu (ChainController& controller)
         commands.addItem (tr (Text::moveDown), index + 1 < chain.size(), false, command ([id, index] (auto& target) { target.moveEffect (id, index + 1); }));
         commands.addSeparator();
         commands.addItem (tr (Text::removeEffect), command ([id] (auto& target) { target.removeEffect (id); }));
-        menu.addSubMenu (effect.record.plugin.name, std::move (commands), true, nullptr, effect.isLoaded() && ! isBypassed);
+        menu.addSubMenu (effect.record.plugin.name, std::move (commands), true, nullptr, effect.isAvailable() && ! isBypassed);
     }
 
     return menu;
@@ -126,5 +126,11 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
         view.openSettings();
     });
     menu.addItem (tr (Text::exitProgram), quit);
+    if (controller.directRoutes().hasDevices())
+        menu.addItem (tr (Text::exitAll), [&controller, quit]
+        {
+            if (controller.directRoutes().stopBackground())
+                quit();
+        });
     return menu;
 }

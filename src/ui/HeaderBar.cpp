@@ -48,7 +48,7 @@ StatusLine currentStatus (AppController& controller, const juce::String& separat
     const auto cable = controller.status(), direct = controller.directRoutes().status();
     juce::StringArray parts;
 
-    if (direct == AppController::Status::stopped)
+    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices())
         return { statusName (cable), cable };
     if (cable != AppController::Status::stopped)
         parts.add (tr (Text::cableTab) + ": " + statusName (cable));

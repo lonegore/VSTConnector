@@ -9,7 +9,7 @@ class DirectPage::Group final : public juce::Component, public ChainController
 public:
     Group (DirectPage& page, DirectRoute& shownRoute) : owner (page), controller (page.controller), route (shownRoute)
     {
-        for (auto* child : std::initializer_list<juce::Component*> { &fold, &devices, &profiles, &check, &link, &remove, &details, &enable, &panel })
+        for (auto* child : std::initializer_list<juce::Component*> { &fold, &power, &devices, &profiles, &check, &link, &remove, &details, &enable, &panel })
         {
             addAndMakeVisible (child);
             child->addMouseListener (this, true);
@@ -29,6 +29,7 @@ public:
                     owner.viewport.setViewPosition (0, getY());
             });
         };
+        power.onClick = [this] { route.setEffectsOn (! route.areEffectsOn()); };
         remove.onClick = [this] { owner.removeRoute (route); };
         link.onClick = [this]
         {
@@ -41,6 +42,18 @@ public:
         };
         devices.onChoose = [this] (const Endpoint& endpoint)
         {
+            if (route.isEnabled())
+            {
+                devices.show (controller.endpoints(), route.direction, route.device());
+                if (owner.onQuestion && route.checkMoveTarget (endpoint))
+                    owner.onQuestion (Text::moveApo, tr (Text::moveApoQuestion, { route.device().label, endpoint.name }), Text::moveApo,
+                                      [self = juce::Component::SafePointer<Group> (this), id = route.device().id, endpoint]
+                                      {
+                                          if (self && self->route.device().id == id)
+                                              self->route.moveApo (endpoint);
+                                      });
+                return;
+            }
             route.chooseDevice (endpoint);
             refresh (true);
         };
@@ -90,6 +103,13 @@ public:
         grabbedAt = event.y;
     }
 
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        // Child listeners also receive wheel events already handled by the plugin list.
+        if (event.eventComponent == this)
+            juce::Component::mouseWheelMove (event, wheel);
+    }
+
     void mouseDrag (const juce::MouseEvent& event) override
     {
         if (! canDrag || (owner.dragged != this && event.getDistanceFromDragStart() <= RowMotion::dragThreshold))
@@ -131,6 +151,7 @@ public:
     }
 
     const EffectRack& chain() const noexcept override { return route.chain(); }
+    bool effectsStopped() const noexcept override { return route.effectsStopped(); }
     juce::String loadingEffect() const override { return route.loadingEffect(); }
 
     void addEffect (const juce::PluginDescription& plugin, int index) override
@@ -170,7 +191,7 @@ public:
     void openEditor (const juce::String& id) override
     {
         const auto index = chain().indexOf (id);
-        if (index >= 0 && ! chain()[index].isLoaded() && ! chain()[index].record.suspended)
+        if (index >= 0 && ! chain()[index].isAvailable() && ! chain()[index].record.suspended)
             reloadEffect (id);
         route.openEditor (id);
     }
@@ -187,9 +208,13 @@ public:
         const auto label = tr (isInput() ? Text::input : Text::output);
         const auto isBusy = owner.routes.isChangingSetup();
         const auto isEnabled = route.isEnabled();
+        power.setEnabled (isEnabled && owner.routes.canToggleEffects() && owner.routes.fileState() != DirectRoutes::FileState::unreadable);
+        power.setToggleState (isEnabled && route.areEffectsOn(), juce::dontSendNotification);
+        power.setTitle (tr (power.getToggleState() ? Text::deviceEffectsOff : Text::deviceEffectsOn));
+        power.setTooltip (power.getTitle());
         devices.setTitle (label);
         devices.show (controller.endpoints(), route.direction, choice);
-        devices.setEnabled (! isEnabled && ! isBusy);
+        devices.setEnabled ((! isEnabled && ! isBusy) || route.canMoveApo());
         profiles.refresh (controller, route.sourceProfile(), true);
         check.setTitle (tr (Text::directRefresh));
         check.setTooltip (check.getTitle());
@@ -204,10 +229,13 @@ public:
 
         const auto connected = controller.endpoints().find (choice.id, route.direction) != nullptr;
         enable.setVisible (route.isExpanded());
-        enable.setButtonText (tr (! isEnabled ? Text::captureEnable : ! route.needsRepair() ? Text::captureDisable
-                                    : route.setup().installed ? Text::captureUpdate : Text::captureRestore));
+        const auto action = setupAction();
+        enable.setButtonText (tr (action));
+        enable.setTooltip (action == Text::manageApo ? route.setup().replaceableEqualizer.getFullPathName()
+                           : route.needsRepair() ? juce::String() : tr (isEnabled ? Text::uninstallApoHint : Text::installApoHint));
         // Taking the effect out must always be possible.
-        enable.setEnabled (! isBusy && ! route.isDuplicate() && (isEnabled || (connected && route.setup().obstacle == CaptureSetup::Obstacle::none)));
+        const auto canInstall = connected && (action == Text::manageApo || route.setup().obstacle == CaptureSetup::Obstacle::none);
+        enable.setEnabled (! isBusy && ! route.isDuplicate() && (isEnabled || canInstall));
 
         if (recheck || connected != check.isEnabled() || language != currentLanguage())
         {
@@ -225,11 +253,13 @@ public:
     {
         auto isProblem = warning.isNotEmpty();
         auto text = isProblem ? warning : describeState (owner.routes.isChangingSetup(), isProblem);
-        if (const auto metrics = route.metrics(); metrics.isNotEmpty())
-            text = text + "   ·   " + metrics;
-        else if (! isProblem)
-            text = juce::StringArray { text, format }.joinIntoString ("     ·     ").trimCharactersAtEnd (juce::String::fromUTF8 (" ·"));
-        details.setColour (juce::Label::textColourId, isProblem ? theme::warning : route.link() == CaptureHost::Link::connected ? theme::accent : theme::secondaryText);
+        const auto metrics = route.metrics();
+        if (text.isEmpty())
+            text = metrics.isEmpty() ? format : metrics;
+        else if (metrics.isNotEmpty())
+            text << "   ·   " << metrics;
+        const auto active = ! route.effectsStopped() && route.link() == CaptureHost::Link::connected;
+        details.setColour (juce::Label::textColourId, isProblem ? theme::warning : active ? theme::accent : theme::secondaryText);
         details.setText (text, juce::dontSendNotification);
         juce::StringArray others;
         if (route.group().isNotEmpty())
@@ -259,6 +289,7 @@ public:
         auto line = getLocalBounds().removeFromTop (headerHeight).reduced (6, (headerHeight - theme::controlHeight) / 2);
         line.removeFromLeft (18);
         fold.setBounds (line.removeFromLeft (30));
+        power.setBounds (line.removeFromLeft (30));
         line.removeFromLeft (65);
         remove.setBounds (line.removeFromRight (30));
         line.removeFromRight (8);
@@ -270,7 +301,7 @@ public:
         devices.setBounds (line.withTrimmedRight (76));
 
         auto row = getLocalBounds().withTrimmedTop (headerHeight).removeFromTop (detailsHeight).reduced (theme::gap, 0);
-        enable.setBounds (row.removeFromRight (110).withSizeKeepingCentre (110, theme::controlHeight));
+        enable.setBounds (row.removeFromRight (132).withSizeKeepingCentre (132, theme::controlHeight));
         details.setBounds (row.withTrimmedRight (8));
         if (route.isExpanded())
             panel.setBounds (getLocalBounds().withTrimmedTop (headerHeight + detailsHeight).withTrimmedBottom (8));
@@ -282,7 +313,7 @@ public:
         const auto header = getLocalBounds().withHeight (headerHeight);
         g.setFont (theme::font());
         g.setColour (theme::text);
-        g.drawText (devices.getTitle(), header.withLeft (fold.getRight() + 6).withRight (devices.getX()), juce::Justification::centredLeft);
+        g.drawText (devices.getTitle(), header.withLeft (power.getRight() + 6).withRight (devices.getX()), juce::Justification::centredLeft);
         g.setColour (theme::secondaryText);
         g.drawText (profiles.getTitle(), header.withLeft (devices.getRight()).withRight (profiles.getX() - 10), juce::Justification::centredRight);
     }
@@ -320,22 +351,39 @@ private:
         panel.setVisible (route.isExpanded());
     }
 
+    Text setupAction() const
+    {
+        if (route.setup().replaceableEqualizer != juce::File())
+            return Text::manageApo;
+        if (route.needsRepair())
+            return route.setup().installed ? Text::captureUpdate : Text::captureRestore;
+        return route.isEnabled() ? Text::uninstallApo : Text::installApo;
+    }
+
     void askToEnable()
     {
+        if (! owner.onQuestion)
+            return;
+        using Action = CaptureSetup::Action;
+        const auto action = setupAction();
         const auto isRepair = route.needsRepair();
-        const auto shouldEnable = isRepair || ! route.isEnabled();
+        const auto change = action == Text::manageApo ? Action::replaceEqualizer
+                          : action == Text::uninstallApo ? Action::uninstall : Action::install;
         const auto name = isRepair ? owner.routes.namesToRepair().joinIntoString (", ") : route.device().label;
-        if (owner.onQuestion)
-            owner.onQuestion (shouldEnable ? Text::captureEnable : Text::captureDisable,
-                              tr (shouldEnable ? Text::captureEnableQuestion : Text::captureDisableQuestion, { name }),
-                              shouldEnable ? Text::captureEnable : Text::captureDisable,
-                              [self = juce::Component::SafePointer<Group> (this), shouldEnable, isRepair]
-                              {
-                                  if (self != nullptr && isRepair)
-                                      self->owner.routes.repair();
-                                  else if (self != nullptr)
-                                      self->owner.routes.setEnabled (self->route, shouldEnable);
-                              });
+        const auto& file = route.setup().replaceableEqualizer;
+        const auto question = change == Action::replaceEqualizer
+                            ? tr (Text::replaceApoQuestion, { file.getVersion(), file.getFullPathName(), name })
+                            : tr (change == Action::uninstall ? Text::uninstallApoQuestion : Text::captureEnableQuestion, { name });
+        owner.onQuestion (action, question, change == Action::replaceEqualizer ? Text::replaceApo : action,
+                          [self = juce::Component::SafePointer<Group> (this), id = route.device().id, change, isRepair]
+                          {
+                              if (self == nullptr || self->route.device().id != id)
+                                  return;
+                              if (isRepair)
+                                  self->owner.routes.repair();
+                              else
+                                  self->owner.routes.changeDevice (self->route, change);
+                          });
     }
 
     juce::String describeFormat() const
@@ -348,7 +396,7 @@ private:
              + "     ·     " + tr (Text::directPeriod, { formatBuffer (endpoint.defaultPeriodFrames, endpoint.sampleRateHz) });
     }
 
-    /** What the user can expect to hear, or why not. */
+    /** Device-specific messages only. The header shows loading and processing status. */
     juce::String describeState (bool isBusy, bool& isProblem) const
     {
         using Link = CaptureHost::Link;
@@ -369,24 +417,21 @@ private:
 
         if (route.setup().obstacle == CaptureSetup::Obstacle::unknownDevice)
             return tr (Text::captureUnavailable);
-        if (const auto known = route.setupProblem(); known.has_value())
-            return problem (*known);
+        if (const auto known = route.setupProblem(); known.isNotEmpty())
+        {
+            isProblem = true;
+            return known;
+        }
         if (! route.isEnabled())
-            return tr (Text::captureOff);
-        if (const auto effect = route.loadingEffect(); effect.isNotEmpty())
-            return tr (Text::loadingEffect, { effect });
+            return {};
         if (route.link() == Link::stuck)
             return problem (Text::pluginStuck);
         if (route.link() == Link::off)
             return problem (Text::capturePaused);
-        if (isInput() && controller.appSettings().muted)
-            return problem (Text::captureMuted);
         const auto& cable = isInput() ? controller.appSettings().input : controller.appSettings().output;
         if (controller.cableActive() && cable.id.equalsIgnoreCase (route.device().id))
             return problem (Text::captureTwice);
-        if (route.link() == Link::connected)
-            return tr (Text::captureRunning);
-        return tr (Text::captureWaiting);
+        return {};
     }
 
     static constexpr int headerHeight = RowMotion::height;
@@ -402,6 +447,7 @@ private:
     DeviceBox devices;
     ProfileBox profiles;
     IconButton fold { theme::Icon::chevronDown }, remove { theme::Icon::close };
+    IconButton power { theme::Icon::power };
     IconButton check { theme::Icon::refresh }, link { theme::Icon::plus };
     TextLabel details { theme::secondaryText };
     PushButton enable;
@@ -411,9 +457,9 @@ private:
 DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes)
     : controller (appController), routes (directRoutes), plugins (appController),
       workspace ({ { &devicesPanel, "devices", 0, 260, true }, { &plugins, "plugins", 306, 240, true } }, "devices|plugins"),
-      notice (appController)
+      notice (appController, AppController::Page::direct)
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &hint, &input, &output, &mute, &sound, &workspace })
+    for (auto* child : std::initializer_list<juce::Component*> { &hint, &input, &output, &startStop, &mute, &sound, &workspace })
         addAndMakeVisible (child);
     devicesPanel.addAndMakeVisible (viewport);
     devicesPanel.addChildComponent (unrolling);
@@ -424,6 +470,7 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
     workspace.onArranged = [this] { controller.setDirectPanelArrangement (workspace.arrangement()); };
     input.onClick = [this] { addRoute (EndpointDirection::capture); };
     output.onClick = [this] { addRoute (EndpointDirection::render); };
+    startStop.onClick = [this] { routes.setEffectsStopped (! routes.areEffectsStopped()); };
     mute.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
     sound.onClick = [] { juce::URL ("ms-settings:sound").launchInDefaultBrowser(); };
     plugins.onAdd = [this] (const auto& plugin)
@@ -480,7 +527,7 @@ void DirectPage::importEqualizer()
                 return;
             auto data = EqualizerImport::read (result.getResult(), self->controller.catalog(), self->controller.endpoints().endpoints());
             if (data.drafts.empty())
-                return self->controller.report (tr (Text::apoFailed));
+                return self->controller.report (AppController::Page::direct, tr (Text::apoFailed));
             const auto question = tr (Text::apoPreview, { juce::String (data.groups), juce::String (data.drafts.size()),
                 juce::String (data.enabled), juce::String (data.skipped),
                 data.missing.isEmpty() ? "-" : data.missing.joinIntoString (", ").substring (0, 130) });
@@ -490,7 +537,7 @@ void DirectPage::importEqualizer()
                     return;
                 const auto before = self->routes.all().size();
                 if (! self->routes.appendDrafts (std::move (drafts)))
-                    return self->controller.report (tr (Text::apoFailed));
+                    return self->controller.report (AppController::Page::direct, tr (Text::apoFailed));
                 for (auto i = before; i < self->routes.all().size(); ++i)
                     self->addGroup (*self->routes.all()[i]);
                 self->refresh (true);
@@ -562,6 +609,8 @@ void DirectPage::refresh (bool recheck)
     input.setButtonText (tr (Text::addInput));
     output.setButtonText (tr (Text::addOutput));
     sound.setButtonText (tr (Text::openSoundSettings));
+    startStop.setButtonText (tr (routes.hasDevices() && ! routes.areEffectsStopped() ? Text::stop : Text::start));
+    startStop.setEnabled (routes.canToggleEffects());
     mute.setButtonText (tr (controller.appSettings().muted ? Text::unmute : Text::mute));
     mute.setToggleState (controller.appSettings().muted, juce::dontSendNotification);
     plugins.refresh();
@@ -595,6 +644,8 @@ void DirectPage::resized()
     sound.setBounds (toolbar.removeFromRight (224));
     toolbar.removeFromRight (10);
     mute.setBounds (toolbar.removeFromRight (136));
+    toolbar.removeFromRight (10);
+    startStop.setBounds (toolbar.removeFromRight (120));
     hint.setBounds (area.removeFromTop (42).withTrimmedRight (Workspace::scrollBarSpace));
     const auto bounds = area.withTrimmedTop (-4);
     if (workspace.getBounds() != bounds)
@@ -606,11 +657,7 @@ void DirectPage::resized()
 void DirectPage::Devices::resized()
 {
     auto area = contentArea().withTrimmedTop (21).withTrimmedBottom (theme::gap);
-    if (owner.notice.isVisible())
-    {
-        owner.notice.setBounds (area.removeFromBottom (owner.notice.heightFor (area.getWidth())));
-        area.removeFromBottom (6);
-    }
+    owner.notice.placeAtBottom (area);
     if (owner.viewport.getBounds() != area)
         owner.unrolling.finish();
     owner.viewport.setBounds (area);
@@ -666,7 +713,8 @@ void DirectPage::layoutGroups (bool animate)
     int height = 0;
     for (auto* group : groups)
         height += group->preferredHeight();
-    const auto width = juce::jmax (0, viewport.getWidth() - (height > viewport.getHeight() ? viewport.getScrollBarThickness() + 4 : 0));
+    // Both animation snapshots must fit the same columns, even when the scrollbar appears.
+    const auto width = juce::jmax (0, viewport.getWidth() - viewport.getScrollBarThickness() - 4);
     const auto resizedContent = content.getHeight() != height || content.getWidth() != width;
     content.setSize (width, height);
     for (auto* group : groups)

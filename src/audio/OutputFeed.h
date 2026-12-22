@@ -41,6 +41,7 @@ public:
     /** The highest sample since the last call. */
     float takePeak() noexcept { return peak.exchange (0.0f, std::memory_order_relaxed); }
     ClockBridge::Stats bridgeStats() const noexcept { return bridge.stats(); }
+    void resetDropouts() noexcept { bridge.resetDropouts(); }
 
 private:
     void renderBlock (float* interleaved, int frames, double nowSeconds) noexcept;

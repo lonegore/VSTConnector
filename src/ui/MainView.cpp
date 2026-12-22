@@ -284,9 +284,9 @@ void MainView::openSettings()
         if (self == nullptr)
             return;
         auto& routes = self->controller.directRoutes();
-        self->openSheet (std::make_unique<QuestionSheet> (Text::captureDisableAll,
-                                                          tr (Text::captureDisableAllQuestion, { routes.namesEnabled().joinIntoString (", ") }),
-                                                          Text::captureDisable, [&routes] { routes.disableAll(); }));
+        self->openSheet (std::make_unique<QuestionSheet> (Text::uninstallApoAll,
+                                                          tr (Text::uninstallApoAllQuestion, { routes.namesEnabled().joinIntoString (", ") }),
+                                                          Text::uninstallApo, [&routes] { routes.disableAll(); }));
     };
     settings->refresh();
     openSheet (std::move (settings));

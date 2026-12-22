@@ -75,6 +75,9 @@ public:
 
     juce::AudioPluginInstance* processor() const noexcept { return plugin.get(); }
     bool isLoaded() const noexcept { return plugin != nullptr; }
+    bool isAvailable() const noexcept { return isLoaded() || loadedInEngine; }
+    bool loadedInEngine = false;
+    bool stateEdited = false;
 
     /** The plugin has reported a change since the last call. Any thread may have caused it. */
     bool takeChanged() noexcept { return changed.exchange (false); }

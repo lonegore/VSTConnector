@@ -86,11 +86,15 @@ constexpr std::array table {
     Entry { Text::dropouts, "Пропуски:", "Dropouts:" },
     Entry { Text::milliseconds, "%1 мс", "%1 ms" },
     Entry { Text::audioDetails, "Сведения об аудио", "Audio details" },
+    Entry { Text::resetCounters, "Сбросить", "Reset" },
 
     Entry { Text::showWindow, "Открыть окно", "Show window" },
     Entry { Text::activeEffects, "Активные эффекты", "Active effects" },
     Entry { Text::availablePlugins, "Доступные плагины", "Available plugins" },
     Entry { Text::exitProgram, "Выход", "Exit" },
+    Entry { Text::exitAll, "Остановить обработку и выйти", "Stop all processing and exit" },
+    Entry { Text::engineFailed, "Нет связи с фоновой обработкой. Перезапусти VST Connector.",
+            "Cannot reach the audio engine. Restart VST Connector." },
     Entry { Text::trayHintTitle, "VST Connector продолжает работать", "VST Connector keeps running" },
     Entry { Text::trayHint, "Окно свёрнуто в трей. Чтобы закрыть программу, выберите «Выход» в меню значка.",
             "The window is in the tray. To close the program choose Exit in the icon's menu." },
@@ -128,8 +132,8 @@ constexpr std::array table {
     Entry { Text::directEnabled, "Включено устройств:", "Devices enabled:" },
     Entry { Text::directConnected, "Подключено:", "Connected:" },
     Entry { Text::directHint,
-            "Включи обработку на нужном устройстве. Кнопка «+» в строке добавляет устройство с общей цепочкой.",
-            "Enable processing on a device. Use + in its row to share the chain with another device." },
+            "Установи APO на нужное устройство. Кнопка «+» в строке добавляет устройство с общей цепочкой.",
+            "Install the APO on a device. Use + in its row to share the chain with another device." },
     Entry { Text::directRecovered, "Цепочки восстановлены из резервной копии.", "Chains restored from the backup." },
     Entry { Text::directReadFailed, "Не удалось открыть apo-drafts.json. Автосохранение отключено. Файл не изменён.",
             "Cannot read apo-drafts.json. Autosave disabled. The file is unchanged." },
@@ -140,6 +144,8 @@ constexpr std::array table {
     Entry { Text::directFormat, "%1  ·  Каналов: %2", "%1  ·  Channels: %2" },
     Entry { Text::directPeriod, "Период Windows: %1", "Default period: %1" },
     Entry { Text::directRefresh, "Проверить снова", "Check again" },
+    Entry { Text::deviceEffectsOn, "Включить обработку на этом устройстве", "Turn on processing for this device" },
+    Entry { Text::deviceEffectsOff, "Выключить обработку только на этом устройстве", "Turn off processing for this device only" },
     Entry { Text::directUnavailable, "Устройство недоступно", "Device unavailable" },
     Entry { Text::directSelect, "Выберите устройство", "Select a device" },
     Entry { Text::directMetrics, "%1 Гц · %2 кадр. · VST %3 мс · с APO ≈%4 мс · нагрузка %5% · потери %6",
@@ -156,43 +162,74 @@ constexpr std::array table {
     Entry { Text::apoFailed, "Импорт не выполнен. Проверь файл и устройства. Уже включённые устройства сначала нужно отключить.",
             "Import failed. Check the file and devices. Disable any already enabled devices first." },
     Entry { Text::apoParametersFailed, "Параметры не совпали. Плагин отключён.", "Parameters did not match. Plugin bypassed." },
-    Entry { Text::captureEnable, "Включить", "Enable" },
-    Entry { Text::captureDisable, "Выключить", "Disable" },
     Entry { Text::captureUpdate, "Обновить", "Update" },
     Entry { Text::captureRestore, "Восстановить", "Restore" },
     Entry { Text::captureRepair, "Исправить", "Repair" },
-    Entry { Text::captureDisableAll, "Отключить на всех устройствах", "Disable on all devices" },
-    Entry { Text::captureDisableAllQuestion,
-            "Сделай это, прежде чем удалять программу. Без VST Connector снова будут работать: %1. Цепочки сохранятся.\n\n"
+    Entry { Text::installApo, "Установить APO", "Install APO" },
+    Entry { Text::installApoHint,
+            "Установить APO VST Connector только на это устройство для обработки звука без кабеля.",
+            "Install the VST Connector APO on this device only for cable-free processing." },
+    Entry { Text::uninstallApo, "Удалить APO", "Uninstall APO" },
+    Entry { Text::uninstallApoHint,
+            "Удалить APO только с этого устройства. Цепочка сохранится. Чтобы временно выключить обработку, нажми кнопку питания в строке устройства.",
+            "Uninstall the APO from this device only. Your chain will be kept. To pause processing, use the power button in the device row." },
+    Entry { Text::uninstallApoAll, "Удалить APO со всех устройств", "Uninstall APO from all devices" },
+    Entry { Text::uninstallApoAllHint,
+            "Удаляет компонент VST Connector со всех входов и выходов. Цепочки сохраняются. Сделай это перед удалением программы.",
+            "Removes the VST Connector APO from all inputs and outputs. Your chains are kept. Do this before uninstalling the app." },
+    Entry { Text::uninstallApoAllQuestion,
+            "Удалить APO VST Connector со всех устройств, включая устройства других пользователей?\n\n%1\n\nЦепочки сохранятся. "
             "Windows попросит права администратора и отключит устройства на пару секунд.",
-            "Do this before you delete the program. These will work without VST Connector again: %1. The chains are kept.\n\n"
+            "Uninstall the VST Connector APO from all devices, including those set up by other users?\n\n%1\n\nYour chains will be kept. "
             "Windows will ask for administrator rights and disconnect the devices for a few seconds." },
     Entry { Text::captureEnableQuestion,
             "Звук устройства «%1» будет проходить через эту цепочку без кабеля.\n\n"
             "Windows попросит права администратора. Чтобы загрузить компонент без подписи Microsoft, программа "
             "отключит общую защиту Protected Audio DG — это может повлиять на воспроизведение защищённого DRM-звука. "
             "Устройство отключится на пару секунд: звук в программах, которые его используют, прервётся.\n\n"
-            "Для обработки оставь VST Connector в трее.",
+            "Обработка продолжится после выхода из приложения и запустится при входе в Windows.",
             "Audio for \"%1\" will go through this chain without a cable.\n\n"
             "Windows will ask for administrator rights. To load the component without a Microsoft signature, the app "
             "will turn off system-wide Protected Audio DG protection, which may affect protected DRM audio playback. "
             "The device disconnects for a few seconds, which interrupts the programs that use it.\n\n"
-            "Keep VST Connector running in the tray for processing." },
-    Entry { Text::captureDisableQuestion,
-            "«%1» снова будет работать без VST Connector. Цепочка сохранится.\n\n"
+            "Processing continues after you exit the app and starts when you sign in to Windows." },
+    Entry { Text::uninstallApoQuestion,
+            "Удалить APO VST Connector только с устройства «%1»? Цепочка плагинов сохранится.\n\n"
             "Windows попросит права администратора и отключит устройство на пару секунд.",
-            "\"%1\" will work without VST Connector again. The chain is kept.\n\n"
+            "Uninstall the VST Connector APO from \"%1\" only? Your plugin chain will be kept.\n\n"
             "Windows will ask for administrator rights and disconnect the device for a few seconds." },
+    Entry { Text::moveApo, "Перенести APO", "Move APO" },
+    Entry { Text::moveApoQuestion,
+            "Перенести APO VST Connector с «%1» на «%2»?\n\n"
+            "На прежнем устройстве APO VST Connector будет удалён. Цепочка и настройки плагинов сохранятся. "
+            "На новом устройстве обработка останется выключенной.\n\n"
+            "Windows запросит права администратора. Звук на обоих устройствах может ненадолго прерваться.",
+            "Move the VST Connector APO from \"%1\" to \"%2\"?\n\n"
+            "The VST Connector APO will be removed from the previous device. Your chain and plugin settings will be kept. "
+            "Processing will stay off on the new device.\n\n"
+            "Windows will request administrator rights. Audio on both devices may be briefly interrupted." },
     Entry { Text::captureChanging, "Настройка устройства…", "Setting up the device…" },
-    Entry { Text::captureOff, "Выключено", "Disabled" },
-    Entry { Text::captureWaiting, "Включено, ждём подключения Windows", "Enabled, waiting for Windows Audio" },
-    Entry { Text::captureRunning, "Обрабатывает звук", "Processing" },
-    Entry { Text::captureMuted, "Заглушён: программы получают тишину", "Muted: programs get silence" },
     Entry { Text::capturePaused, "Плагины не загружены, обработка приостановлена",
             "Plugins are not loaded, processing is paused" },
     Entry { Text::captureDuplicate, "Для этого устройства уже есть цепочка", "Another chain already uses this device" },
     Entry { Text::captureUnavailable, "Нет доступа к настройкам устройства", "The device settings are not accessible" },
     Entry { Text::captureOccupied, "Место занято другим эффектом", "Another effect already uses this place" },
+    Entry { Text::occupiedBy, "Уже установлен: %1", "APO already installed: %1" },
+    Entry { Text::manageApo, "Управление APO", "Manage APO" },
+    Entry { Text::replaceApo, "Заменить APO", "Replace APO" },
+    Entry { Text::replaceApoQuestion,
+            "Equalizer APO %1 (Pre-Mix + Post-Mix)\n%2\n\n"
+            "Заменить Equalizer APO на VST Connector только для «%3»? Остальные устройства не изменятся. "
+            "При удалении APO VST Connector прежние эффекты вернутся, если Equalizer APO установлен и места свободны.\n\n"
+            "Windows запросит права администратора и ненадолго отключит устройство. "
+            "Отключение системной защиты Protected Audio DG может повлиять на воспроизведение DRM-аудио. "
+            "Обработка продолжится после выхода и запустится при входе в Windows.",
+            "Equalizer APO %1 (Pre-Mix + Post-Mix)\n%2\n\n"
+            "Replace Equalizer APO with VST Connector on \"%3\" only? Other devices will stay unchanged. "
+            "Uninstalling the VST Connector APO restores the pair if Equalizer APO is still installed and the slots are free.\n\n"
+            "Windows will request administrator rights and briefly disconnect this device. "
+            "Turning off system-wide Protected Audio DG may affect DRM playback. "
+            "Processing continues after exit and starts at Windows sign-in." },
     Entry { Text::captureEffectsOff, "Эффекты Windows для устройства отключены", "Windows enhancements are off for this device" },
     Entry { Text::captureOutdated, "Нужно обновить компонент", "The component needs an update" },
     Entry { Text::captureReset, "Windows сбросила настройки устройства, обработку нужно восстановить",
@@ -201,10 +238,15 @@ constexpr std::array table {
             "Enabled, but without a saved chain: %1. An empty chain was added." },
     Entry { Text::captureTwice, "Чтобы избежать двойной обработки, сначала останови другой режим для этого устройства.",
             "Stop the other mode for this device first to avoid processing the sound twice." },
-    Entry { Text::captureRemoveHint, "Сначала выключи обработку", "Disable processing first" },
+    Entry { Text::captureRemoveHint, "Сначала удали APO с этого устройства", "Uninstall the APO from this device first" },
     Entry { Text::captureReconnect, "%1: переподключи устройство или перезагрузи компьютер, чтобы изменения вступили в силу.",
             "%1: reconnect the device or restart the computer to apply the change." },
     Entry { Text::captureSetupFailed, "%1: не удалось изменить настройки устройства (код %2).", "%1: the device settings could not be changed (code %2)." },
+    Entry { Text::restartPrompt, "%1: перезапусти устройство, чтобы применить изменения. Звук ненадолго прервётся.",
+            "%1: restart this device to apply the change. Audio will briefly cut out." },
+    Entry { Text::restartDevice, "Перезапустить", "Restart device" },
+    Entry { Text::restartFailed, "%1: не удалось перезапустить устройство. Проверь, что оно включено в параметрах звука Windows, или перезагрузи компьютер.",
+            "%1: could not restart this device. Check that it is enabled in Windows sound settings or restart Windows." },
     Entry { Text::foldGroup, "Свернуть цепочку", "Collapse chain" },
     Entry { Text::unfoldGroup, "Развернуть цепочку", "Expand chain" },
 

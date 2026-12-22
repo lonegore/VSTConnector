@@ -74,11 +74,22 @@ Windows lets a DLL, an [audio processing object](https://learn.microsoft.com/en-
 its answer one packet later. The project uses the Windows SDK, its own host and its own file format. It has no
 build or runtime dependency on Equalizer APO.
 
-**Parts.** `DirectRoutes` belongs to `AppController` and works without a window. A `DirectRoute` has its own
-`EffectRack` and `CaptureHost`; `DirectPage` only shows them. The chains are in `apo-drafts.json`, written
-atomically with a backup. Plugins are loaded for enabled devices only, one at a time. Until all have been
+**Processes.** The interface owns cable processing and the list of cable-free chains. With any APO device
+enabled, the same executable runs a second instance (`--apo-engine`) in the user's session. It has no tray
+icon. It keeps processing across interface exits and starts at sign-in via `VST Connector APO.lnk`.
+Disabling the last device stops it and removes this shortcut. A separate `apo-session.json` marker prevents
+unattended retries after a plugin crash. The next interface launch offers safe start.
+
+**Control.** `BackgroundAudio` exchanges commands and status through a session-local mapping. The engine
+owns the live `EffectRack`, its plugin editors and the `CaptureHost` for each enabled `DirectRoute`.
+Audio travels directly between the engine and the APO. Reopening the interface leaves the active instances
+in place. Both processes serialize writes to `apo-drafts.json` with a mutex and keep an atomic backup.
+The engine merges edited plugin state by effect ID into the latest chains, preserving structural edits
+from the interface. Plugins are loaded for enabled devices only, one at a time. Until all have been
 tried, the host answers with silence. The safe start after a crash covers these chains too. A chain copied from a
 profile gets IDs of its own, so leaving out the suspect concerns that chain only. Mute needs no plugin: it also works while none may be loaded.
+The master stop is session-wide. Each device also saves its own power switch in the draft, independently
+of linked chains. Either switch can make the host pass dry audio while it keeps handling microphone mute.
 
 **Connection.** `LockForProcess` creates the session, because Windows also initialises instances that it never
 uses. It consists of a block of shared memory and an event in the `Global\` namespace; `audiodg.exe` runs as
@@ -102,10 +113,12 @@ because an answer arrives one call later and the next packet can have the maximu
 | Answers in time | The processed signal, one maximum packet later |
 | A late or non-finite answer | Silence in place of that packet |
 | A new stream | Silence until the program answers, for at most a second |
-| The program is closed | The unprocessed signal fades in at once unless muted |
-| Microphone muted by the user | Silence, also after the program has ended, until it returns or a new stream begins |
-| The program has crashed or hangs | Silence for a second, then the unprocessed signal unless muted |
-| The program comes back | Its first answer fades the unprocessed signal out again |
+| Host connected, first chain still loading | Render passes through and crossfades into the chain over 5 ms; capture with effects enabled stays silent |
+| The interface exits | The engine continues processing, including mute |
+| The engine stops | The unprocessed signal fades in at once unless muted |
+| Microphone muted by the user | Silence, also after the engine has stopped, until it returns or a new stream begins |
+| The engine crashes or hangs | Silence for a second, then the unprocessed signal unless muted |
+| The engine comes back | Its first answer fades the unprocessed signal out again |
 
 Supported are mono and stereo, 8 to 192 kHz, up to 1024 frames per packet.
 
@@ -123,6 +136,18 @@ one step, after the user has agreed. It
 4. adds the DLL as the endpoint effect of the device, but only to an empty place;
 5. disables and enables the device, because Windows reads its effects only when it appears.
 
+If the driver cannot restart, the notice for a single endpoint offers **Restart device**. It keeps the original
+capture or render ID even when both ends of a virtual cable share a name. A separate, non-elevated helper uses
+the undocumented Windows `IPolicyConfig::SetEndpointVisibility` operation to disable and re-enable that endpoint.
+It skips inactive endpoints, retries re-enabling if the driver is busy and checks the active state before reporting
+success. Unsupported systems retain the manual fallback. The helper does not change APO registrations.
+
+**Move APO** requires an up-to-date installation with device power off. The UI saves the destination
+alongside the original device before elevation so that reopening after an interrupted move can follow
+the committed assignment. The helper rechecks both endpoints, installs on a free endpoint of the same
+direction and removes the old assignment in one Windows registry transaction. Both changes roll back
+on failure. A restart is attempted on each device only after commit.
+
 An effect of the old kind in place 1 would be ignored as soon as a new place is in use. It is therefore entered as the
 stream effect too, where it goes on working. Removal deletes exactly the values that were added and still
 unchanged, a key that did not exist before, the registration and the DLL. When the last effect is removed, the previous
@@ -136,14 +161,18 @@ from the contents of the DLL: an update is a new class, and two versions can ser
 driver has reset the device: the program reports it once and offers to enable all such devices again with one
 request for rights. If only our effect is left, it can still be removed. Notes go last, so a refused removal can be
 repeated. A device that is enabled for this user but has no saved chain gets an empty one, so that it never works
-unseen. **Settings → Disable on all devices** also covers absent devices and other users. One device that fails does
+unseen. **Settings → Uninstall APO from all devices** also covers absent devices and other users. One device that fails does
 not stop the others.
 
 The second instance may wait for the user's answer without limit. The waiting thread therefore owns copies only and is
 detached: the program can end meanwhile, and the second instance finishes its work alone.
 
-The page offers no enabling, and explains why, if the place is taken or if the user has turned the enhancements of
-the device off.
+The page identifies conflicting effects by registered name, DLL or class ID. An explicit `replace-equalizer`
+request can detach the legacy Equalizer APO Pre-Mix/Post-Mix pair on one endpoint only. Both classes must
+point to the same EqualizerAPO.dll. The elevated process rechecks the slots, saves the original IDs before
+removing either and restores them on rollback or uninstall if Equalizer APO is still installed and
+no other effects have taken their place.
+Ordinary installation and repair never replace conflicting effects. Disabled enhancements block installation.
 
 **Signature.** By default Windows Audio is a protected process and loads only APOs with a Microsoft signature.
 Ours has none. Enabling the effect therefore sets `DisableProtectedAudioDG` to 1 for the whole system, as Equalizer
@@ -160,8 +189,8 @@ hardware, driver buffers and plugins that do not report their delay.
 **Import.** `EqualizerImport` reads device GUIDs and VST2 entries without executing configuration commands.
 Only unambiguous scanned modules can load. Missing plugins stay suspended. Single-program chunks use an
 FXP envelope. Named parameters are matched after loading; a mismatch bypasses the plugin. Import writes
-drafts only and refuses an already enabled endpoint. Slots occupied by legacy post-mix or composite effects
-are left alone. Registration cleanup requires a complete scan of both endpoint trees.
+drafts only and refuses an already enabled endpoint. Import leaves all device effects alone.
+Registration cleanup requires a complete scan of both endpoint trees.
 
 An optional cable installer would require redistribution permission, explicit consent and rollback.
 A custom virtual device would be a separate signed driver project; Microsoft's
@@ -174,7 +203,7 @@ is a starting point for evaluating that option.
   Windows buffer filled, reopens devices by itself and can replace a missing side silently.
 - **JUCE** for plugin formats, editors and the interface. **FST** headers for VST2, because the
   original SDK can no longer be licensed.
-- **Plugins run in the host process.** Separate processes would add latency and complexity. The price
-  is that a crashing plugin ends the program; hence the safe start.
+- **Plugins share a process per mode.** A crashing plugin can stop all chains in that process;
+  the other mode can continue.
 - **Tray icon written for Win32.** Every JUCE window keeps a thread that wakes up with each monitor
   frame. Hiding to the tray removes the native window from the desktop and keeps the view in memory.

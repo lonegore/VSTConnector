@@ -34,6 +34,15 @@ Status readDrafts (const juce::File& file, std::vector<DirectDraft>& groups, boo
         draft.sourceProfile = item["sourceProfile"].toString();
         draft.bypassed = item["bypassed"];
         draft.expanded = item["expanded"];
+        if (item.hasProperty ("effectsOn") && ! item["effectsOn"].isBool())
+            return Status::unreadable;
+        draft.effectsOn = item.getProperty ("effectsOn", true);
+        if (item.hasProperty ("moveTo"))
+        {
+            if (draft.effectsOn || ! item["moveTo"].isString() || ! item["moveLabel"].isString())
+                return Status::unreadable;
+            draft.moveTarget = { item["moveTo"].toString(), item["moveLabel"].toString() };
+        }
         if (item.hasProperty ("groupId") && ! item["groupId"].isString())
             return Status::unreadable;
         draft.groupId = item["groupId"].toString();
@@ -68,6 +77,13 @@ juce::Result DirectDrafts::save (const juce::File& file, const std::vector<Direc
         item->setProperty ("sourceProfile", group.sourceProfile);
         item->setProperty ("bypassed", group.bypassed);
         item->setProperty ("expanded", group.expanded);
+        if (! group.effectsOn)
+            item->setProperty ("effectsOn", false);
+        if (group.moveTarget.isSet())
+        {
+            item->setProperty ("moveTo", group.moveTarget.id);
+            item->setProperty ("moveLabel", group.moveTarget.label);
+        }
         if (group.groupId.isNotEmpty())
             item->setProperty ("groupId", group.groupId);
         item->setProperty ("effects", ProfileStore::encodeEffects (group.effects));

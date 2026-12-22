@@ -34,6 +34,11 @@ private:
     {
         explicit Devices (DirectPage& page) : owner (page) {}
         void resized() override;
+        void mouseDown (const juce::MouseEvent& event) override
+        {
+            if (event.mods.isLeftButtonDown() && ! isOnTitle (event.getPosition()))
+                owner.select (nullptr);
+        }
         DirectPage& owner;
     };
     void addRoute (EndpointDirection direction, DeviceChoice device = {});
@@ -53,7 +58,7 @@ private:
     Workspace workspace;
     NoticeBox notice;
     TextLabel hint { theme::secondaryText };
-    PushButton input { theme::Icon::plus }, output { theme::Icon::plus }, sound;
+    PushButton input { theme::Icon::plus }, output { theme::Icon::plus }, startStop, sound;
     std::unique_ptr<juce::FileChooser> chooser;
     PushButton mute { theme::Icon::microphoneOff };
     juce::Component content;

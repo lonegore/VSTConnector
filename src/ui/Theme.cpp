@@ -79,6 +79,11 @@ juce::Path iconOutline (Icon icon)
             line (2.2f, 1.8f, 13.8f, 14.0f);
             break;
 
+        case Icon::power:
+            path.addCentredArc (8.0f, 8.5f, 5.9f, 5.9f, 0.0f, 0.56f, juce::MathConstants<float>::twoPi - 0.56f, true);
+            line (8.0f, 1.2f, 8.0f, 8.0f);
+            break;
+
         case Icon::plus:
             line (8.0f, 3.0f, 8.0f, 13.0f);
             line (3.0f, 8.0f, 13.0f, 8.0f);

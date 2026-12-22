@@ -42,6 +42,7 @@ enum class Icon
     refresh,
     headphones,
     microphoneOff,
+    power,
     plus,
     dots,
     chevronRight,

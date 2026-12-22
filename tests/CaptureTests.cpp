@@ -1,6 +1,7 @@
 #include "CaptureTest.h"
 #include "Studio.h"
 #include "TestSupport.h"
+#include "app/BackgroundAudio.h"
 #include "ui/DirectPage.h"
 #include "ui/HeaderBar.h"
 #include "ui/MainView.h"
@@ -15,6 +16,7 @@ namespace
 {
 
 using Kind = CaptureSetup::Outcome::Kind;
+using Action = CaptureSetup::Action;
 using Obstacle = CaptureSetup::Obstacle;
 
 constexpr auto firstMicrophone = "{0.0.1.00000000}.{11111111-2222-3333-4444-555555555555}";
@@ -30,7 +32,7 @@ constexpr auto defaultMode = "{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}";
 class TestRegistry
 {
 public:
-    explicit TestRegistry (const juce::File& folder) : root ("Software\\VstcTest-" + juce::Uuid().toString())
+    explicit TestRegistry (const juce::File& folder, const juce::String& suffix = juce::Uuid().toString()) : root ("Software\\VstcTest-" + suffix)
     {
         places = { HKEY_CURRENT_USER, root + "\\Devices", root + "\\Audio", root + "\\Classes", root + "\\Own", folder };
         places.restartDevice = [this] (const juce::String&) { ++restarts; return canRestart; };
@@ -199,10 +201,14 @@ public:
         verifyInstallAndRemove();
         verifyProtectedAudio();
         verifyForeignEffects();
+        verifyEqualizerReplacement();
         verifyUpdates();
         verifyRefusals();
         verifyLostNotes();
         verifyRecovery();
+        verifyMove();
+        verifyPlaybackStartup();
+        verifyEndpointRestart();
         verifyExitDuringSetup();
         verifyPage();
         verifyProcessing();
@@ -342,12 +348,86 @@ private:
         {
             TestRegistry occupied (folder.path.getChildFile ("Other"));
             const CaptureSetup other (occupied.places, dll ("one"));
+            occupied.setText (juce::String ("Classes\\AudioEngine\\AudioProcessingObjects\\") + foreign, "FriendlyName", "Driver EQ");
             occupied.setText (occupied.effects (firstMicrophone), effectName + juce::String (number), foreign);
+            expectEquals (other.state (firstMicrophone).conflictingEffects, juce::String ("Driver EQ"));
+            expect (other.changeTask ({ firstMicrophone }, Action::replaceEqualizer)().kind == Kind::blocked);
             const auto untouched = occupied.content();
             const auto outcome = other.change (firstMicrophone, true);
             expect (outcome.kind == Kind::blocked && static_cast<Obstacle> (outcome.code) == Obstacle::occupied);
             expect (occupied.content() == untouched && ! occupied.places.folder.exists() && occupied.restarts == 0);
         }
+    }
+
+    void verifyEqualizerReplacement()
+    {
+        beginTest ("Manage APO confirms the device and preserves both Equalizer APO entries across updates");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        const auto fx = registry.effects (speakers);
+        const auto pre = juce::String (effectName) + "1", post = juce::String (effectName) + "2";
+        const juce::String preId = "{eacd2258-fcac-4ff4-b36d-419e924a6d79}", postId = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
+        const auto file = folder.path.getChildFile ("EqualizerAPO.dll");
+        expect (juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll").copyFileTo (file));
+        registry.setText (fx, pre, preId);
+        registry.setText (fx, post, postId);
+        for (const auto& id : { preId, postId })
+            registry.setText ("Classes\\CLSID\\" + id + "\\InprocServer32", {}, file.getFullPathName());
+        const auto before = registry.content();
+        const CaptureSetup setup (registry.places, dll ("two"));
+        const auto replace = setup.changeTask ({ speakers }, Action::replaceEqualizer);
+        expect (setup.change (speakers, true).kind == Kind::blocked);
+        expect (setup.changeTask ({ speakers, firstMicrophone }, Action::replaceEqualizer)().kind == Kind::failed);
+        test::Studio devices (firstMicrophone, speakers);
+        AppController controller ({ { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH),
+                                    60.0, registry.places, "Local\\VstcTest-" + juce::Uuid().toString() + "-", &devices });
+        controller.launch();
+        auto& routes = controller.directRoutes();
+        const auto& route = routes.add (EndpointDirection::render, { speakers, devices.phones.name });
+        DirectPage page (controller, routes);
+        page.setSize (1000, 500);
+        page.refresh (true);
+        std::function<void()> accept;
+        page.onQuestion = [&] (Text heading, const juce::String& text, Text confirmation, std::function<void()> action)
+        {
+            expect (heading == Text::manageApo && confirmation == Text::replaceApo);
+            expect (text.contains (devices.phones.name) && text.contains (file.getFullPathName()));
+            accept = std::move (action);
+        };
+        expectEquals (route.setup().conflictingEffects, juce::String ("Equalizer APO"));
+        expectEquals (route.setupProblem(), tr (Text::occupiedBy, { "Equalizer APO" }));
+        auto* button = find (page, tr (Text::manageApo));
+        expect (button && button->isVisible() && button->isEnabled());
+        if (button && button->onClick)
+            button->onClick();
+        expect (accept && registry.content() == before && registry.restarts == 0);
+        if (! accept)
+            return;
+        accept();
+        expect (test::pumpUntil ([&] { return ! routes.isChangingSetup(); }, 5000));
+        expect (route.setup().installed && registry.text (fx, pre).isEmpty() && registry.text (fx, post).isEmpty());
+        expect (setup.change (speakers, true).kind == Kind::done);
+        expect (setup.change (speakers, false).kind == Kind::done && registry.content() == before);
+
+        beginTest ("A changed or mixed configuration cannot be replaced or overwritten on removal");
+        registry.setText (fx, pre, foreign);
+        expect (replace().kind == Kind::blocked);
+        registry.setText (fx, pre, preId);
+        registry.setText (fx, juce::String (effectName) + "5", foreign);
+        expect (replace().kind == Kind::blocked);
+        registry.removeValue (fx, juce::String (effectName) + "5");
+        expect (registry.content() == before && replace().kind == Kind::done);
+        registry.setText (fx, post, foreign);
+        expect (setup.change (speakers, false).kind == Kind::done);
+        expect (registry.text (fx, pre).isEmpty() && registry.text (fx, post) == foreign);
+
+        beginTest ("Uninstall does not reconnect a removed Equalizer APO DLL");
+        registry.setText (fx, pre, preId);
+        registry.setText (fx, post, postId);
+        expect (replace().kind == Kind::done);
+        expect (file.deleteFile());
+        expect (setup.change (speakers, false).kind == Kind::done);
+        expect (registry.text (fx, pre).isEmpty() && registry.text (fx, post).isEmpty());
     }
 
     void verifyUpdates()
@@ -455,7 +535,8 @@ private:
         controller.launch();
         auto& routes = controller.directRoutes();
         expect (routes.all().size() == 1 && routes.all().front()->device().id == firstMicrophone && routes.all().front()->chain().size() == 0);
-        expect (controller.notice().has_value(), "the user is told");
+        constexpr auto pageId = AppController::Page::direct;
+        expect (controller.notice (pageId).has_value() && ! controller.notice(), "only the APO page reports the recovered microphone");
         if (routes.all().empty())
             return;
         const auto& route = *routes.all().front();
@@ -466,13 +547,13 @@ private:
         beginTest ("The user hears about a microphone whose settings Windows has reset");
         stream.session.close();
         expect (test::pumpUntil ([&] { return route.link() == CaptureHost::Link::waiting; }, 5000));
-        controller.dismissNotice();
+        controller.dismissNotice (pageId);
         registry.remove (registry.effects (firstMicrophone));
         routes.refresh();
-        expect (controller.notice().has_value() && controller.notice()->isError);
-        controller.dismissNotice();
+        expect (controller.notice (pageId) && controller.notice (pageId)->isError);
+        controller.dismissNotice (pageId);
         routes.refresh();
-        expect (! controller.notice().has_value(), "once is enough");
+        expect (! controller.notice (pageId), "once is enough");
         routes.remove (route);
         expectEquals (routes.all().size(), size_t { 1 }, "it has not been disabled");
 
@@ -488,14 +569,14 @@ private:
         const auto isDone = [&] { return ! routes.isChangingSetup(); };
         expect (test::pumpUntil (isDone, 5000));
         expect (route.setup().installed && ! route.needsRepair());
-        expect (! controller.notice().has_value());
+        expect (! controller.notice (pageId));
         registry.setText (registry.effects (firstMicrophone), effectName + juce::String ("7"), "{564DCB87-CD1F-4AC3-A040-000000000001}"); // another build
         routes.refresh();
         page.refresh();
-        expect (controller.notice().has_value() && find (page, tr (Text::captureRepair)) != nullptr, "the page shows the notice too");
-        controller.runNoticeAction();
+        expect (controller.notice (pageId) && find (page, tr (Text::captureRepair)) != nullptr, "the page shows the notice too");
+        controller.runNoticeAction (pageId);
         expect (test::pumpUntil (isDone, 5000));
-        expect (! route.needsRepair() && ! controller.notice().has_value());
+        expect (! route.needsRepair() && ! controller.notice (pageId));
 
         expectEquals (routes.namesEnabled().size(), 2);
         MainView view (controller);
@@ -509,9 +590,9 @@ private:
             test::pumpMessages (100);
         };
         press (Text::settings);
-        press (Text::captureDisableAll);
+        press (Text::uninstallApoAll);
         expectEquals (routes.namesEnabled().size(), 2, "nothing happens before the answer");
-        press (Text::captureDisable);
+        press (Text::uninstallApo);
         expect (test::pumpUntil (isDone, 5000));
         expect (routes.namesEnabled().isEmpty() && ! registry.places.folder.exists() && ! route.isEnabled());
         expectEquals (routes.all().size(), size_t { 1 }, "the chain stays");
@@ -521,10 +602,129 @@ private:
         registry.setText (registry.effects (firstMicrophone), effectName + juce::String ("7"), foreign);
         registry.setNumber (TestRegistry::device (secondMicrophone), "DeviceState", 0x10000004);
         const auto restarts = registry.restarts;
-        const auto outcome = setup.changeTask ({ firstMicrophone, secondMicrophone }, true)();
+        const auto outcome = setup.changeTask ({ firstMicrophone, secondMicrophone }, Action::install)();
         expect (outcome.kind == Kind::blocked && setup.state (secondMicrophone).installed && ! setup.state (firstMicrophone).enabled);
         expectEquals (registry.restarts, restarts);
         expect (setup.change (secondMicrophone, false).kind == Kind::done);
+    }
+
+    void verifyMove()
+    {
+        beginTest ("Moving an APO commits both endpoint assignments together or neither");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        const CaptureSetup setup (registry.places, dll ("one"));
+        const auto before = registry.content();
+        const auto move = setup.changeTask ({ firstMicrophone, secondMicrophone }, Action::move);
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        expect (setup.changeTask ({ firstMicrophone }, Action::move)().kind == Kind::failed);
+        expect (setup.changeTask ({ firstMicrophone, speakers }, Action::move)().kind == Kind::failed);
+        expect (setup.changeTask ({ firstMicrophone, firstMicrophone }, Action::move)().kind == Kind::failed);
+        const auto destination = registry.effects (secondMicrophone);
+        registry.setText (destination, juce::String (effectName) + "7", foreign);
+        const auto occupied = registry.content();
+        expect (move().kind == Kind::blocked && registry.content() == occupied);
+        registry.remove (destination);
+        const auto installed = registry.content();
+        const auto source = registry.effects (firstMicrophone);
+        registry.setRights (source, L"D:P(D;;0x2;;;WD)(A;;KA;;;OW)");
+        const auto denied = move();
+        registry.setRights (source, L"D:P(A;;KA;;;WD)");
+        expect (denied.kind == Kind::failed && denied.code == ERROR_ACCESS_DENIED, juce::String (denied.code));
+        expect (registry.content() == installed && registry.restarts == 1, "rollback after the destination was written");
+        const auto result = move();
+        expect (result.kind == Kind::done, juce::String (result.code));
+        expect (! setup.state (firstMicrophone).enabled && setup.state (secondMicrophone).installed && registry.restarts == 3);
+        expect (setup.change (secondMicrophone, false).kind == Kind::done && registry.content() == before);
+    }
+
+    void verifyPlaybackStartup()
+    {
+        beginTest ("Playback passes through while the message thread is busy loading the first microphone");
+        const auto prefix = "Local\\VstcTest-" + juce::Uuid().toString() + "-";
+        Stream music (prefix, speakers), voice (prefix, firstMicrophone);
+        CaptureHost output (prefix), input (prefix);
+        if (! music.bridge || ! voice.bridge)
+            return expect (false);
+        output.setHeld (true);
+        input.setHeld (true);
+        output.start (speakers);
+        input.start (firstMicrophone);
+        // Do not pump messages: neither host can prepare its chain yet.
+        auto heard = false;
+        const auto deadline = juce::Time::getMillisecondCounter() + 1500;
+        while (juce::Time::getMillisecondCounter() < deadline && ! heard)
+        {
+            heard = music.send (0.25f) == 0.25f;
+            expect (voice.send (0.25f) == 0.0f);
+            juce::Thread::sleep (10);
+        }
+        expect (heard && output.link() == CaptureHost::Link::connected && output.processedPackets() == 0);
+        expect (music.gives (0.25f) && voice.isSilentFor (1.2));
+        output.setHeld (false);
+        expect (test::pumpUntil ([&] { return music.send (0.25f) == 0.25f && output.processedPackets() > 2; }, 2000));
+        expect (voice.isSilentFor (1.2) && input.processedPackets() == 0);
+        input.setHeld (false);
+        expect (voice.gives (0.25f));
+    }
+
+    void verifyEndpointRestart()
+    {
+        beginTest ("The notice restarts only the original output, even after selecting another device");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        registry.canRestart = false;
+        juce::StringArray switched;
+        auto busy = true;
+        registry.places.setEndpointEnabled = [&] (const juce::String& id, bool enabled)
+        {
+            switched.add (id + (enabled ? ":on" : ":off"));
+            if (enabled && std::exchange (busy, false))
+                return false;
+            registry.setNumber (TestRegistry::device (id), "DeviceState", enabled ? 1 : 2);
+            return true;
+        };
+        AppController controller ({ { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH),
+                                    60.0, registry.places, "Local\\VstcTest-" + juce::Uuid().toString() + "-" });
+        controller.launch();
+        auto& routes = controller.directRoutes();
+        const auto& output = routes.add (EndpointDirection::render, { speakers, "Games" });
+        constexpr auto pageId = AppController::Page::direct;
+        const auto done = [&] { return ! routes.isChangingSetup(); };
+        routes.changeDevice (output, Action::install);
+        expect (test::pumpUntil (done, 5000) && output.isEnabled());
+        const auto label = tr (Text::output) + " · Games";
+        expect (controller.notice (pageId) && controller.notice (pageId)->text.contains (label) && ! controller.notice());
+        expect (switched.isEmpty() && registry.restarts == 1);
+        const auto before = registry.content();
+        const auto& input = routes.add (EndpointDirection::capture, { secondMicrophone, "Games" }); // same name and GUID, other direction
+        expect (routes.move (1, 0));
+        DirectPage page (controller, routes);
+        page.setSize (1000, 500);
+        page.refresh (true);
+        expect (page.selectedRoute() == &input);
+        auto* button = find (page, tr (Text::restartDevice));
+        expect (button && button->isVisible() && button->isEnabled());
+        if (button == nullptr)
+            return;
+        button->onClick();
+        expect (routes.isChangingSetup() && ! controller.notice (pageId));
+        expect (test::pumpUntil (done, 5000));
+        const juce::String id (speakers);
+        expect (switched == juce::StringArray { id + ":off", id + ":on", id + ":on" });
+        expect (output.isEnabled() && registry.content() == before && registry.restarts == 1 && ! controller.notice (pageId));
+
+        beginTest ("A device disabled since the notice stays off; restarting a batch is rejected");
+        routes.changeDevice (output, Action::uninstall);
+        expect (test::pumpUntil (done, 5000) && ! output.isEnabled());
+        registry.setNumber (TestRegistry::device (speakers), "DeviceState", 2);
+        controller.runNoticeAction (pageId);
+        expect (test::pumpUntil (done, 5000));
+        expect (controller.notice (pageId) && controller.notice (pageId)->isError && controller.notice (pageId)->text == tr (Text::restartFailed, { label }));
+        const CaptureSetup setup (registry.places);
+        expect (setup.changeTask ({ firstMicrophone, secondMicrophone }, Action::restartEndpoint)().kind == Kind::failed);
+        expect (setup.changeTask ({ "invalid" }, Action::restartEndpoint)().kind == Kind::failed);
+        expect (switched.size() == 3 && registry.restarts == 2);
     }
 
     void verifyExitDuringSetup()
@@ -544,7 +744,7 @@ private:
                                                                                     juce::File (TEST_APP_PATH), 60.0, registry.places, "Local\\VstcTest-" + juce::Uuid().toString() + "-" });
         controller->launch();
         auto& routes = controller->directRoutes();
-        routes.setEnabled (routes.add (EndpointDirection::capture, { firstMicrophone, "Test" }), true);
+        routes.changeDevice (routes.add (EndpointDirection::capture, { firstMicrophone, "Test" }), Action::install);
         expect (started.wait (5000) && routes.isChangingSetup());
         std::thread late ([&] { juce::Thread::sleep (4000); answer.signal(); });
         const auto before = juce::Time::getMillisecondCounter();
@@ -571,24 +771,37 @@ private:
         std::function<void()> accept;
         DirectPage page (controller, routes);
         routes.onChange = [&page] { page.refresh(); };
-        page.onQuestion = [&] (Text heading, const juce::String& text, Text, std::function<void()> action)
+        page.onQuestion = [&] (Text heading, const juce::String& text, Text confirmation, std::function<void()> action)
         {
             question = heading;
+            expect (confirmation == heading);
             expect (text.contains ("Test microphone"));
             accept = std::move (action);
         };
         page.setSize (1000, 500);
         page.refresh (true);
+        auto* toggle = find (page, tr (Text::stop));
+        auto* mute = find (page, tr (Text::mute));
+        expect (toggle && mute && toggle->isEnabled() && toggle->getRight() < mute->getX());
+        if (toggle)
+        {
+            toggle->onClick();
+            expect (routes.areEffectsStopped() && route.isEnabled() && ! accept);
+            expectEquals (toggle->getButtonText(), tr (Text::start));
+            toggle->onClick();
+            expect (! routes.areEffectsStopped() && route.isEnabled() && ! accept);
+            expectEquals (toggle->getButtonText(), tr (Text::stop));
+        }
         auto* button = find (page, tr (Text::captureUpdate)); // the test DLL is not the one in this program
         expect (button != nullptr && route.setup().installed && route.setup().outdated);
         if (button == nullptr)
             return;
 
         button->onClick();
-        expect (question == Text::captureEnable && accept != nullptr && route.setup().installed, "nothing happens before the answer");
+        expect (question == Text::captureUpdate && accept != nullptr && route.setup().installed, "nothing happens before the answer");
         setup.change (firstMicrophone, false);
         routes.refresh();
-        expectEquals (button->getButtonText(), tr (Text::captureEnable));
+        expectEquals (button->getButtonText(), tr (Text::installApo));
         expect (! button->isEnabled(), "a device that is not there cannot be enabled");
     }
 
@@ -652,7 +865,7 @@ private:
             earlier.chooseDevice ({ firstMicrophone, "Test", EndpointDirection::capture });
             expect (! earlier.device().isSet() && route.isEnabled() && stream.gives (processedLevel));
             routes.remove (earlier);
-            controller.dismissNotice();
+            controller.dismissNotice (AppController::Page::direct);
             auto& other = routes.add (EndpointDirection::capture, { firstMicrophone, "Test" });
             expect (other.isDuplicate() && other.link() == CaptureHost::Link::off);
             expect (! routes.move (static_cast<int> (routes.all().size()) - 1, 0));
@@ -695,9 +908,38 @@ private:
             expect (stats.enabled == 2 && stats.inputs == 1 && stats.outputs == 1);
             expect (stats.lowestRate == 48000 && stats.highestRate == 48000 && stats.longestPacketMs == 10);
             expect (stats.activePlugins == route.chain().activeCount() && stats.maxTotalMs == 10 + stats.maxPluginMs);
+            output.addEffect (*found.getFirst(), 0);
+            expect (test::pumpUntil ([&] { return output.chain()[0].isLoaded(); }, 5000));
+            if (! output.chain()[0].isLoaded())
+                return;
+            output.chain()[0].processor()->getParameters()[0]->setValueNotifyingHost (0.75f);
+            expect (music.gives (processedLevel));
+            beginTest ("Device power is independent of the master switch, mute and plugin bypass");
+            route.setEffectsOn (false);
+            expect (route.isEnabled() && route.status() == Status::stopped && output.status() == Status::running);
+            expect (stream.gives (bypassedLevel) && music.gives (processedLevel) && routes.summary().activePlugins == 1);
+            auto& peer = routes.linkDevice (route);
+            expect (peer.areEffectsOn() && ! route.areEffectsOn() && peer.group() == route.group());
+            peer.setAllBypassed (true);
+            peer.setAllBypassed (false);
+            expect (! route.areEffectsOn() && ! route.chain().isAllBypassed());
+            routes.remove (peer);
+            route.unlink();
+            routes.setEffectsStopped (true);
+            expect (routes.status() == Status::stopped && routes.summary().activePlugins == 0);
+            expect (stream.gives (bypassedLevel) && music.gives (bypassedLevel));
+            expect (! route.chain()[0].record.bypassed && ! output.chain()[0].record.bypassed);
             controller.setMuted (true);
             expect (stream.gives (0.0f) && music.gives (0.25f));
+            routes.setEffectsStopped (false);
+            expect (stream.gives (0.0f) && music.gives (processedLevel));
             controller.setMuted (false);
+            expect (! route.areEffectsOn() && stream.gives (bypassedLevel));
+            output.setEffectsOn (false);
+            route.setEffectsOn (true);
+            expect (stream.gives (processedLevel) && music.gives (bypassedLevel));
+            output.setEffectsOn (true);
+            expect (music.gives (processedLevel));
             expect (setup.change (speakers, false).kind == Kind::done);
             routes.refresh();
             expect (! routes.uses (speakers) && routes.uses (firstMicrophone));
@@ -756,6 +998,8 @@ private:
             expect (test::pumpUntil ([&] { return route.link() == CaptureHost::Link::waiting; }, 5000));
             expect (route.status() == Status::waiting, "the test device does not exist");
         }
+
+        verifyBackground (options.paths.directDrafts());
 
         beginTest ("A muted microphone stays silent when the program ends, until it returns");
         {
@@ -833,6 +1077,197 @@ private:
         CaptureSetup (registry.places, dll ("one")).change (firstMicrophone, false);
         controller.directRoutes().refresh();
         expect (route.link() == CaptureHost::Link::off);
+    }
+
+    void verifyBackground (const juce::File& savedGain)
+    {
+        beginTest ("The same background VST processes a stream across interface exit, reconnect and bypass");
+        const test::TemporaryFolder folder;
+        test::Studio devices (secondMicrophone, speakers);
+        auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
+        options.devices = &devices;
+        TestRegistry registry (options.captureSetup.folder, juce::String::toHexString (folder.path.hashCode64()));
+        options.paths.root.createDirectory();
+        options.startupFolder.createDirectory();
+        expect (savedGain.copyFileTo (options.paths.directDrafts()));
+        Stream stream (options.capturePrefix, firstMicrophone);
+        expect (stream.bridge != nullptr);
+        if (! stream.bridge)
+            return;
+        const StartupEntry startup (options.startupFolder, options.executable, true, folder.path);
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            auto& route = *routes.all().front();
+            app.chooseDevice (EndpointDirection::capture, { firstMicrophone, "Test", EndpointDirection::capture });
+            const auto profile = app.createProfile ("Cable", route.chain().records(), AppController::ProfileUse::cable);
+            expect (profile.isNotEmpty());
+            expect (test::pumpUntil ([&] { return app.chain().size() == 1 && app.chain()[0].isLoaded(); }, 5000));
+            if (app.chain().size() != 1 || ! app.chain()[0].isLoaded())
+                return;
+            app.openEditor (app.chain()[0].record.id);
+            app.chain()[0].processor()->getParameters()[0]->setValueNotifyingHost (0.4f);
+            expect (! startup.isEnabled());
+            routes.changeDevice (route, Action::install);
+            expect (test::pumpUntil ([&] { return ! routes.isChangingSetup(); }, 5000));
+            expect (route.isEnabled() && startup.isEnabled());
+            expect (app.loadsOnDemand() && ! app.chain()[0].isLoaded() && ! app.chain()[0].editorWindow,
+                    "the stopped cable editor must not remain open on the same microphone");
+            expect (test::pumpUntil ([&] { return route.link() == CaptureHost::Link::connected && route.chain()[0].isAvailable(); }, 5000));
+            expect (route.status() == Status::ready, "Windows connected but has not sent any audio yet");
+            expect (stream.gives (processedLevel), "VST in a separate process");
+            expect (test::pumpUntil ([&] { return route.status() == Status::running && routes.summary().activePlugins == 1; }, 5000));
+            expect (! route.chain()[0].isLoaded() && route.metrics().contains ("48000"));
+            stream.session.exchange()->lost.fetch_add (7);
+            expect (stream.gives (processedLevel));
+            expect (test::pumpUntil ([&] { return routes.summary().lost >= 7; }, 5000));
+            routes.resetDropouts();
+            expect (test::pumpUntil ([&] { return routes.summary().lost == 0; }, 5000));
+            expect (stream.session.exchange()->lost.load() >= 7 && stream.session.exchange()->left == 0);
+            stream.session.exchange()->lost.fetch_add (1);
+            expect (stream.gives (processedLevel));
+            expect (test::pumpUntil ([&] { return route.lostPackets() > 0 && route.lostPackets() < 7; }, 5000));
+        }
+        test::pumpMessages (700);
+        expect (stream.session.exchange()->left == 0 && stream.gives (processedLevel), "no interface or tray");
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            auto& route = *routes.all().front();
+            expect (! app.safeStartOffer() && stream.gives (processedLevel));
+            expect (app.chain().size() == 1 && app.chain()[0].record.state != route.chain()[0].record.state,
+                    "the last cable edit was saved separately");
+            expect (test::pumpUntil ([&] { return route.chain()[0].isAvailable(); }, 5000));
+            route.setAllBypassed (true);
+            expect (stream.gives (0.25f));
+            route.setAllBypassed (false);
+            expect (stream.gives (processedLevel));
+            const auto plugin = route.chain()[0].record.plugin;
+            route.addEffect (plugin, 1);
+            expect (test::pumpUntil ([&] { return route.chain()[1].isAvailable() && routes.summary().activePlugins == 2; }, 5000));
+            route.setBypassed (route.chain()[1].record.id, true);
+            expect (stream.gives (processedLevel));
+            route.setEffectsOn (false);
+            expect (stream.gives (0.25f) && ! route.chain().isAllBypassed());
+            routes.setEffectsStopped (true);
+            expect (stream.gives (0.25f) && ! route.chain()[0].record.bypassed && route.chain()[1].record.bypassed);
+        }
+        expect (stream.session.exchange()->left == 0 && stream.gives (0.25f));
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            auto& route = *routes.all().front();
+            expect (routes.areEffectsStopped() && route.chain().size() == 2 && stream.gives (0.25f));
+            routes.setEffectsStopped (false);
+            expect (! route.areEffectsOn() && stream.gives (0.25f));
+            route.setEffectsOn (true);
+            expect (stream.gives (processedLevel) && route.chain()[1].record.bypassed);
+            route.moveEffect (route.chain()[1].record.id, 0);
+            expect (routes.save());
+            route.removeEffect (route.chain()[0].record.id);
+            expect (test::pumpUntil ([&] { return routes.summary().activePlugins == 1; }, 5000));
+            expect (stream.gives (processedLevel));
+            app.setMuted (true);
+            expect (stream.gives (0.0f));
+        }
+        expect (stream.isSilentFor (1.2));
+        {
+            AppController app (options);
+            app.launch();
+            expect (app.appSettings().muted && stream.isSilentFor (0.5));
+            app.setMuted (false);
+            expect (stream.gives (processedLevel));
+            bool quit = false;
+            MainView view (app);
+            choose (menus::tray (app, view, [] {}, [&] { quit = true; }), tr (Text::exitAll));
+            expect (quit && ! options.paths.engineSession().existsAsFile());
+            expect (startup.isEnabled() && stream.gives (0.25f));
+        }
+        beginTest ("An interrupted engine waits for safe start; mute and resuming still work");
+        SessionGuard (options.paths.engineSession()).enter ("loading", "test", "Test Gain");
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            expect (app.safeStartOffer().has_value() && stream.gives (0.25f));
+            app.resolveSafeStart (AppController::SafeStartChoice::withoutPlugins);
+            app.setMuted (true);
+            expect (stream.gives (0.0f) && stream.isSilentFor (0.5));
+            app.setMuted (false);
+            expect (stream.gives (0.25f));
+            app.runNoticeAction();
+            expect (stream.gives (processedLevel));
+            expect (routes.stopBackground());
+        }
+        beginTest ("Stop all also waits for an engine that is still starting");
+        {
+            AppController app (options);
+            app.launch();
+            expect (app.directRoutes().stopBackground());
+            test::pumpMessages (700);
+            expect (! options.paths.engineSession().existsAsFile() && stream.gives (0.25f));
+        }
+        beginTest ("Login starts the engine alone");
+        expect (options.startupFolder.getChildFile ("VST Connector APO.lnk").startAsProcess());
+        expect (stream.gives (processedLevel));
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            routes.all().front()->setEffectsOn (false);
+            expect (stream.gives (0.25f));
+            expect (routes.stopBackground());
+        }
+        beginTest ("Device power survives a full restart and does not prevent APO removal");
+        {
+            AppController app (options);
+            app.launch();
+            auto& routes = app.directRoutes();
+            auto& route = *routes.all().front();
+            expect (test::pumpUntil ([&] { return route.chain()[0].isAvailable(); }, 5000));
+            expect (! route.areEffectsOn() && stream.gives (0.25f), "the device stays off after a full engine restart");
+            beginTest ("A confirmed device move preserves the sleeping chain and its VST state in the engine");
+            Stream destination (options.capturePrefix, secondMicrophone);
+            DirectPage page (app, routes);
+            page.setSize (1000, 500);
+            page.refresh (true);
+            std::function<void()> confirm;
+            page.onQuestion = [&] (Text heading, const juce::String& text, Text action, std::function<void()> accept)
+            {
+                expect (heading == Text::moveApo && action == Text::moveApo);
+                expect (text.contains (route.device().label) && text.contains (devices.mic.name));
+                confirm = std::move (accept);
+            };
+            auto* uninstall = find (page, tr (Text::uninstallApo));
+            DeviceBox* picker = nullptr;
+            if (uninstall)
+                for (auto* child : uninstall->getParentComponent()->getChildren())
+                    if (auto* box = dynamic_cast<DeviceBox*> (child))
+                        picker = box;
+            expect (picker && picker->isEnabled() && destination.bridge);
+            if (picker && destination.bridge)
+            {
+                const auto before = registry.content();
+                const auto first = picker->getSelectedItemIndex();
+                picker->setSelectedItemIndex (0, juce::sendNotificationSync);
+                expect (confirm && picker->getSelectedItemIndex() == first && registry.content() == before);
+                if (confirm)
+                    confirm();
+                expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && routes.uses (secondMicrophone); }, 5000));
+                expect (! routes.uses (firstMicrophone) && ! route.areEffectsOn() && destination.gives (0.25f));
+                route.setEffectsOn (true);
+                page.refresh();
+                expect (! picker->isEnabled() && destination.gives (processedLevel) && stream.gives (0.25f));
+            }
+            routes.disableAll();
+            expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && ! options.paths.engineSession().existsAsFile(); }, 5000));
+            expect (! startup.isEnabled() && ! routes.hasDevices() && stream.gives (0.25f));
+            expect (test::pumpUntil ([&] { return ! app.loadsOnDemand() && app.chain().size() == 1 && app.chain()[0].isLoaded(); }, 5000),
+                    "the cable profile loads again when APO releases the device");
+        }
     }
 
     /** With a device that exists, but in a registry and with session names of the test's own. */

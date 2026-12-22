@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.2.1 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.3.0 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VST Connector builds for Windows x64 only.")
@@ -52,6 +52,7 @@ target_sources(vstc_core PRIVATE
     src/app/AppController.cpp
     src/app/AppPaths.cpp
     src/app/AudioController.cpp
+    src/app/BackgroundAudio.cpp
     src/app/CaptureSetup.cpp
     src/app/DirectRoutes.cpp
     src/app/Log.cpp
@@ -130,6 +131,7 @@ target_link_libraries(vstc_core
         avrt
         bcrypt
         cfgmgr32
+        ktmw32
         ntdll
         version
         winhttp

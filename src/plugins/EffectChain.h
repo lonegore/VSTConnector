@@ -25,6 +25,7 @@ public:
 
     /** Blocks silenced because a plugin produced infinities or NaNs. */
     int invalidBlocks() const noexcept { return invalidBlockCount.load (std::memory_order_relaxed); }
+    void resetInvalidBlocks() noexcept { invalidBlockCount.store (0, std::memory_order_relaxed); }
 
 private:
     struct Effect

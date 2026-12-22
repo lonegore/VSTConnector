@@ -10,7 +10,7 @@
 class TrayIcon final : private juce::ChangeListener
 {
 public:
-    explicit TrayIcon (AppController& controller);
+    explicit TrayIcon (AppController& controller, bool sessionEventsOnly = false);
     ~TrayIcon() override;
 
     std::function<void()> onClick;

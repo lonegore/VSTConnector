@@ -181,6 +181,8 @@ private:
         path.process (buffer);
         expectEquals (buffer.getMagnitude (0, 480), 0.0f);
         expectEquals (path.invalidBlocks(), 1);
+        path.resetInvalidBlocks();
+        expectEquals (path.invalidBlocks(), 0);
     }
 
     void testBridge()
@@ -249,6 +251,10 @@ private:
             expect (bridge.stats().overruns > 0);
             expectEquals (bridge.stats().underruns, 0);
             expectLessThan (bridge.stats().latencySeconds, 0.030);
+            const auto latency = bridge.stats().latencySeconds;
+            bridge.resetDropouts();
+            expectEquals (bridge.stats().overruns + bridge.stats().underruns, 0);
+            expect (bridge.stats().latencySeconds == latency);
         }
     }
 

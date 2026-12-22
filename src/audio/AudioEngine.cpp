@@ -218,6 +218,14 @@ AudioEngine::Peaks AudioEngine::takePeaks() noexcept
     return { inputPeak.exchange (0.0f, std::memory_order_relaxed), mainFeed.takePeak() };
 }
 
+void AudioEngine::resetCounters() noexcept
+{
+    discontinuities.store (0, std::memory_order_relaxed);
+    mainFeed.resetDropouts();
+    monitorFeed.resetDropouts();
+    signalPath.resetInvalidBlocks();
+}
+
 AudioEngine::Counters AudioEngine::counters() const noexcept
 {
     const auto bridge = mainFeed.bridgeStats();

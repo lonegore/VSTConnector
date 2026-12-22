@@ -6,6 +6,7 @@
 #include "audio/Wasapi.h"
 
 #include <cfgmgr32.h>
+#include <ktmw32.h>
 #include <winternl.h>
 #include <devicetopology.h>
 #include <initguid.h>
@@ -35,7 +36,10 @@ constexpr auto protectedAudioValue = L"DisableProtectedAudioDG";
 constexpr auto savedProtectedAudio = L"ProtectedAudio"; // our note: the DWORD the value had before
 constexpr auto savedProtectedAudioMissing = L"ProtectedAudioMissing"; // our note: the value did not exist
 
-enum Slot { legacyStream = 1, stream = 5, mode = 6, endpoint = 7, firstComposite = 13, lastComposite = 15 };
+enum Slot { legacyStream = 1, legacyPost = 2, stream = 5, mode = 6, endpoint = 7, firstComposite = 13, lastComposite = 15 };
+constexpr auto equalizerPreMix = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
+constexpr auto equalizerPostMix = "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}";
+constexpr auto savedEqualizer = L"EqualizerAPO";
 
 std::wstring effectAt (int slot) { return effectProperty + std::to_wstring (slot); }
 std::wstring modesAt (int slot) { return modesProperty + std::to_wstring (slot); }
@@ -59,7 +63,7 @@ bool isOurClass (const juce::String& text)
 class Key
 {
 public:
-    Key() = default;
+    explicit Key (HANDLE tx = nullptr) : transaction (tx) {}
     ~Key() { close(); }
     Key (const Key&) = delete;
     Key& operator= (const Key&) = delete;
@@ -67,16 +71,31 @@ public:
     LSTATUS open (HKEY parent, const std::wstring& path, REGSAM access)
     {
         close();
+        if (transaction)
+            return RegOpenKeyTransactedW (parent, path.c_str(), 0, access, &key, transaction, nullptr);
         return RegOpenKeyExW (parent, path.c_str(), 0, access, &key);
     }
 
     LSTATUS create (HKEY parent, const std::wstring& path, DWORD options = REG_OPTION_NON_VOLATILE)
     {
         close();
-        return RegCreateKeyExW (parent, path.c_str(), 0, nullptr, options, KEY_QUERY_VALUE | KEY_SET_VALUE | DELETE, nullptr, &key, nullptr);
+        constexpr auto access = KEY_QUERY_VALUE | KEY_SET_VALUE | DELETE;
+        if (transaction)
+            return RegCreateKeyTransactedW (parent, path.c_str(), 0, nullptr, options, access, nullptr, &key, nullptr, transaction, nullptr);
+        return RegCreateKeyExW (parent, path.c_str(), 0, nullptr, options, access, nullptr, &key, nullptr);
     }
 
     bool has (const std::wstring& name) const { return RegQueryValueExW (key, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
+
+    juce::String classId (int slot) const
+    {
+        wchar_t value[39] {};
+        DWORD bytes = sizeof (value);
+        if (RegGetValueW (key, nullptr, effectAt (slot).c_str(), RRF_RT_REG_SZ, nullptr, value, &bytes) != ERROR_SUCCESS
+            || bytes != sizeof (value) || wcslen (value) != 38)
+            return {};
+        return value;
+    }
 
     juce::String text (const std::wstring& name) const
     {
@@ -170,7 +189,45 @@ private:
     }
 
     HKEY key = nullptr;
+    HANDLE transaction;
 };
+
+bool isEqualizerPair (const juce::StringArray& pair)
+{
+    return pair.size() == 2 && pair[0].equalsIgnoreCase (equalizerPreMix) && pair[1].equalsIgnoreCase (equalizerPostMix);
+}
+
+bool hasModernEffects (const Key& effects)
+{
+    for (int slot = stream; slot <= lastComposite; ++slot)
+        if (effects.has (effectAt (slot)) || effects.has (modesAt (slot)))
+            return true;
+    return false;
+}
+
+// Only the two legacy Equalizer APO entries can be replaced. A mixed driver configuration is read-only.
+juce::StringArray replaceablePair (const Key& effects)
+{
+    juce::StringArray pair { effects.classId (legacyStream), effects.classId (legacyPost) };
+    if (! isEqualizerPair (pair) || effects.number (effectsOffValue).value_or (0) != 0 || hasModernEffects (effects))
+        return {};
+    return pair;
+}
+
+LSTATUS restoreEqualizer (const Key& effects, const juce::StringArray& pair)
+{
+    if (hasModernEffects (effects))
+        return ERROR_SUCCESS;
+    // Never combine a saved pair with a different effect installed in the meantime.
+    for (const int slot : { legacyStream, legacyPost })
+        if (effects.has (effectAt (slot)) && ! effects.classId (slot).equalsIgnoreCase (pair[slot - 1]))
+            return ERROR_SUCCESS;
+    for (const int slot : { legacyStream, legacyPost })
+        if (! effects.has (effectAt (slot)))
+            if (const auto status = effects.set (effectAt (slot), wide (pair[slot - 1])); status != ERROR_SUCCESS)
+                return status;
+    return ERROR_SUCCESS;
+}
 
 juce::uint32 failed (LSTATUS status) noexcept { return static_cast<juce::uint32> (status); }
 
@@ -233,6 +290,47 @@ LSTATUS createProtected (const CaptureSetup::Places& places, Key& key, const std
     return key.create (places.hive, path, places.needsElevation ? REG_OPTION_BACKUP_RESTORE : REG_OPTION_NON_VOLATILE);
 }
 
+// Sound Control Panel switches a single endpoint. The SDK omits this interface;
+// keep the eleven preceding slots of the Windows 10/11 IPolicyConfig ABI.
+struct __declspec(uuid("F8679F50-850A-41CF-9C72-430F290290C8")) PolicyConfig : IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility (LPCWSTR id, BOOL enabled) = 0;
+};
+
+bool setEndpointEnabled (const juce::String& id, bool enabled)
+{
+    constexpr CLSID client { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
+    Microsoft::WRL::ComPtr<PolicyConfig> policy;
+    return SUCCEEDED (CoCreateInstance (client, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&policy)))
+        && SUCCEEDED (policy->SetEndpointVisibility (id.toWideCharPointer(), enabled));
+}
+
+// Let Windows release the old graph and retry if the driver is still busy.
+template <typename Enable>
+bool enableAfterRestart (Enable enable)
+{
+    Sleep (500);
+    for (int attempt = 0; attempt < 10; ++attempt)
+    {
+        if (attempt > 0)
+            Sleep (300);
+        if (enable())
+            return true;
+    }
+    return false;
+}
+
 /** Windows reads the effects of a device when it appears. This is what "disable" and "enable" in the device manager
     do. Not marked as persistent, so even a crash in between leaves nothing behind after a restart. */
 bool restartAudioDevice (const juce::String& endpointId)
@@ -259,19 +357,8 @@ bool restartAudioDevice (const juce::String& endpointId)
         || CM_Locate_DevNodeW (&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
         return false;
 
-    const auto disabled = CM_Disable_DevNode (node, CM_DISABLE_UI_NOT_OK) == CR_SUCCESS;
-    if (disabled)
-        Sleep (500);
-
-    // The user must not lose the microphone because the driver was busy for a moment.
-    auto enabled = false;
-    for (int attempt = 0; attempt < 10 && ! enabled; ++attempt)
-    {
-        if (attempt > 0)
-            Sleep (300);
-        enabled = CM_Enable_DevNode (node, 0) == CR_SUCCESS;
-    }
-    return enabled && disabled;
+    return CM_Disable_DevNode (node, CM_DISABLE_UI_NOT_OK) == CR_SUCCESS
+        && enableAfterRestart ([node] { return CM_Enable_DevNode (node, 0) == CR_SUCCESS; });
 }
 
 } // namespace
@@ -286,7 +373,8 @@ CaptureSetup::Places CaptureSetup::Places::ofWindows()
              juce::File::getSpecialLocation (juce::File::globalApplicationsDirectory).getChildFile ("VST Connector"),
              true,
              restartAudioDevice,
-             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render" };
+             "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
+             ::setEndpointEnabled };
 }
 
 const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
@@ -356,16 +444,51 @@ CaptureSetup::State CaptureSetup::state (const juce::String& endpointId) const
         result.enabled = isNoted || result.installed;
         result.outdated = result.enabled && (! isNoted || ! current.equalsIgnoreCase (currentClass) || own.text (apo::registry::user) != currentUser()
                                              || ! isCurrent (dllOf (currentClass)));
-        auto isOccupied = (! result.installed && effects.has (effectAt (endpoint))) || effects.has (effectAt (2));
+        juce::StringArray conflicts;
+        bool isOccupied = false;
+        const auto checkSlot = [&] (int slot)
+        {
+            if (! effects.has (effectAt (slot)))
+                return;
+            isOccupied = true;
+            for (const auto& id : effects.texts (effectAt (slot)))
+            {
+                if (id.equalsIgnoreCase (equalizerPreMix) || id.equalsIgnoreCase (equalizerPostMix))
+                {
+                    conflicts.addIfNotAlreadyThere ("Equalizer APO");
+                    continue;
+                }
+                GUID clsid {};
+                if (id.length() != 38 || FAILED (CLSIDFromString (id.toWideCharPointer(), &clsid)))
+                    continue;
+                Key registration;
+                juce::String name;
+                if (registration.open (places.hive, wide (places.classes + effectList + id), KEY_QUERY_VALUE) == ERROR_SUCCESS)
+                    name = registration.text (L"FriendlyName");
+                if (name.isEmpty() && registration.open (places.hive, wide (places.classes + "\\CLSID\\" + id), KEY_QUERY_VALUE) == ERROR_SUCCESS)
+                    name = registration.text ({});
+                if (name.isEmpty())
+                    name = dllOf (id).getFileName();
+                conflicts.addIfNotAlreadyThere (name.isEmpty() ? id : name);
+            }
+        };
+        if (! result.installed)
+            checkSlot (endpoint);
+        checkSlot (legacyPost);
 
         // Windows prefers lists of effects to single ones. We do not add ourselves to the lists of others.
         for (int slot = firstComposite; slot <= lastComposite; ++slot)
-            isOccupied = isOccupied || effects.has (effectAt (slot));
+            checkSlot (slot);
         if (const auto modes = effects.texts (modesAt (endpoint)); ! modes.isEmpty() && ! modes.contains (juce::String (defaultMode), true))
             isOccupied = true;
 
         if (isOccupied)
+        {
             result.obstacle = Obstacle::occupied;
+            result.conflictingEffects = conflicts.joinIntoString (", ");
+            if (! result.enabled && ! replaceablePair (effects).isEmpty())
+                result.replaceableEqualizer = equalizerDll();
+        }
         else if (effects.number (effectsOffValue).value_or (0) != 0)
             result.obstacle = Obstacle::effectsOff;
     }
@@ -419,16 +542,30 @@ bool CaptureSetup::isActive (const juce::String& endpointId) const
         && (device.number (L"DeviceState").value_or (0) & 0xf) == DEVICE_STATE_ACTIVE; // Windows keeps marks of its own above
 }
 
+CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) const
+{
+    if (! places.setEndpointEnabled || ! isActive (id))
+        return { Outcome::Kind::failed, ERROR_DEVICE_NOT_AVAILABLE };
+    if (! places.setEndpointEnabled (id, false))
+        return { Outcome::Kind::failed, ERROR_NOT_SUPPORTED };
+
+    if (! enableAfterRestart ([&] { return places.setEndpointEnabled (id, true) && isActive (id); }))
+        return { Outcome::Kind::failed, ERROR_NOT_READY };
+    return {};
+}
+
 namespace
 {
 
-/** Refers to nothing but its own copies, because the program may end while Windows still asks the user. */
-CaptureSetup::Outcome runWithRights (const std::wstring& program, const std::wstring& parameters)
+const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move" }; // CaptureSetup::Action order
+
+/** A separate process can finish re-enabling the endpoint even if the UI closes. */
+CaptureSetup::Outcome runHelper (const std::wstring& program, const std::wstring& parameters, bool elevate)
 {
     using Outcome = CaptureSetup::Outcome;
     SHELLEXECUTEINFOW info { sizeof (info) };
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    info.lpVerb = L"runas";
+    info.lpVerb = elevate ? L"runas" : L"open";
     info.lpFile = program.c_str();
     info.lpParameters = parameters.c_str();
     info.nShow = SW_HIDE;
@@ -449,43 +586,54 @@ CaptureSetup::Outcome runWithRights (const std::wstring& program, const std::wst
 
 } // namespace
 
-std::function<CaptureSetup::Outcome()> CaptureSetup::changeTask (const juce::StringArray& endpointIds, bool shouldInstall) const
+std::function<CaptureSetup::Outcome()> CaptureSetup::changeTask (const juce::StringArray& endpointIds, Action action) const
 {
     if (! places.needsElevation)
-        return [setup = *this, endpointIds, shouldInstall] { return setup.changeDirectly (endpointIds, shouldInstall, currentUser()); };
+        return [setup = *this, endpointIds, action] { return setup.changeDirectly (endpointIds, action, currentUser()); };
 
     const auto program = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
-    const juce::StringArray parameters { commandLineSwitch, shouldInstall ? "on" : "off", currentUser(), endpointIds.joinIntoString (" ") };
-    return [program = wide (program), parameters = wide (parameters.joinIntoString (" "))] { return runWithRights (program, parameters); };
+    const juce::StringArray parameters { commandLineSwitch, setupCommands[static_cast<int> (action)], currentUser(), endpointIds.joinIntoString (" ") };
+    return [program = wide (program), parameters = wide (parameters.joinIntoString (" ")), action]
+    { return runHelper (program, parameters, action != Action::restartEndpoint); };
 }
 
-int CaptureSetup::runElevated (const juce::StringArray& arguments)
+int CaptureSetup::runSetup (const juce::StringArray& arguments)
 {
-    if (arguments.size() < 4 || (arguments[1] != "on" && arguments[1] != "off"))
+    const auto command = setupCommands.indexOf (arguments[1]);
+    if (arguments.size() < 4 || command < 0)
         return Outcome { Outcome::Kind::failed, ERROR_INVALID_PARAMETER }.toExitCode();
 
-    const auto com = CoInitializeEx (nullptr, COINIT_MULTITHREADED);
+    const wasapi::ComScope com (COINIT_MULTITHREADED);
     auto endpointIds = arguments;
     endpointIds.removeRange (0, 3);
-    const auto result = CaptureSetup (Places::ofWindows()).changeDirectly (endpointIds, arguments[1] == "on", arguments[2]);
-    if (SUCCEEDED (com))
-        CoUninitialize();
-    return result.toExitCode();
+    return CaptureSetup (Places::ofWindows()).changeDirectly (endpointIds, static_cast<Action> (command), arguments[2]).toExitCode();
 }
 
 /** One device that fails does not keep the others from being changed. The first failure is the one reported. */
-CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& endpointIds, bool shouldInstall, const juce::String& user) const
+CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& endpointIds, Action action, const juce::String& user) const
 {
     const auto isValid = [this] (const juce::String& id) { return deviceKey (id).isNotEmpty() && places.rootFor (id).isNotEmpty(); };
-    if (places.hive == nullptr || endpointIds.isEmpty() || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
+    if (places.hive == nullptr || endpointIds.isEmpty() || ((action == Action::replaceEqualizer || action == Action::restartEndpoint) && endpointIds.size() != 1)
+        || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
         return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
+
+    if (action == Action::restartEndpoint)
+        return restartEndpoint (endpointIds[0]);
+    if (action == Action::move)
+    {
+        if (endpointIds.size() != 2 || endpointIds[0].equalsIgnoreCase (endpointIds[1])
+            || places.rootFor (endpointIds[0]) != places.rootFor (endpointIds[1]))
+            return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
+        return move (endpointIds[0], endpointIds[1], user);
+    }
 
     Outcome result;
     auto isAnyChanged = false, isAnyWaiting = false;
     for (const auto& id : endpointIds)
     {
-        const auto error = shouldInstall ? 0 : remove (id);
-        const auto outcome = shouldInstall ? install (id, user) : Outcome { error == 0 ? Outcome::Kind::done : Outcome::Kind::failed, error };
+        const auto error = action == Action::uninstall ? remove (id) : 0;
+        const auto outcome = action == Action::uninstall ? Outcome { error == 0 ? Outcome::Kind::done : Outcome::Kind::failed, error }
+                                                         : install (id, user, action == Action::replaceEqualizer);
         if (outcome.kind == Outcome::Kind::done)
         {
             isAnyChanged = true;
@@ -507,22 +655,56 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
     return result;
 }
 
-CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, const juce::String& user) const
+CaptureSetup::Outcome CaptureSetup::move (const juce::String& from, const juce::String& to, const juce::String& user) const
 {
-    if (const auto before = state (endpointId); before.obstacle != Obstacle::none)
+    const auto source = state (from);
+    if (! source.installed || source.outdated || source.obstacle != Obstacle::none || ! isActive (to) || state (to).enabled)
+        return { Outcome::Kind::failed, ERROR_RETRY };
+
+    // Both endpoints use the current DLL. Commit only their assignments together; closing an uncommitted handle rolls back both.
+    const auto raw = CreateTransaction (nullptr, nullptr, 0, 0, 0, 0, nullptr);
+    if (raw == INVALID_HANDLE_VALUE)
+        return { Outcome::Kind::failed, GetLastError() };
+    const apo::Handle transaction (raw);
+    const auto result = install (to, user, false, raw);
+    if (result.kind != Outcome::Kind::done)
+        return result;
+    if (const auto error = remove (from, raw); error != 0)
+        return { Outcome::Kind::failed, error };
+    if (! CommitTransaction (raw))
+        return { Outcome::Kind::failed, GetLastError() };
+
+    // A restart failure only delays activation. The registry move has already succeeded.
+    const auto restart = [&] (const auto& id) { return ! isActive (id) || ! places.restartDevice || places.restartDevice (id); };
+    const auto oldReady = restart (from);
+    const auto newReady = restart (to);
+    if (! oldReady || ! newReady)
+        return { Outcome::Kind::reconnect, (oldReady ? 0u : 1u) | (newReady ? 0u : 2u) };
+    return {};
+}
+
+CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, const juce::String& user, bool replaceEqualizer, HANDLE transaction) const
+{
+    const auto before = state (endpointId);
+    if (replaceEqualizer ? before.replaceableEqualizer == juce::File() : before.obstacle != Obstacle::none)
         return { Outcome::Kind::blocked, static_cast<juce::uint32> (before.obstacle) };
-    if (const auto error = registerDll(); error != 0)
-        return { Outcome::Kind::failed, error };
-    if (const auto error = disableProtectedAudio(); error != 0)
+    if (! transaction)
     {
-        unregisterUnused();
-        return { Outcome::Kind::failed, error };
+        if (const auto error = registerDll(); error != 0)
+            return { Outcome::Kind::failed, error };
+        if (const auto error = disableProtectedAudio(); error != 0)
+        {
+            unregisterUnused();
+            return { Outcome::Kind::failed, error };
+        }
     }
 
     const auto path = wide (places.rootFor (endpointId) + "\\" + deviceKey (endpointId) + "\\FxProperties");
-    Key effects, own;
+    Key effects (transaction), own (transaction);
     auto status = effects.open (places.hive, path, KEY_QUERY_VALUE | KEY_SET_VALUE);
-    const auto isMissing = status == ERROR_FILE_NOT_FOUND;
+    if (transaction && (before.enabled || (status == ERROR_SUCCESS && effects.has (effectAt (endpoint)))))
+        return { Outcome::Kind::failed, ERROR_ALREADY_EXISTS };
+    const auto isMissing = status == ERROR_FILE_NOT_FOUND && ! replaceEqualizer;
     if (isMissing || status == ERROR_SUCCESS)
         status = own.create (places.hive, wide (places.own + "\\" + endpointId));
     if (status == ERROR_SUCCESS)
@@ -531,6 +713,15 @@ CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, con
         status = own.set (apo::registry::created, DWORD { 1 });
     if (status == ERROR_SUCCESS && isMissing)
         status = createProtected (places, effects, path);
+    if (status == ERROR_SUCCESS && replaceEqualizer)
+    {
+        // Recheck after UAC and save both original IDs before detaching either one.
+        const auto pair = replaceablePair (effects);
+        status = pair.isEmpty() ? ERROR_RETRY : own.setList (savedEqualizer, pair);
+        for (const int slot : { legacyStream, legacyPost })
+            if (status == ERROR_SUCCESS)
+                status = effects.classId (slot) == pair[slot - 1] ? effects.removeValue (effectAt (slot)) : ERROR_RETRY;
+    }
     if (status == ERROR_SUCCESS && isOurClass (effects.text (effectAt (endpoint))) && ! effects.text (effectAt (endpoint)).equalsIgnoreCase (currentClass))
         status = effects.removeValue (effectAt (endpoint)); // an earlier build
 
@@ -561,18 +752,23 @@ CaptureSetup::Outcome CaptureSetup::install (const juce::String& endpointId, con
         add (effectAt (slot), value, false);
     }
 
+    if (status == ERROR_SUCCESS && (replaceEqualizer || transaction) && ! effects.text (effectAt (endpoint)).equalsIgnoreCase (currentClass))
+        status = ERROR_RETRY;
     if (status == ERROR_SUCCESS)
         return {};
 
-    remove (endpointId);
-    unregisterUnused();
+    if (! transaction)
+    {
+        remove (endpointId);
+        unregisterUnused();
+    }
     return { Outcome::Kind::failed, failed (status) };
 }
 
-juce::uint32 CaptureSetup::remove (const juce::String& endpointId) const
+juce::uint32 CaptureSetup::remove (const juce::String& endpointId, HANDLE transaction) const
 {
     const auto ownPath = wide (places.own + "\\" + endpointId);
-    Key own, effects;
+    Key own (transaction), effects (transaction);
     const auto noted = own.open (places.hive, ownPath, KEY_QUERY_VALUE);
     if (noted != ERROR_SUCCESS && noted != ERROR_FILE_NOT_FOUND)
         return failed (noted);
@@ -581,6 +777,8 @@ juce::uint32 CaptureSetup::remove (const juce::String& endpointId) const
     const auto opened = effects.open (places.hive, path, KEY_QUERY_VALUE | KEY_SET_VALUE);
     if (opened != ERROR_SUCCESS && opened != ERROR_FILE_NOT_FOUND && opened != ERROR_PATH_NOT_FOUND)
         return failed (opened);
+    if (transaction && (noted != ERROR_SUCCESS || opened != ERROR_SUCCESS || ! effects.text (effectAt (endpoint)).equalsIgnoreCase (currentClass)))
+        return ERROR_RETRY;
     if (opened == ERROR_SUCCESS)
     {
         for (const auto& entry : own.texts (apo::registry::added))
@@ -595,12 +793,28 @@ juce::uint32 CaptureSetup::remove (const juce::String& endpointId) const
             if (const auto status = effects.removeValue (effectAt (endpoint)); status != ERROR_SUCCESS)
                 return failed (status);
 
+        // Equalizer APO may have been uninstalled while this device was using VST Connector.
+        if (const auto pair = own.texts (savedEqualizer); isEqualizerPair (pair) && equalizerDll() != juce::File())
+            if (const auto status = restoreEqualizer (effects, pair); status != ERROR_SUCCESS)
+                return failed (status);
+
         // Without effect of its own, an empty key may stay if Windows does not allow to remove it.
         if (own.number (apo::registry::created) && createProtected (places, effects, path) == ERROR_SUCCESS)
             effects.removeIfEmpty();
     }
 
+    if (transaction)
+        return failed (RegDeleteKeyTransactedW (places.hive, ownPath.c_str(), 0, 0, transaction, nullptr));
     return noted == ERROR_SUCCESS ? failed (RegDeleteKeyW (places.hive, ownPath.c_str())) : 0;
+}
+
+juce::File CaptureSetup::equalizerDll() const
+{
+    const auto file = dllOf (equalizerPostMix);
+    if (file.getFileName().equalsIgnoreCase ("EqualizerAPO.dll") && file == dllOf (equalizerPreMix)
+        && ! file.getFullPathName().startsWith ("\\\\") && file.existsAsFile())
+        return file;
+    return {};
 }
 
 juce::File CaptureSetup::dllOf (const juce::String& classId) const

@@ -14,6 +14,7 @@ struct AppPaths
     juce::File profiles() const { return root.getChildFile ("profiles"); }
     juce::File directDrafts() const { return root.getChildFile ("apo-drafts.json"); }
     juce::File session() const { return root.getChildFile ("session.json"); }
+    juce::File engineSession() const { return root.getChildFile ("apo-session.json"); }
     juce::File log() const { return root.getChildFile ("log.txt"); }
 
     /** Can be deleted at any time; a scan recreates it. */

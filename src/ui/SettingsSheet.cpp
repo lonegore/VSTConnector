@@ -227,7 +227,8 @@ void SettingsSheet::refresh()
     projectLink.setTitle (tr (Text::projectOnGitHub));
     refreshUpdate();
     folderButton.setButtonText (tr (Text::openLogFolder));
-    microphonesButton.setButtonText (tr (Text::captureDisableAll));
+    microphonesButton.setButtonText (tr (Text::uninstallApoAll));
+    microphonesButton.setTooltip (tr (Text::uninstallApoAllHint));
     microphonesButton.setVisible (onDisableMicrophones != nullptr && ! controller.directRoutes().namesEnabled().isEmpty());
     microphonesButton.setEnabled (! controller.directRoutes().isChangingSetup());
     closeButton.setButtonText (tr (Text::close));

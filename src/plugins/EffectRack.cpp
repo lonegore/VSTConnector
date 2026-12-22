@@ -454,6 +454,7 @@ bool EffectRack::captureState (EffectInstance& effect)
         return false;
 
     effect.record.state = std::move (state);
+    effect.stateEdited = true;
     effect.record.verifyState = false;
     effect.factoryState.reset();
     return true;

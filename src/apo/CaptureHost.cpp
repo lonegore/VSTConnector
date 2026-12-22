@@ -8,7 +8,6 @@
 namespace
 {
 
-constexpr auto muteFadeSeconds = 0.005;
 constexpr DWORD searchIntervalMs = 200;
 constexpr DWORD handoverMs = 100;
 
@@ -34,9 +33,11 @@ struct CaptureHost::Connection
     apo::Handle onlyHost; // a mutex, so that a second program does not answer the same packets
     apo::BlockFormat format;
     std::uint64_t session = 0;
-    std::uint32_t lostBefore = 0; // by an earlier host of the same stream
+    std::uint32_t lastLost = 0;
     ULONGLONG lastActivity = GetTickCount64();
     bool attached = false;
+    bool waitingForPlayback = false;
+    int dryFrames = 0;
 
     ~Connection()
     {
@@ -155,8 +156,9 @@ std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
         return nullptr;
 
     result->attached = true;
+    result->waitingForPlayback = endpoint.startsWith ("{0.0.0.00000000}.");
     result->session = result->exchange->session;
-    result->lostBefore = result->exchange->lost.load();
+    result->lastLost = result->exchange->lost.load();
     return result;
 }
 
@@ -177,7 +179,7 @@ void CaptureHost::run()
         Offer next;
         if (stream)
         {
-            level.reset (stream->format.sampleRate, muteFadeSeconds);
+            level.reset (stream->format.sampleRate, SignalPath::fadeSeconds);
             level.setCurrentAndTargetValue (muted.load() ? 0.0f : 1.0f);
             next = { stream->session, static_cast<double> (stream->format.sampleRate), static_cast<int> (stream->format.maxFrames) };
         }
@@ -278,27 +280,54 @@ void CaptureHost::answer (Connection& connection) noexcept
         return;
 
     juce::AudioBuffer<float> packet (block.getArrayOfWritePointers(), 2, frames);
-    lastFrames = frames;
     const auto isMuted = muted.load();
     exchange.muted.store (isMuted, std::memory_order_relaxed);
     level.setTargetValue (isMuted ? 0.0f : 1.0f);
     trackQuiet (packet.getMagnitude (0, frames), frames / static_cast<double> (connection.format.sampleRate));
 
-    if (prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load())
+    const auto ready = prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load();
+    const auto fadeFrames = static_cast<int> (connection.format.sampleRate * SignalPath::fadeSeconds);
+    if (effectsStopped.load() || (! ready && connection.waitingForPlayback))
+    {
+        // Keep answering Windows and acknowledge chain edits even while passing dry audio.
+        signalPath.idle();
+        lastFrames = ready ? frames : 0;
+        connection.dryFrames = connection.waitingForPlayback ? fadeFrames : 0;
+        load = 0;
+    }
+    else if (ready)
     {
         const auto startTime = juce::Time::getMillisecondCounterHiRes();
         signalPath.process (packet);
-        level.applyGain (packet, frames);
+        connection.waitingForPlayback = false;
+        if (connection.dryFrames > 0)
+        {
+            // Until reply() the exchange still holds our dry input. Complement SignalPath's fade-in.
+            const auto count = std::min (frames, connection.dryFrames);
+            const auto gain = static_cast<float> (connection.dryFrames - 1) / fadeFrames;
+            for (int channel = 0; channel < 2; ++channel)
+                packet.addFromWithRamp (channel, 0, exchange.stereo[channel], count, gain, gain - static_cast<float> (count) / fadeFrames);
+            connection.dryFrames -= count;
+        }
+        lastFrames = frames;
         const auto percent = (juce::Time::getMillisecondCounterHiRes() - startTime) * connection.format.sampleRate / (10.0 * frames);
         load = 0.95f * load.load() + 0.05f * static_cast<float> (percent);
         processed.fetch_add (1, std::memory_order_relaxed);
     }
     else
     {
+        lastFrames = 0;
         packet.clear();
         signalPath.idle();
     }
 
+    level.applyGain (packet, frames);
     apo::reply (exchange, block, frames);
-    lost.store (static_cast<int> (exchange.lost.load (std::memory_order_relaxed) - connection.lostBefore), std::memory_order_relaxed);
+    // Count only new losses: resetting the host must leave the Windows stream untouched.
+    const auto total = exchange.lost.load (std::memory_order_relaxed);
+    if (total != connection.lastLost)
+    {
+        lost.fetch_add (static_cast<int> (total - connection.lastLost), std::memory_order_relaxed);
+        connection.lastLost = total;
+    }
 }
