@@ -5,7 +5,7 @@
 #include "ui/Sheet.h"
 
 /** Startup, audio channels and language. Every change applies immediately. */
-class SettingsSheet final : public Sheet
+class SettingsSheet final : public Sheet, private juce::Timer
 {
 public:
     explicit SettingsSheet (AppController& controller);
@@ -16,6 +16,8 @@ public:
 private:
 
     void fillChannels (juce::ComboBox& box, int channels, ChannelChoice chosen);
+    void refreshUpdate();
+    void timerCallback() override;
 
     AppController& controller;
     GroupPanel startupPanel, audioPanel, interfacePanel, aboutPanel;
@@ -32,6 +34,9 @@ private:
         void paintButton (juce::Graphics&, bool, bool) override;
     };
     ProjectLink projectLink { "GitHub", juce::URL ("https://github.com/lonegore/VSTConnector") };
+    PushButton updateButton, downloadButton;
+    updates::Status updateStatus = updates::Status::idle;
+    updates::Release release;
     TextLabel aboutLabel { theme::secondaryText, juce::Justification::topLeft };
     PushButton folderButton { theme::Icon::folder }, closeButton;
 };

@@ -5,6 +5,7 @@
 #include "app/Log.h"
 #include "app/StartupEntry.h"
 #include "app/UnattendedStart.h"
+#include "app/Updates.h"
 #include "plugins/PluginScanner.h"
 #include "state/ProfileStore.h"
 #include "state/SessionGuard.h"
@@ -133,6 +134,8 @@ public:
     void setTrayHintShown();
     void setWindowState (const juce::String& state);
     void setPanelArrangement (const juce::String& arrangement);
+    updates::Worker& updateWorker() { return updater; }
+    bool installUpdate (const updates::Result&);
 
     // --- After an interrupted run --------------------------------------------------------------
     enum class SafeStartChoice
@@ -173,6 +176,7 @@ private:
     bool isLoading() const { return ! loadingPaused && rack.nextToLoad() != nullptr; }
 
     const Options options;
+    updates::Worker updater;
     Log log;
     SessionGuard guard;
     juce::String settingsWarning;

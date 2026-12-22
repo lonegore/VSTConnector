@@ -129,10 +129,11 @@ JUCE_CREATE_APPLICATION_DEFINE (Application)
 JUCE_MAIN_FUNCTION
 {
     // Scanning must not depend on the application object or its single-instance check.
-    if (const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
-        arguments[0] == scanprocess::commandLineSwitch)
+    const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    if (arguments[0] == scanprocess::commandLineSwitch)
         return scanprocess::runChild (arguments);
 
+    updates::waitForPreviousInstance (arguments);
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
     return juce::JUCEApplicationBase::main();
 }

@@ -2,6 +2,7 @@
 #include "app/AppController.h"
 
 #include <windows.h>
+#include <filesystem>
 
 namespace
 {
@@ -144,6 +145,7 @@ public:
             logMessage ("  no taskbar: the tray tests are skipped");
 
         verifyKilledProgram();
+        verifyUpdate();
     }
 
 private:
@@ -161,6 +163,54 @@ private:
         settings.trayHintShown = true;
         settings.folders.clear();
         return settings;
+    }
+
+    void verifyUpdate()
+    {
+        beginTest ("Replace a running image, keep the backup and restart in the same folder");
+        const test::TemporaryFolder folder;
+        const auto stub = folder.path.getChildFile ("update-stub.exe");
+        const auto testExecutable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        expect (testExecutable.copyFileTo (stub));
+        expect (makeSettings().save (settingsIn (folder.path)).wasOk());
+        juce::ChildProcess child;
+        expect (child.start (juce::StringArray { stub.getFullPathName(), "--test-self-update" }, 0));
+        expect (child.waitForProcessToFinish (10000) && child.getExitCode() == 0);
+        expect (stub.hasIdenticalContentTo (juce::File (TEST_APP_PATH)));
+        expect (stub.getSiblingFile ("update-stub.exe.previous").hasIdenticalContentTo (testExecutable));
+        expect (test::pumpUntil ([&] { return logIn (folder.path).contains ("Start " VSTC_VERSION); }, 10000));
+
+        // Only signal the tray window belonging to this copy.
+        HWND tray = nullptr;
+        expect (test::pumpUntil ([&]
+        {
+            HWND next = nullptr;
+            while ((next = FindWindowExW (nullptr, next, L"VSTConnectorTrayIcon", nullptr)) != nullptr)
+            {
+                DWORD pid = 0;
+                GetWindowThreadProcessId (next, &pid);
+                if (const auto process = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))
+                {
+                    wchar_t path[1024] {};
+                    DWORD length = 1024;
+                    std::error_code error;
+                    const auto match = QueryFullProcessImageNameW (process, 0, path, &length)
+                                    && std::filesystem::equivalent (path, stub.getFullPathName().toWideCharPointer(), error);
+                    CloseHandle (process);
+                    if (match)
+                    {
+                        tray = next;
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }, 5000));
+        if (tray != nullptr)
+        {
+            PostMessageW (tray, WM_QUERYENDSESSION, 0, 0);
+            expect (test::pumpUntil ([&] { return logIn (folder.path).contains ("Exit") && ! IsWindow (tray); }, 5000));
+        }
     }
 
     void verifyStartupCombinations()

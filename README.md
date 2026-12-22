@@ -57,7 +57,7 @@ The original file stays untouched. Importing does not start audio.
 
 ![Plugin folders and scan report](docs/screenshots/folders-en.png)
 
-![Startup options, audio channels and language](docs/screenshots/settings-en.png)
+![Startup options, audio channels, language and updates](docs/screenshots/settings-en.png)
 
 </details>
 
@@ -76,6 +76,19 @@ locally in `%APPDATA%\VST Connector`.
 
 **Compatibility:** 64-bit audio effects only. The host uses WASAPI shared mode. Active effects
 run inside the host, so a faulty plugin can close it. See [known limitations](docs/TESTING.md#known-limitations).
+
+## Updates
+
+Open **Settings → Check for updates** to check the latest stable release on GitHub.
+Checks run only on request. If an update is available, choose:
+
+- **Download ZIP** to download the full package in your browser. Exit the host from the tray before replacing files.
+- **Update and restart** to download and verify the ZIP against GitHub's SHA-256 digest, save the profile
+  and restart from the same folder. Leave Settings open until the restart. Audio stops during the restart
+  and resumes according to your startup settings.
+
+Automatic installation needs a writable folder and updates only the EXE. The previous executable stays
+beside it as a `.previous` backup.
 
 ## Building
 

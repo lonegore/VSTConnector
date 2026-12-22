@@ -38,6 +38,7 @@ add_executable(vstc_tests
     ScannerTests.cpp
     SignalTests.cpp
     StateTests.cpp
+    UpdateTests.cpp
     UiTests.cpp)
 
 target_link_libraries(vstc_tests PRIVATE vstc_core)

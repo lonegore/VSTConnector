@@ -13,11 +13,15 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | Scanner | Duplicates, crash, timeout, results while a plugin hangs, 32-bit files, cancelling, unchanged files, no leftover processes |
 | Import | Light Host order and key rules, damaged and hostile files, matching, states of both formats |
 | State | Profiles, backup, newer versions, failed writes, settings, interrupted runs, texts |
-| App | Whole program without a window: chain, latency, profiles and taking over plugins, missing plugins, waiting for devices, 20 start and exit cycles |
+| App | Chain, latency, profiles and taking over plugins, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
 | Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection |
-| Process | The real program: eight startup combinations, second start, closing to the tray, end of session, killed process |
+| Process | The real program: eight startup combinations, second start, closing to the tray, end of session, killed process, replacement and restart of a disposable executable |
 
 Set `VSTC_SNAPSHOTS` to a folder to keep the pictures the Ui group renders.
+
+For an optional live GitHub check, set `VSTC_TEST_RELEASE` (version without `v`),
+`VSTC_TEST_DIGEST` (lowercase SHA-256 hex) and `VSTC_TEST_BYTES` (ZIP size) before running
+the App group. This verifies the public download in memory. CI runs offline by default.
 
 ## Measurements
 

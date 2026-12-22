@@ -192,16 +192,36 @@ private:
             auto settings = std::make_unique<SettingsSheet> (controller);
             settings->placeIn ({ MainView::minimumWidth, MainView::minimumHeight });
             juce::StringArray links;
+            juce::Rectangle<int> projectBounds, checkBounds, downloadBounds;
             for (auto* child : settings->getChildren())
             {
                 expect (! child->getBounds().isEmpty() && settings->getLocalBounds().contains (child->getBounds()), child->getName());
+                if (auto* button = dynamic_cast<PushButton*> (child))
+                {
+                    if (button->getButtonText() == tr (Text::checkUpdates))
+                    {
+                        expect (button->isVisible() && button->isEnabled() && button->onClick != nullptr);
+                        checkBounds = button->getBounds();
+                        expect (juce::GlyphArrangement::getStringWidthInt (theme::font(), tr (Text::updateRestart)) <= button->getWidth() - 12);
+                    }
+                    if (button->getButtonText() == tr (Text::manualDownload))
+                    {
+                        expect (! button->isVisible() && button->onClick != nullptr);
+                        downloadBounds = button->getBounds();
+                    }
+                }
                 if (auto* link = dynamic_cast<juce::HyperlinkButton*> (child))
                 {
                     expect (link->getButtonText().isNotEmpty());
                     links.add (link->getURL().toString (false));
+                    if (link->getButtonText() == "GitHub")
+                        projectBounds = link->getBounds();
                 }
             }
             expect (links.contains ("https://github.com/lonegore"));
+            expect (! checkBounds.isEmpty() && ! projectBounds.isEmpty() && ! downloadBounds.isEmpty());
+            expect (checkBounds.getRight() == projectBounds.getRight() && checkBounds.getY() > projectBounds.getBottom());
+            expect (checkBounds.getX() == downloadBounds.getX() && checkBounds.getY() > downloadBounds.getBottom());
             expect (links.contains ("https://github.com/lonegore/VSTConnector"));
             show (std::move (settings), "settings");
             show (std::make_unique<FoldersSheet> (controller), "folders");

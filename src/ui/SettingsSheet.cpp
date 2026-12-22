@@ -55,7 +55,7 @@ SettingsSheet::SettingsSheet (AppController& appController) : Sheet (752, 480), 
     for (auto* child : std::initializer_list<juce::Component*> {
              &withWindowsButton, &withWindowsHint, &minimisedButton, &minimisedHint, &processingButton, &processingHint,
              &modeLabel, &modeValue, &inputLabel, &inputBox, &outputLabel, &outputBox, &languageLabel, &languageBox,
-             &logo, &versionLabel, &authorLabel, &authorLink, &projectLink, &aboutLabel, &folderButton, &closeButton })
+             &logo, &versionLabel, &authorLabel, &authorLink, &projectLink, &aboutLabel, &updateButton, &downloadButton, &folderButton, &closeButton })
         addAndMakeVisible (child);
 
     for (auto* hint : { &withWindowsHint, &minimisedHint, &processingHint, &aboutLabel })
@@ -89,8 +89,70 @@ SettingsSheet::SettingsSheet (AppController& appController) : Sheet (752, 480), 
     languageBox.addItem ("English", 2);
     languageBox.onChange = [this] { controller.setLanguage (languageBox.getSelectedId() == 1 ? Language::russian : Language::english); };
     folderButton.onClick = [this] { controller.paths().root.revealToUser(); };
+    downloadButton.onClick = [this] { juce::URL (release.downloadUrl()).launchInDefaultBrowser(); };
+    updateButton.onClick = [this]
+    {
+        const auto install = release.bytes > 0;
+        if (controller.updateWorker().start (install ? release : updates::Release {}))
+        {
+            updateStatus = install ? updates::Status::downloading : updates::Status::checking;
+            startTimer (100);
+        }
+        else
+            updateStatus = updates::Status::checkFailed;
+        refreshUpdate();
+    };
     closeButton.onClick = [this] { close(); };
     refresh();
+}
+
+void SettingsSheet::timerCallback()
+{
+    auto& worker = controller.updateWorker();
+    if (! worker.finished())
+        return;
+    stopTimer();
+    const auto result = worker.take();
+    updateStatus = result.status;
+    release = result.release;
+    if (updateStatus == updates::Status::ready)
+    {
+        if (controller.installUpdate (result))
+        {
+            juce::JUCEApplicationBase::quit();
+            return;
+        }
+        updateStatus = updates::Status::installFailed;
+    }
+    refreshUpdate();
+}
+
+void SettingsSheet::refreshUpdate()
+{
+    using enum updates::Status;
+    auto message = Text::aboutText;
+    switch (updateStatus)
+    {
+        case idle: break;
+        case checking: message = Text::checkingUpdates; break;
+        case current: message = Text::upToDate; break;
+        case available: message = release.bytes > 0 ? Text::updateAvailable : Text::updateManualOnly; break;
+        case downloading:
+        case ready: message = Text::downloadingUpdate; break;
+        case checkFailed: message = Text::updateCheckFailed; break;
+        case downloadFailed: message = Text::updateDownloadFailed; break;
+        case installFailed: message = Text::updateInstallFailed; break;
+    }
+    const auto busy = updateStatus == checking || updateStatus == downloading || updateStatus == ready;
+    const auto manual = ! busy && release.version.isNotEmpty();
+    const auto failed = updateStatus == checkFailed || updateStatus == downloadFailed || updateStatus == installFailed;
+    aboutLabel.setText (tr (message, { release.version }), juce::dontSendNotification);
+    aboutLabel.setColour (juce::Label::textColourId, failed ? theme::warning : theme::secondaryText);
+    updateButton.setButtonText (tr (release.bytes > 0 ? Text::updateRestart : Text::checkUpdates));
+    updateButton.setEnabled (! busy);
+    downloadButton.setButtonText (tr (Text::manualDownload));
+    downloadButton.setVisible (manual);
+    projectLink.setVisible (! manual);
 }
 
 void SettingsSheet::fillChannels (juce::ComboBox& box, int channels, ChannelChoice chosen)
@@ -157,7 +219,7 @@ void SettingsSheet::refresh()
         resized();
     }
     projectLink.setTitle (tr (Text::projectOnGitHub));
-    aboutLabel.setText (tr (Text::aboutText), juce::dontSendNotification);
+    refreshUpdate();
     folderButton.setButtonText (tr (Text::openLogFolder));
     closeButton.setButtonText (tr (Text::close));
 }
@@ -209,10 +271,13 @@ void SettingsSheet::resized()
     auto identity = about.removeFromTop (42);
     logo.setBounds (identity.removeFromLeft (42));
     identity.removeFromLeft (12);
-    projectLink.setBounds (identity.removeFromRight (104).withSizeKeepingCentre (104, theme::controlHeight));
+    projectLink.setBounds (identity.removeFromRight (126).withSizeKeepingCentre (126, theme::controlHeight));
+    constexpr int updateWidth = 196;
+    downloadButton.setBounds (projectLink.getBounds().withLeft (projectLink.getRight() - updateWidth));
     versionLabel.setBounds (identity.removeFromTop (22));
     const auto labelWidth = juce::GlyphArrangement::getStringWidthInt (authorLabel.getFont(), authorLabel.getText());
     authorLabel.setBounds (identity.removeFromLeft (labelWidth + 4));
     authorLink.setBounds (identity.removeFromLeft (48));
-    aboutLabel.setBounds (about.withTrimmedTop (8).withTrimmedLeft (54));
+    updateButton.setBounds (about.removeFromRight (updateWidth).removeFromBottom (theme::controlHeight));
+    aboutLabel.setBounds (about.withTrimmedTop (8).withTrimmedLeft (54).withTrimmedRight (theme::gap));
 }

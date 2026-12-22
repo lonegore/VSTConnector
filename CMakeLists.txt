@@ -34,6 +34,7 @@ target_sources(vstc_core PRIVATE
     src/app/Log.cpp
     src/app/StartupEntry.cpp
     src/app/Strings.cpp
+    src/app/Updates.cpp
     src/audio/AudioEngine.cpp
     src/audio/ClockBridge.cpp
     src/audio/EndpointCatalog.cpp
@@ -98,6 +99,9 @@ target_link_libraries(vstc_core
     PUBLIC
         juce::juce_recommended_config_flags
         avrt
+        bcrypt
+        version
+        winhttp
         ole32
         propsys)
 
@@ -108,6 +112,11 @@ juce_add_gui_app(VSTConnector
     COMPANY_NAME "VST Connector"
     BUNDLE_ID "org.vstconnector.app"
     VERSION ${PROJECT_VERSION})
+
+# JUCE's Windows resource generator otherwise misses version changes in incremental builds.
+get_target_property(app_generated VSTConnector JUCE_GENERATED_SOURCES_DIRECTORY)
+get_target_property(app_info VSTConnector JUCE_INFO_FILE)
+add_custom_command(OUTPUT "${app_generated}/VSTConnector_resources.rc" APPEND DEPENDS "${app_info}")
 
 target_sources(VSTConnector PRIVATE src/Main.cpp src/resources/Icons.rc)
 target_include_directories(VSTConnector PRIVATE src/resources)

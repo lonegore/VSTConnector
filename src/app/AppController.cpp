@@ -830,6 +830,18 @@ void AppController::setFolders (std::vector<PluginFolder> folders)
 
 // --- Settings ----------------------------------------------------------------------------------
 
+bool AppController::installUpdate (const updates::Result& result)
+{
+    if (isScanning() || isLoading())
+        return false;
+    rack.markAllChanged();
+    if (! flushProfile() || hasUnsavedChanges() || settings.save (options.paths.settings()).failed())
+        return false;
+
+    const auto testFolder = options.paths.root == AppPaths::forCurrentUser().root ? juce::File() : options.paths.root.getParentDirectory();
+    return updates::install (result, options.executable, testFolder);
+}
+
 void AppController::saveSettings()
 {
     settingsChanged = false;

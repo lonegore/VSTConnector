@@ -34,6 +34,8 @@ enum class Text
     settingsTitle, settingsStartup, settingsAudio, settingsInterface, settingsAbout, startWithWindows, startMinimised, startProcessing,
     startWithWindowsHint, startMinimisedHint, startProcessingHint, startDisabledInWindows, language, deviceType,
     inputChannels, outputChannels, channelBoth, openLogFolder, author, projectOnGitHub, aboutText,
+    checkUpdates, checkingUpdates, upToDate, updateAvailable, manualDownload, updateRestart, downloadingUpdate,
+    updateCheckFailed, updateDownloadFailed, updateInstallFailed, updateManualOnly,
     // Folders dialog
     foldersTitle, foldersWarning, addFolder, removeFolder, restoreFolders, chooseFolder, folderIsDrive, scanReport,
     fullScan, reportEmpty, retryFile, scanCrashed, scanTimedOut, scanInvalid, scanNotPlugin, scanWrongCpu,

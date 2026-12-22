@@ -1,4 +1,5 @@
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "app/Updates.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -16,6 +17,15 @@ class ConsoleRunner final : public juce::UnitTestRunner
 /** Usage: vstc_tests [category]. Without arguments every category runs. */
 int main (int argc, char* argv[])
 {
+    // ProcessTests runs a disposable copy of this binary as the old, still-running image.
+    if (argc == 2 && juce::String (argv[1]) == "--test-self-update")
+    {
+        const auto self = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        updates::Result update { updates::Status::ready, { VSTC_VERSION, {} } };
+        return self.getFileName() == "update-stub.exe" && juce::File (TEST_APP_PATH).loadFileAsData (update.executable)
+            && updates::install (update, self, self.getParentDirectory()) ? 0 : 1;
+    }
+
     juce::SystemStats::setApplicationCrashHandler ([] (void*)
     {
         std::cout << "CRASHED\n" << juce::SystemStats::getStackBacktrace() << std::endl;
