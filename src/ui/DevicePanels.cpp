@@ -1,0 +1,218 @@
+#include "ui/DevicePanels.h"
+
+#include "app/Strings.h"
+
+#include <algorithm>
+
+namespace
+{
+
+constexpr int openSoundSettingsId = 1000;
+
+std::vector<Endpoint> endpointsOf (const EndpointCatalog& catalog, EndpointDirection direction, const juce::String& exceptId = {})
+{
+    std::vector<Endpoint> result;
+    std::copy_if (catalog.endpoints().begin(), catalog.endpoints().end(), std::back_inserter (result), [&] (const Endpoint& endpoint)
+                  { return endpoint.direction == direction && endpoint.id != exceptId; });
+    return result;
+}
+
+} // namespace
+
+void DeviceBox::show (const std::vector<Endpoint>& devices, const DeviceChoice& chosen)
+{
+    const auto selected = std::find_if (devices.begin(), devices.end(), [&chosen] (const Endpoint& device) { return device.id == chosen.id; });
+    const auto isMissing = chosen.isSet() && selected == devices.end();
+    juce::StringArray labels;
+
+    for (const auto& device : devices)
+        labels.add (device.name);
+
+    if (isMissing)
+        labels.add (tr (Text::deviceMissing, { chosen.label }));
+
+    setTextWhenNothingSelected (tr (Text::chooseDevice));
+    setTextWhenNoChoicesAvailable (tr (Text::chooseDevice));
+
+    if (devices != shownDevices || labels.joinIntoString ("\n") != shownLabels)
+    {
+        shownDevices = devices;
+        shownLabels = labels.joinIntoString ("\n");
+        clear (juce::dontSendNotification);
+        addItemList (labels, 1);
+
+        if (isMissing)
+            setItemEnabled (labels.size(), false);
+
+        onChange = [this]
+        {
+            if (const auto index = getSelectedItemIndex(); juce::isPositiveAndBelow (index, shownDevices.size()))
+                onChoose (Endpoint (shownDevices[static_cast<size_t> (index)]));
+        };
+    }
+
+    const auto index = isMissing ? labels.size() - 1 : chosen.isSet() ? static_cast<int> (selected - devices.begin()) : -1;
+    setSelectedItemIndex (index, juce::dontSendNotification);
+    setTooltip (index >= 0 ? labels[index] : juce::String());
+}
+
+AudioPanel::AudioPanel (AppController& appController) : controller (appController)
+{
+    for (auto* child : std::initializer_list<juce::Component*> { &inputLabel, &inputBox, &inputMeter, &outputLabel, &outputBox, &outputMeter,
+                                                                 &rateLabel, &rateBox, &bufferLabel, &bufferBox, &startButton, &muteButton })
+        addAndMakeVisible (child);
+
+    inputBox.onChoose = [this] (const Endpoint& device) { controller.chooseDevice (EndpointDirection::capture, device); };
+    outputBox.onChoose = [this] (const Endpoint& device) { controller.chooseDevice (EndpointDirection::render, device); };
+    bufferBox.onChange = [this]
+    {
+        if (const auto index = bufferBox.getSelectedItemIndex(); juce::isPositiveAndBelow (index, bufferSizes.size()))
+            controller.setBufferFrames (bufferSizes[static_cast<size_t> (index)]);
+    };
+    rateBox.onChange = [this]
+    {
+        // Windows owns the rate of a shared device, so the list leads to its settings.
+        if (rateBox.getSelectedId() == openSoundSettingsId)
+            juce::URL ("ms-settings:sound").launchInDefaultBrowser();
+
+        rateBox.setSelectedId (1, juce::dontSendNotification);
+    };
+    startButton.onClick = [this] { controller.toggleRunning(); };
+    muteButton.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
+}
+
+void AudioPanel::refresh()
+{
+    const auto& settings = controller.appSettings();
+    const auto& route = controller.audioState().route();
+    const auto status = controller.status();
+    const auto isActive = status == AppController::Status::running || status == AppController::Status::muted
+                       || status == AppController::Status::waiting;
+
+    setTitle (tr (Text::audioDevices));
+    inputLabel.setText (tr (Text::input), juce::dontSendNotification);
+    outputLabel.setText (tr (Text::output), juce::dontSendNotification);
+    rateLabel.setText (tr (Text::sampleRate), juce::dontSendNotification);
+    bufferLabel.setText (tr (Text::bufferSize), juce::dontSendNotification);
+    inputBox.setTitle (tr (Text::input));
+    outputBox.setTitle (tr (Text::output));
+    rateBox.setTitle (tr (Text::sampleRate));
+    bufferBox.setTitle (tr (Text::bufferSize));
+    startButton.setButtonText (tr (isActive ? Text::stop : Text::start));
+    muteButton.setButtonText (tr (settings.muted ? Text::unmute : Text::mute));
+    muteButton.setToggleState (settings.muted, juce::dontSendNotification);
+
+    inputBox.show (endpointsOf (controller.endpoints(), EndpointDirection::capture), settings.input);
+    outputBox.show (endpointsOf (controller.endpoints(), EndpointDirection::render), settings.output);
+
+    rateBox.clear (juce::dontSendNotification);
+    const auto rate = route.input.sampleRateHz > 0.0 ? route.input.sampleRateHz : route.output.sampleRateHz;
+    rateBox.setTextWhenNothingSelected (juce::String::charToString (0x2014));
+
+    if (rate > 0.0)
+    {
+        rateBox.addItem (formatRate (rate), 1);
+        rateBox.addItem (tr (Text::openSoundSettings), openSoundSettingsId);
+        rateBox.setSelectedId (1, juce::dontSendNotification);
+    }
+
+    rateBox.setTooltip (tr (Text::rateUnknown));
+    refreshBufferSizes();
+}
+
+void AudioPanel::refreshBufferSizes()
+{
+    const auto& settings = controller.appSettings();
+    const auto& route = controller.audioState().route();
+    bufferSizes = route.bufferSizes;
+    bufferBox.clear (juce::dontSendNotification);
+    bufferBox.setTextWhenNothingSelected (juce::String::charToString (0x2014));
+
+    for (size_t index = 0; index < bufferSizes.size(); ++index)
+        bufferBox.addItem (formatBuffer (bufferSizes[index], route.input.sampleRateHz), static_cast<int> (index) + 1);
+
+    bufferBox.setTooltip (bufferSizes.empty() ? juce::String()
+                                              : tr (Text::bufferHint, { formatBuffer (route.input.minPeriodFrames, route.input.sampleRateHz) }));
+    const auto selected = std::find (bufferSizes.begin(), bufferSizes.end(), settings.bufferFrames);
+    bufferBox.setSelectedItemIndex (selected == bufferSizes.end() ? -1 : static_cast<int> (selected - bufferSizes.begin()),
+                                    juce::dontSendNotification);
+}
+
+void AudioPanel::updateMeters (AudioEngine::Peaks peaks, double seconds)
+{
+    inputMeter.setPeak (peaks.input, seconds);
+    outputMeter.setPeak (peaks.output, seconds);
+}
+
+void AudioPanel::resized()
+{
+    auto area = contentArea().withTrimmedTop (22);
+    const auto addRow = [&area] (juce::Component& label, juce::Component& control, int spaceBelow)
+    {
+        label.setBounds (area.removeFromTop (18));
+        area.removeFromTop (4);
+        control.setBounds (area.removeFromTop (theme::controlHeight));
+        area.removeFromTop (spaceBelow);
+    };
+
+    addRow (inputLabel, inputBox, 4);
+    inputMeter.setBounds (area.removeFromTop (18));
+    area.removeFromTop (9);
+    addRow (outputLabel, outputBox, 4);
+    outputMeter.setBounds (area.removeFromTop (18));
+    area.removeFromTop (9);
+    addRow (rateLabel, rateBox, 12);
+    addRow (bufferLabel, bufferBox, 15);
+
+    auto buttons = area.removeFromTop (theme::controlHeight + 1);
+    startButton.setBounds (buttons.removeFromLeft ((buttons.getWidth() - 10) / 2));
+    muteButton.setBounds (buttons.withTrimmedLeft (10));
+}
+
+MonitorPanel::MonitorPanel (AppController& appController) : controller (appController)
+{
+    for (auto* child : std::initializer_list<juce::Component*> { &deviceBox, &levelSlider, &levelLabel, &listenButton })
+        addAndMakeVisible (child);
+
+    deviceBox.onChoose = [this] (const Endpoint& device) { controller.chooseMonitor (device); };
+    levelSlider.setRange (-60.0, 0.0, 1.0);
+    levelSlider.setDoubleClickReturnValue (true, -18.0);
+    levelSlider.setMouseClickGrabsKeyboardFocus (false);
+    levelSlider.setScrollWheelEnabled (false);
+    levelSlider.onValueChange = [this]
+    {
+        controller.setMonitorLevel (static_cast<float> (levelSlider.getValue()));
+        refresh();
+    };
+    listenButton.onClick = [this] { controller.setListening (! controller.audioState().isListening()); };
+}
+
+void MonitorPanel::refresh()
+{
+    const auto& settings = controller.appSettings();
+    const auto isListening = controller.audioState().isListening();
+    setTitle (tr (Text::monitoring));
+    deviceBox.setTitle (tr (Text::monitoring));
+    deviceBox.show (endpointsOf (controller.endpoints(), EndpointDirection::render, settings.output.id), settings.monitor);
+    levelSlider.setTitle (tr (Text::monitorLevel));
+    levelSlider.setTooltip (tr (Text::monitorLevel));
+    levelSlider.setValue (settings.monitorLevelDb, juce::dontSendNotification);
+    levelLabel.setText (juce::String (juce::roundToInt (settings.monitorLevelDb)).replace ("-", juce::String::charToString (0x2212)) + " dB",
+                        juce::dontSendNotification);
+    listenButton.setButtonText (tr (isListening ? Text::stopListening : Text::listen));
+    listenButton.setToggleState (isListening, juce::dontSendNotification);
+    listenButton.setEnabled (controller.audioState().isRunning() || isListening);
+    listenButton.setTooltip (tr (Text::monitorHint));
+}
+
+void MonitorPanel::resized()
+{
+    auto area = contentArea().withTrimmedTop (23);
+    deviceBox.setBounds (area.removeFromTop (theme::controlHeight));
+    area.removeFromTop (14);
+    auto level = area.removeFromTop (24);
+    levelLabel.setBounds (level.removeFromRight (52));
+    levelSlider.setBounds (level);
+    area.removeFromTop (14);
+    listenButton.setBounds (area.removeFromTop (theme::controlHeight + 1));
+}

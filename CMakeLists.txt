@@ -1,0 +1,151 @@
+cmake_minimum_required(VERSION 3.24)
+
+project(VSTConnector VERSION 0.1.0 LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "VST Connector builds for Windows x64 only.")
+endif()
+
+# Only building is affected. The finished program runs from any folder.
+if("${CMAKE_SOURCE_DIR}${CMAKE_BINARY_DIR}" MATCHES "[^ -~]")
+    message(FATAL_ERROR "JUCE's build tool cannot handle this path: ${CMAKE_BINARY_DIR}\n"
+                        "Please move the project to a folder with Latin letters only. Spaces are fine.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# A static runtime keeps the portable build a single file.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+option(VSTC_BUILD_TESTS "Build the unit tests and the test effects" ON)
+option(VSTC_BUILD_BENCH "Build the audio layer comparison tool" OFF)
+
+include(cmake/Dependencies.cmake)
+
+# Compile JUCE once for both the application and the tests.
+add_library(vstc_core STATIC)
+
+target_sources(vstc_core PRIVATE
+    src/app/AppController.cpp
+    src/app/AppPaths.cpp
+    src/app/AudioController.cpp
+    src/app/Log.cpp
+    src/app/StartupEntry.cpp
+    src/app/Strings.cpp
+    src/audio/AudioEngine.cpp
+    src/audio/ClockBridge.cpp
+    src/audio/EndpointCatalog.cpp
+    src/audio/OutputFeed.cpp
+    src/audio/SignalPath.cpp
+    src/audio/WasapiStream.cpp
+    src/plugins/EffectChain.cpp
+    src/plugins/EffectRack.cpp
+    src/plugins/PluginCatalog.cpp
+    src/plugins/PluginHost.cpp
+    src/plugins/PluginScanner.cpp
+    src/plugins/ScanProcess.cpp
+    src/state/AtomicFile.cpp
+    src/state/LightHostImport.cpp
+    src/state/ProfileStore.cpp
+    src/state/SessionGuard.cpp
+    src/state/Settings.cpp
+    src/ui/CatalogPanel.cpp
+    src/ui/ChainPanel.cpp
+    src/ui/DevicePanels.cpp
+    src/ui/DropDown.cpp
+    src/ui/EditorWindow.cpp
+    src/ui/FoldersSheet.cpp
+    src/ui/HeaderBar.cpp
+    src/ui/ImportSheet.cpp
+    src/ui/MainView.cpp
+    src/ui/Workspace.cpp
+    src/ui/MainWindow.cpp
+    src/ui/Menus.cpp
+    src/ui/SettingsSheet.cpp
+    src/ui/Sheet.cpp
+    src/ui/SmallSheets.cpp
+    src/ui/StatusBar.cpp
+    src/ui/Theme.cpp
+    src/ui/TrayIcon.cpp
+    src/ui/Widgets.cpp)
+
+target_include_directories(vstc_core
+    PUBLIC src
+    INTERFACE $<TARGET_PROPERTY:vstc_core,INCLUDE_DIRECTORIES>)
+
+target_include_directories(vstc_core SYSTEM PRIVATE third_party/fst)
+
+target_compile_definitions(vstc_core
+    PUBLIC
+        JUCE_PLUGINHOST_VST=1
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_REPORT_APP_USAGE=0
+        JUCE_STANDALONE_APPLICATION=1
+        JUCE_STRICT_REFCOUNTEDPOINTER=1
+        NOMINMAX=1
+        WIN32_LEAN_AND_MEAN=1
+        VSTC_VERSION="${PROJECT_VERSION}"
+    INTERFACE $<TARGET_PROPERTY:vstc_core,COMPILE_DEFINITIONS>)
+
+target_link_libraries(vstc_core
+    PRIVATE
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+    PUBLIC
+        juce::juce_recommended_config_flags
+        avrt
+        ole32
+        propsys)
+
+vstc_enable_warnings(vstc_core)
+
+juce_add_gui_app(VSTConnector
+    PRODUCT_NAME "VST Connector"
+    COMPANY_NAME "VST Connector"
+    BUNDLE_ID "org.vstconnector.app"
+    VERSION ${PROJECT_VERSION})
+
+target_sources(VSTConnector PRIVATE src/Main.cpp resources/Icons.rc)
+target_include_directories(VSTConnector PRIVATE resources)
+target_link_libraries(VSTConnector PRIVATE vstc_core juce::juce_recommended_lto_flags)
+vstc_enable_warnings(VSTConnector)
+
+if(VSTC_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(VSTC_BUILD_BENCH)
+    add_subdirectory(bench)
+endif()
+
+# Package only the app component, excluding JUCE development files.
+install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
+install(FILES README.md README.ru.md LICENSE DESTINATION . COMPONENT app)
+install(FILES docs/ARCHITECTURE.md docs/TESTING.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
+foreach(lang IN ITEMS en ru)
+    install(FILES docs/screenshots/main-${lang}.png docs/screenshots/folders-${lang}.png
+                  docs/screenshots/import-${lang}.png docs/screenshots/settings-${lang}.png
+            DESTINATION docs/screenshots COMPONENT app)
+endforeach()
+install(FILES third_party/fst/LICENSE DESTINATION licenses RENAME FST.txt COMPONENT app)
+
+set(juce_modules "${juce_SOURCE_DIR}/modules")
+set(juce_formats "${juce_modules}/juce_audio_processors_headless/format_types")
+install(FILES "${juce_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME JUCE.md COMPONENT app)
+install(FILES "${juce_formats}/VST3_SDK/LICENSE.txt" DESTINATION licenses RENAME VST3-SDK.txt COMPONENT app)
+install(FILES "${juce_formats}/LV2_SDK/lv2/COPYING" DESTINATION licenses RENAME LV2.txt COMPONENT app)
+install(FILES "${juce_modules}/juce_graphics/fonts/harfbuzz/COPYING" DESTINATION licenses RENAME HarfBuzz.txt COMPONENT app)
+install(FILES "${juce_modules}/juce_graphics/unicode/sheenbidi/LICENSE" DESTINATION licenses RENAME SheenBidi.txt COMPONENT app)
+install(FILES "${juce_modules}/juce_graphics/image_formats/pnglib/LICENSE" DESTINATION licenses RENAME libpng.txt COMPONENT app)
+install(FILES "${juce_modules}/juce_graphics/image_formats/jpglib/README" DESTINATION licenses RENAME jpeglib.txt COMPONENT app)
+install(FILES "${juce_modules}/juce_core/zip/zlib/README" DESTINATION licenses RENAME zlib.txt COMPONENT app)
+
+set(CPACK_GENERATOR ZIP)
+set(CPACK_PACKAGE_FILE_NAME "VST-Connector-${PROJECT_VERSION}-x64")
+set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};VSTConnector;app;/")
+include(CPack)

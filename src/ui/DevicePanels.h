@@ -1,0 +1,64 @@
+#pragma once
+
+#include "app/AppController.h"
+#include "ui/DropDown.h"
+#include "ui/Widgets.h"
+
+/** A list of audio devices that keeps showing the chosen one while it is disconnected. */
+class DeviceBox final : public DropDown
+{
+public:
+    /** Called when the user picks a device. */
+    std::function<void (const Endpoint&)> onChoose;
+
+    void show (const std::vector<Endpoint>& devices, const DeviceChoice& chosen);
+
+private:
+    std::vector<Endpoint> shownDevices;
+    juce::String shownLabels;
+};
+
+/** Input, output, buffer, start and mute. */
+class AudioPanel final : public GroupPanel
+{
+public:
+    explicit AudioPanel (AppController& controller);
+
+    void refresh();
+    void updateMeters (AudioEngine::Peaks peaks, double seconds);
+    void resized() override;
+
+    static constexpr int height = 382;
+
+private:
+    void refreshBufferSizes();
+
+    AppController& controller;
+    TextLabel inputLabel { theme::secondaryText }, outputLabel { theme::secondaryText }, rateLabel { theme::secondaryText },
+        bufferLabel { theme::secondaryText };
+    DeviceBox inputBox, outputBox;
+    DropDown rateBox, bufferBox;
+    std::vector<int> bufferSizes;
+    LevelMeter inputMeter, outputMeter;
+    PushButton startButton;
+    PushButton muteButton { theme::Icon::microphoneOff };
+};
+
+/** Listening to the processed voice on a second device. */
+class MonitorPanel final : public GroupPanel
+{
+public:
+    explicit MonitorPanel (AppController& controller);
+
+    void refresh();
+    void resized() override;
+
+    static constexpr int height = 163;
+
+private:
+    AppController& controller;
+    DeviceBox deviceBox;
+    juce::Slider levelSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    TextLabel levelLabel { theme::secondaryText, juce::Justification::centredRight };
+    PushButton listenButton { theme::Icon::headphones };
+};

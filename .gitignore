@@ -1,0 +1,28 @@
+/build/
+/dist/
+/.vs/
+/.vscode/
+/CMakeUserPresets.json
+/CMakeSettings.json
+
+# Never commit personal data or third-party binaries.
+*.dll
+*.exe
+*.vst3
+*.pdb
+*.dmp
+*.log
+*.wav
+*.settings
+*.vcprofile
+
+# Pictures of the interface may show private device names.
+*.png
+!/docs/screenshots/main-en.png
+!/docs/screenshots/main-ru.png
+!/docs/screenshots/folders-en.png
+!/docs/screenshots/folders-ru.png
+!/docs/screenshots/import-en.png
+!/docs/screenshots/import-ru.png
+!/docs/screenshots/settings-en.png
+!/docs/screenshots/settings-ru.png

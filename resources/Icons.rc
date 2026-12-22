@@ -1,0 +1,6 @@
+// JUCE requests icon groups 0 and 1 for the large and small window icons.
+IDI_ICON1    ICON "VSTConnector.ico"
+IDI_ICON2    ICON "VSTConnector.ico"
+TRAY_STOPPED ICON "Stopped.ico"
+TRAY_WARNING ICON "Warning.ico"
+TRAY_ERROR   ICON "Error.ico"

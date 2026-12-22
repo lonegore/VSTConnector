@@ -1,0 +1,134 @@
+#include "ui/StatusBar.h"
+
+#include "app/Strings.h"
+
+namespace
+{
+
+/** Plain text that acts as a button. */
+class LanguageLook final : public juce::LookAndFeel_V4
+{
+    void drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour&, bool, bool) override
+    {
+        if (button.hasKeyboardFocus (false))
+        {
+            g.setColour (theme::accent);
+            g.drawRect (button.getLocalBounds());
+        }
+    }
+
+    void drawButtonText (juce::Graphics& g, juce::TextButton& button, bool isOver, bool) override
+    {
+        g.setFont (theme::font (13.0f));
+        g.setColour (button.getToggleState() || isOver ? theme::text : theme::disabledText.brighter (0.2f));
+        g.drawText (button.getButtonText(), button.getLocalBounds(), juce::Justification::centred, false);
+    }
+};
+
+LanguageLook& languageLook()
+{
+    static LanguageLook look;
+    return look;
+}
+
+} // namespace
+
+StatusBar::StatusBar (AppController& appController) : controller (appController)
+{
+    for (auto* button : { &russianButton, &englishButton })
+    {
+        addAndMakeVisible (button);
+        button->setMouseClickGrabsKeyboardFocus (false);
+        button->setLookAndFeel (&languageLook());
+    }
+
+    russianButton.setButtonText ("RU");
+    russianButton.setTitle (juce::String::fromUTF8 ("Русский"));
+    russianButton.onClick = [this] { controller.setLanguage (Language::russian); };
+    englishButton.setButtonText ("EN");
+    englishButton.setTitle ("English");
+    englishButton.onClick = [this] { controller.setLanguage (Language::english); };
+    setWantsKeyboardFocus (false);
+}
+
+void StatusBar::refresh()
+{
+    const auto& route = controller.audioState().route();
+    const auto isRunning = controller.audioState().isRunning();
+    const auto rate = isRunning ? controller.audioEngine().sampleRateHz() : route.input.sampleRateHz;
+    const auto frames = isRunning ? controller.audioEngine().blockFrames() : controller.appSettings().bufferFrames;
+    const auto dash = juce::String::charToString (0x2014);
+    const auto milliseconds = [&dash, rate] (int count)
+    { return rate > 0.0 ? tr (Text::milliseconds, { formatNumber (1000.0 * count / rate, 1) }) : dash; };
+    const auto dropouts = isRunning ? controller.counters().dropouts : 0;
+
+    std::vector<Item> next {
+        { {}, "WASAPI Shared" },
+        { {}, rate > 0.0 ? formatRate (rate) : dash },
+        { tr (Text::buffer), milliseconds (frames) },
+        { tr (Text::pluginLatency), milliseconds (controller.chain().latencySamples()) },
+        { tr (Text::dropouts), juce::String (dropouts), dropouts > 0 },
+    };
+
+    if (next != items)
+    {
+        items = std::move (next);
+        repaint();
+    }
+
+    setTooltip (tr (Text::audioDetails));
+    russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
+    englishButton.setToggleState (currentLanguage() == Language::english, juce::dontSendNotification);
+}
+
+void StatusBar::resized()
+{
+    auto area = getLocalBounds().withTrimmedRight (8);
+    englishButton.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 24));
+    area.removeFromRight (10);
+    russianButton.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 24));
+}
+
+void StatusBar::paint (juce::Graphics& g)
+{
+    const auto font = theme::font (13.0f);
+    g.setFont (font);
+    auto x = 15;
+    const auto write = [this, &g, &font, &x] (const juce::String& text, juce::Colour colour)
+    {
+        const auto width = juce::GlyphArrangement::getStringWidthInt (font, text) + 2;
+        g.setColour (colour);
+        g.drawText (text, x, 0, width, getHeight(), juce::Justification::centredLeft, false);
+        x += width;
+    };
+
+    for (size_t index = 0; index < items.size(); ++index)
+    {
+        const auto& item = items[index];
+
+        if (index > 0)
+        {
+            g.setColour (theme::border);
+            g.fillRect (x + 14, getHeight() / 2 - 7, 1, 14);
+            x += 29;
+        }
+
+        if (item.label.isNotEmpty())
+        {
+            write (item.label, theme::secondaryText);
+            x += 12;
+        }
+
+        write (item.value, item.isWarning ? theme::warning : index == 1 ? theme::secondaryText : theme::text);
+    }
+
+    itemsRight = x;
+    g.setColour (theme::disabledText);
+    g.drawText ("/", russianButton.getRight(), 0, englishButton.getX() - russianButton.getRight(), getHeight(), juce::Justification::centred, false);
+}
+
+void StatusBar::mouseUp (const juce::MouseEvent& event)
+{
+    if (event.x < itemsRight && getLocalBounds().contains (event.getPosition()))
+        onDetails();
+}

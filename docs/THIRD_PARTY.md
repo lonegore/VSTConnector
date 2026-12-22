@@ -1,0 +1,28 @@
+# Third-party components
+
+VST Connector is distributed under AGPL-3.0-only. It uses:
+
+| Component | Version | Licence | Use |
+|---|---|---|---|
+| [JUCE](https://github.com/juce-framework/JUCE) | 8.0.18-security, commit `e929d107f59a7d14d826236bbe66fcc4ee46fdc8` | AGPL-3.0 (alternatively commercial) | Framework; downloaded and verified by CMake |
+| [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | 3.8.0, included in JUCE | MIT | VST3 hosting |
+| [FST](https://git.iem.at/zmoelnig/FST) | 0.177.0, commit `30f49e6fe97cb822eaadcc6e1ae9941d004bff54`, modified | GPL-3.0-or-later | VST2 interface; changes documented in the source tree at `third_party/fst/VSTCONNECTOR-CHANGES.md` |
+
+Code inside the JUCE modules that is compiled into the program:
+
+| Component | Licence |
+|---|---|
+| HarfBuzz | Old MIT |
+| SheenBidi | Apache-2.0 |
+| libpng, zlib | zlib/libpng |
+| jpeglib | Independent JPEG Group |
+| LV2 headers | ISC |
+
+"This software is based in part on the work of the Independent JPEG Group."
+
+GPL-3.0-or-later code may be combined with AGPL-3.0 code under section 13 of both licences. The
+portable archive contains the full licence texts in `licenses`. FST documents that it was written
+without the Steinberg SDK; no Steinberg VST2 file is used, included or needed.
+
+Everything else, including icons, was made for this project. The interface uses fonts installed with
+Windows and includes none. Plugins and virtual cables are not distributed.

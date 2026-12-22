@@ -1,0 +1,87 @@
+#pragma once
+
+#include "state/Language.h"
+
+#include <juce_core/juce_core.h>
+
+#include <initializer_list>
+
+/** Every text the user can read. The translations are in Strings.cpp; a missing one does not compile. */
+enum class Text
+{
+    // Status
+    stopped, running, muted, waitingForDevice, error, loadingEffect,
+    // Header
+    profile, profilesButton, settings, noProfile, unsavedChanges,
+    // Devices
+    audioDevices, input, output, sampleRate, bufferSize, samplesAndMs, start, stop, mute, unmute, chooseDevice,
+    deviceMissing, clipping, rateUnknown, openSoundSettings, hertz,
+    // Monitoring
+    monitoring, listen, stopListening, monitorLevel, monitorHint,
+    // Chain
+    effectChain, activeCount, bypassAll, bypassed, notLoaded, open, bypass, moveUp, moveDown, removeEffect,
+    enableEffect, emptyChain, dragHint, chainOutput, effectMenu, dragHandle, reload,
+    // Catalogue
+    plugins, searchHint, unknownVendor, addEffect, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,
+    // Status bar
+    buffer, pluginLatency, dropouts, milliseconds, audioDetails, noError,
+    // Tray
+    showWindow, activeEffects, availablePlugins, exitProgram, trayHintTitle, trayHint, noTrayIcon,
+    // Profiles
+    newProfile, profileSaved, saveProfileAs, renameProfile, deleteProfile, importLightHost, profileName, defaultProfileName,
+    deleteProfileQuestion, create, save, rename, remove, close, ok, yes, no,
+    // Settings dialog
+    settingsTitle, settingsStartup, settingsAudio, settingsInterface, settingsAbout, startWithWindows, startMinimised, startProcessing,
+    startWithWindowsHint, startMinimisedHint, startProcessingHint, startDisabledInWindows, language, deviceType,
+    inputChannels, outputChannels, channelBoth, openLogFolder, author, projectOnGitHub, aboutText,
+    // Folders dialog
+    foldersTitle, foldersWarning, addFolder, removeFolder, restoreFolders, chooseFolder, folderIsDrive, scanReport,
+    fullScan, reportEmpty, retryFile, scanCrashed, scanTimedOut, scanInvalid, scanNotPlugin, scanWrongCpu,
+    // Import
+    importTitle, importIntro, importChooseFile, importPreview, importCreate, importProfileName, columnEffect,
+    columnFormat, columnBypass, columnVersion, columnState, statePresent, stateAbsent, stateDamaged, matchFound,
+    matchOtherVersion, matchAmbiguous, matchMissing, importConfirmed, importTransferred, importOrderMissing,
+    importKeyConflict, importFileChanging, importNotSettings, importTooLarge, importNoEffects, importChoose,
+    importKeepMissing, importDone, importNeedsCatalog,
+    // Safe start
+    safeStartTitle, safeStartText, safeStartTextEffect, safeStartWithout, safeStartDisable, safeStartNormal,
+    safeStartNotice, retryEffect,
+    // Questions and problems
+    incompleteChainTitle, incompleteChainText, startAnyway, chooseInputFirst, chooseOutputFirst, chooseMonitorFirst,
+    sameAsOutput, startFirst, rateMismatch, bufferUnsupported, bufferHint, previousKept, deviceGone, deviceReturned, monitorGone,
+    pluginStuck, pluginLoadFailed, pluginNotVoice, pluginFileMissing, pluginRefused, effectsNotLoaded, pluginNotScanned, waitExpired, startNotConfirmed, startIncomplete,
+    startAfterCrash, saveFailed, profileDamaged, profileFromBackup, profileTooNew, settingsFromBackup, settingsReset,
+    profileMissing, startupFailed, dismiss,
+    // Windows audio errors
+    audioOpen, audioStart, audioStoppedByItself, reasonInvalidated, reasonInUse, reasonFormat, reasonPeriod, reasonLocked,
+    reasonService, reasonCreate, reasonDenied, reasonNotFound, reasonOther,
+    // Audio details
+    detailsMode, detailsRequested, detailsInputPeriod, detailsOutputPeriod, detailsBlock, detailsLoad, detailsDrift,
+    detailsPath, detailsInvalid, detailsMonitorDropouts,
+    detailsModeHint, detailsRequestedHint, detailsInputPeriodHint, detailsOutputPeriodHint, detailsBlockHint, detailsPathHint,
+    detailsLoadHint, detailsDriftHint, dropoutsHint, detailsMonitorDropoutsHint, detailsInvalidHint, detailsPointHere,
+    // Panels
+    restorePanels,
+    // Files
+    fileWriteFailed, fileVerifyFailed,
+
+    count
+};
+
+/** The language of everything created from now on. Set by the AppController. */
+void setCurrentLanguage (Language language) noexcept;
+Language currentLanguage() noexcept;
+
+juce::String tr (Text text);
+
+/** Replaces %1, %2 ... by the arguments. */
+juce::String tr (Text text, std::initializer_list<juce::String> arguments);
+
+/** A number with the decimal separator of the current language. */
+juce::String formatNumber (double value, int decimals);
+
+/** "480 samples (10.0 ms)" */
+juce::String formatBuffer (int frames, double sampleRateHz);
+
+/** "48 000 Hz" */
+juce::String formatRate (double sampleRateHz);

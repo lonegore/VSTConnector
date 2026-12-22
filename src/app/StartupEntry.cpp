@@ -1,0 +1,135 @@
+#include "app/StartupEntry.h"
+
+#include "app/Strings.h"
+
+#include <windows.h>
+
+#include <shlobj.h>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
+
+namespace
+{
+
+constexpr int maxPathLength = 32768;
+
+struct Shortcut
+{
+    juce::File target;
+    juce::String arguments;
+};
+
+juce::Result failure (HRESULT code)
+{
+    const auto text = tr (Text::reasonOther, { "0x" + juce::String::toHexString (static_cast<int> (code)) });
+    return juce::Result::fail (tr (Text::startupFailed, { text }));
+}
+
+HRESULT readShortcut (const juce::File& file, Shortcut& result)
+{
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> storage;
+    juce::HeapBlock<wchar_t> text (maxPathLength, true);
+
+    if (const auto code = CoCreateInstance (CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&link)); FAILED (code))
+        return code;
+
+    if (const auto code = link.As (&storage); FAILED (code))
+        return code;
+
+    if (const auto code = storage->Load (file.getFullPathName().toWideCharPointer(), STGM_READ); FAILED (code))
+        return code;
+
+    if (const auto code = link->GetPath (text, MAX_PATH, nullptr, 0); FAILED (code))
+        return code;
+
+    if (juce::File::isAbsolutePath (juce::String (text.get())))
+        result.target = juce::File (juce::String (text.get()));
+
+    if (const auto code = link->GetArguments (text, maxPathLength); FAILED (code))
+        return code;
+
+    result.arguments = juce::String (text.get()).trim();
+    return S_OK;
+}
+
+HRESULT writeShortcut (const juce::File& file, const juce::File& target, const juce::String& arguments)
+{
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> storage;
+
+    if (const auto code = CoCreateInstance (CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&link)); FAILED (code))
+        return code;
+
+    if (const auto code = link->SetPath (target.getFullPathName().toWideCharPointer()); FAILED (code))
+        return code;
+
+    link->SetArguments (arguments.toWideCharPointer());
+    link->SetWorkingDirectory (target.getParentDirectory().getFullPathName().toWideCharPointer());
+
+    if (const auto code = link.As (&storage); FAILED (code))
+        return code;
+
+    return storage->Save (file.getFullPathName().toWideCharPointer(), TRUE);
+}
+
+} // namespace
+
+StartupEntry::StartupEntry (juce::File startupFolder, juce::File program)
+    : shortcut (startupFolder.getChildFile ("VST Connector.lnk")), executable (std::move (program))
+{
+}
+
+juce::File StartupEntry::userStartupFolder()
+{
+    PWSTR path = nullptr;
+    const auto found = SUCCEEDED (SHGetKnownFolderPath (FOLDERID_Startup, 0, nullptr, &path));
+    const auto folder = found ? juce::File (juce::String (path)) : juce::File();
+    CoTaskMemFree (path);
+    return folder;
+}
+
+bool StartupEntry::ownsShortcut() const
+{
+    Shortcut found;
+    return shortcut.existsAsFile() && SUCCEEDED (readShortcut (shortcut, found)) && found.arguments == argument
+        && found.target.getFileName().equalsIgnoreCase (executable.getFileName());
+}
+
+bool StartupEntry::isEnabled() const
+{
+    Shortcut found;
+    return ownsShortcut() && SUCCEEDED (readShortcut (shortcut, found)) && found.target == executable;
+}
+
+bool StartupEntry::isDisabledByWindows() const
+{
+    // The Task Manager keeps its own switch: 12 bytes, the lowest bit of the first one means "off".
+    BYTE data[12] {};
+    DWORD bytes = sizeof (data);
+    const auto result = RegGetValueW (HKEY_CURRENT_USER,
+                                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder",
+                                      shortcut.getFileName().toWideCharPointer(), RRF_RT_REG_BINARY, nullptr, data, &bytes);
+    return result == ERROR_SUCCESS && bytes > 0 && (data[0] & 1) != 0 && shortcut.getParentDirectory() == userStartupFolder();
+}
+
+juce::Result StartupEntry::setEnabled (bool shouldBeEnabled)
+{
+    // A file with our name that is not ours stays as it is.
+    if (shortcut.exists() && ! ownsShortcut())
+        return shouldBeEnabled ? juce::Result::fail (tr (Text::startupFailed, { shortcut.getFullPathName() })) : juce::Result::ok();
+
+    if (shouldBeEnabled)
+    {
+        if (const auto code = writeShortcut (shortcut, executable, argument); FAILED (code))
+            return failure (code);
+    }
+    else if (shortcut.exists() && DeleteFileW (shortcut.getFullPathName().toWideCharPointer()) == 0)
+    {
+        return failure (HRESULT_FROM_WIN32 (GetLastError()));
+    }
+
+    return isEnabled() == shouldBeEnabled ? juce::Result::ok()
+                                          : juce::Result::fail (tr (Text::startupFailed, { shortcut.getFullPathName() }));
+}

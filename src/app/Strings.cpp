@@ -1,0 +1,407 @@
+#include "app/Strings.h"
+
+#include <array>
+#include <atomic>
+
+namespace
+{
+
+struct Entry
+{
+    Text id;
+    const char* russian;
+    const char* english;
+};
+
+constexpr std::array table {
+    Entry { Text::stopped, "Остановлен", "Stopped" },
+    Entry { Text::running, "Работает", "Running" },
+    Entry { Text::muted, "Заглушён", "Muted" },
+    Entry { Text::waitingForDevice, "Ожидание устройства", "Waiting for device" },
+    Entry { Text::error, "Ошибка", "Error" },
+    Entry { Text::loadingEffect, "Загрузка: %1", "Loading: %1" },
+
+    Entry { Text::profile, "Профиль", "Profile" },
+    Entry { Text::profilesButton, "Профили…", "Profiles…" },
+    Entry { Text::settings, "Настройки", "Settings" },
+    Entry { Text::noProfile, "Нет профиля", "No profile" },
+    Entry { Text::unsavedChanges, "Есть несохранённые изменения. Они сохранятся сами в паузе речи или сразу по Ctrl+S.",
+            "There are unsaved changes. They are saved during a pause in speech, or at once with Ctrl+S." },
+
+    Entry { Text::audioDevices, "Аудиоустройства", "Audio devices" },
+    Entry { Text::input, "Вход", "Input" },
+    Entry { Text::output, "Выход", "Output" },
+    Entry { Text::sampleRate, "Частота дискретизации", "Sample rate" },
+    Entry { Text::bufferSize, "Размер буфера", "Buffer size" },
+    Entry { Text::samplesAndMs, "%1 сэмплов (%2 мс)", "%1 samples (%2 ms)" },
+    Entry { Text::start, "Запустить", "Start" },
+    Entry { Text::stop, "Остановить", "Stop" },
+    Entry { Text::mute, "Заглушить", "Mute" },
+    Entry { Text::unmute, "Вернуть звук", "Unmute" },
+    Entry { Text::chooseDevice, "Выберите устройство", "Choose a device" },
+    Entry { Text::deviceMissing, "%1 (отключено)", "%1 (disconnected)" },
+    Entry { Text::clipping, "Перегрузка. Щёлкните, чтобы сбросить.", "Clipping. Click to reset." },
+    Entry { Text::rateUnknown, "Частота задаётся в параметрах звука Windows", "The rate is set in the Windows sound settings" },
+    Entry { Text::openSoundSettings, "Параметры звука Windows…", "Windows sound settings…" },
+    Entry { Text::hertz, "%1 Гц", "%1 Hz" },
+
+    Entry { Text::monitoring, "Мониторинг", "Monitoring" },
+    Entry { Text::listen, "Прослушать", "Listen" },
+    Entry { Text::stopListening, "Не слушать", "Stop listening" },
+    Entry { Text::monitorLevel, "Громкость в наушниках", "Headphone level" },
+    Entry { Text::monitorHint,
+            "Используйте наушники: колонки создадут петлю. Если у микрофона включён аппаратный мониторинг, голос будет слышен дважды.",
+            "Use headphones: speakers cause feedback. With hardware monitoring on the microphone you will hear your voice twice." },
+
+    Entry { Text::effectChain, "Цепочка эффектов", "Effect chain" },
+    Entry { Text::activeCount, "Активно: %1 из %2", "Active: %1 of %2" },
+    Entry { Text::bypassAll, "Обойти все", "Bypass all" },
+    Entry { Text::bypassed, "Обход", "Bypassed" },
+    Entry { Text::notLoaded, "Не загружен", "Not loaded" },
+    Entry { Text::open, "Открыть", "Edit" },
+    Entry { Text::bypass, "Обход", "Bypass" },
+    Entry { Text::moveUp, "Выше", "Move up" },
+    Entry { Text::moveDown, "Ниже", "Move down" },
+    Entry { Text::removeEffect, "Удалить", "Remove" },
+    Entry { Text::enableEffect, "Включить %1", "Enable %1" },
+    Entry { Text::emptyChain, "Цепочка пуста. Добавьте эффект кнопкой + справа или перетащите его сюда.",
+            "The chain is empty. Add an effect with + on the right or drag it here." },
+    Entry { Text::dragHint, "Перетащите строку, чтобы изменить порядок", "Drag a row to change the order" },
+    Entry { Text::chainOutput, "Выход", "Output" },
+    Entry { Text::effectMenu, "Действия: %1", "Actions: %1" },
+    Entry { Text::dragHandle, "Перетащить", "Drag" },
+    Entry { Text::reload, "Загрузить снова", "Load again" },
+
+    Entry { Text::plugins, "Плагины", "Plugins" },
+    Entry { Text::searchHint, "Поиск по названию или фирме", "Search by name or maker" },
+    Entry { Text::unknownVendor, "Неизвестный производитель", "Unknown maker" },
+    Entry { Text::addEffect, "Добавить %1", "Add %1" },
+    Entry { Text::folders, "Папки (%1)", "Folders (%1)" },
+    Entry { Text::scan, "Сканировать", "Scan" },
+    Entry { Text::cancel, "Отмена", "Cancel" },
+    Entry { Text::scanProgress, "%1 из %2 · %3", "%1 of %2 · %3" },
+    Entry { Text::emptyCatalog, "Нажмите «Сканировать», чтобы найти установленные плагины.", "Press Scan to find the installed plugins." },
+    Entry { Text::nothingFound, "Ничего не найдено", "Nothing found" },
+
+    Entry { Text::buffer, "Буфер:", "Buffer:" },
+    Entry { Text::pluginLatency, "Задержка плагинов:", "Plugin latency:" },
+    Entry { Text::dropouts, "Пропуски:", "Dropouts:" },
+    Entry { Text::milliseconds, "%1 мс", "%1 ms" },
+    Entry { Text::audioDetails, "Сведения об аудио", "Audio details" },
+    Entry { Text::noError, "Ошибок нет", "No errors" },
+
+    Entry { Text::showWindow, "Открыть окно", "Show window" },
+    Entry { Text::activeEffects, "Активные эффекты", "Active effects" },
+    Entry { Text::availablePlugins, "Доступные плагины", "Available plugins" },
+    Entry { Text::exitProgram, "Выход", "Exit" },
+    Entry { Text::trayHintTitle, "VST Connector продолжает работать", "VST Connector keeps running" },
+    Entry { Text::trayHint, "Окно свёрнуто в трей. Чтобы закрыть программу, выберите «Выход» в меню значка.",
+            "The window is in the tray. To close the program choose Exit in the icon's menu." },
+    Entry { Text::noTrayIcon, "Значок в трее недоступен, поэтому окно осталось открытым.",
+            "The tray icon is not available, so the window stays open." },
+
+    Entry { Text::newProfile, "Новый профиль…", "New profile…" },
+    Entry { Text::profileSaved, "Профиль «%1» сохранён.", "The profile \"%1\" is saved." },
+    Entry { Text::saveProfileAs, "Сохранить как…", "Save as…" },
+    Entry { Text::renameProfile, "Переименовать…", "Rename…" },
+    Entry { Text::deleteProfile, "Удалить…", "Delete…" },
+    Entry { Text::importLightHost, "Импорт из Light Host…", "Import from Light Host…" },
+    Entry { Text::profileName, "Название профиля", "Profile name" },
+    Entry { Text::defaultProfileName, "Мой голос", "My voice" },
+    Entry { Text::deleteProfileQuestion, "Удалить профиль «%1»? Файл попадёт в корзину.",
+            "Delete the profile \"%1\"? The file goes to the recycle bin." },
+    Entry { Text::create, "Создать", "Create" },
+    Entry { Text::save, "Сохранить", "Save" },
+    Entry { Text::rename, "Переименовать", "Rename" },
+    Entry { Text::remove, "Удалить", "Delete" },
+    Entry { Text::close, "Закрыть", "Close" },
+    Entry { Text::ok, "ОК", "OK" },
+    Entry { Text::yes, "Да", "Yes" },
+    Entry { Text::no, "Нет", "No" },
+
+    Entry { Text::settingsTitle, "Настройки", "Settings" },
+    Entry { Text::settingsStartup, "Запуск", "Startup" },
+    Entry { Text::settingsAudio, "Аудио", "Audio" },
+    Entry { Text::settingsInterface, "Интерфейс", "Interface" },
+    Entry { Text::settingsAbout, "О программе", "About" },
+    Entry { Text::startWithWindows, "Запускать вместе с Windows", "Start with Windows" },
+    Entry { Text::startMinimised, "Запускать свёрнутым в трей", "Start minimized to tray" },
+    Entry { Text::startProcessing, "Автоматически запускать обработку", "Start audio processing on launch" },
+    Entry { Text::startWithWindowsHint, "При входе в вашу учётную запись", "When you sign in to your account" },
+    Entry { Text::startMinimisedHint, "Только значок возле часов", "Only the icon next to the clock" },
+    Entry { Text::startProcessingHint, "Последний проверенный профиль, когда устройства готовы",
+            "The last confirmed profile, once the devices are ready" },
+    Entry { Text::startDisabledInWindows, "Отключено в Windows. Включите автозапуск в диспетчере задач.",
+            "Disabled in Windows. Enable startup in Task Manager." },
+    Entry { Text::language, "Язык", "Language" },
+    Entry { Text::deviceType, "Режим аудио", "Audio mode" },
+    Entry { Text::inputChannels, "Каналы входа", "Input channels" },
+    Entry { Text::outputChannels, "Каналы выхода", "Output channels" },
+    Entry { Text::channelBoth, "1 + 2", "1 + 2" },
+    Entry { Text::openLogFolder, "Папка с данными и журналом", "Data and log folder" },
+    Entry { Text::author, "Разработчик:", "Developer:" },
+    Entry { Text::projectOnGitHub, "Проект на GitHub", "Project on GitHub" },
+    Entry { Text::aboutText,
+            "Лицензия AGPL-3.0. Использует JUCE, VST 3 SDK и FST.\nVST — товарный знак Steinberg Media Technologies GmbH.",
+            "Licensed under AGPL-3.0. Uses JUCE, the VST 3 SDK and FST.\nVST is a trademark of Steinberg Media Technologies GmbH." },
+
+    Entry { Text::foldersTitle, "Папки плагинов", "Plugin folders" },
+    Entry { Text::foldersWarning, "При сканировании запускается код плагинов. Добавляйте только папки, которым доверяете.",
+            "Scanning runs the plugins' code. Add only folders you trust." },
+    Entry { Text::addFolder, "Добавить…", "Add…" },
+    Entry { Text::removeFolder, "Убрать из списка", "Remove from list" },
+    Entry { Text::restoreFolders, "Вернуть стандартные", "Restore defaults" },
+    Entry { Text::chooseFolder, "Выберите папку с плагинами", "Choose a plugin folder" },
+    Entry { Text::folderIsDrive, "Нельзя сканировать диск целиком. Выберите папку с плагинами.",
+            "A whole drive cannot be scanned. Choose a plugin folder." },
+    Entry { Text::scanReport, "Отчёт о сканировании", "Scan report" },
+    Entry { Text::fullScan, "Проверить всё заново", "Scan everything again" },
+    Entry { Text::reportEmpty, "Проблемных файлов нет.", "No problem files." },
+    Entry { Text::retryFile, "Проверить снова", "Check again" },
+    Entry { Text::scanCrashed, "Плагин аварийно завершил проверку", "The plugin crashed during the check" },
+    Entry { Text::scanTimedOut, "Плагин не ответил вовремя", "The plugin did not respond in time" },
+    Entry { Text::scanInvalid, "Проверка вернула непонятный ответ", "The check returned an invalid answer" },
+    Entry { Text::scanNotPlugin, "В файле нет плагина", "The file contains no plugin" },
+    Entry { Text::scanWrongCpu, "32-битный плагин не поддерживается", "32-bit plugins are not supported" },
+
+    Entry { Text::importTitle, "Импорт из Light Host", "Import from Light Host" },
+    Entry { Text::importIntro, "Файл только читается. Текущий профиль не изменится, звук останется выключенным.",
+            "The file is only read. The current profile does not change and the sound stays off." },
+    Entry { Text::importChooseFile, "Выбрать файл…", "Choose file…" },
+    Entry { Text::importPreview, "Предпросмотр", "Preview" },
+    Entry { Text::importCreate, "Создать новый профиль", "Create new profile" },
+    Entry { Text::importProfileName, "Из Light Host", "From Light Host" },
+    Entry { Text::columnEffect, "Эффект", "Effect" },
+    Entry { Text::columnFormat, "Формат", "Format" },
+    Entry { Text::columnBypass, "Обход", "Bypass" },
+    Entry { Text::columnVersion, "Найден", "Found" },
+    Entry { Text::columnState, "Настройки", "Settings" },
+    Entry { Text::statePresent, "есть", "present" },
+    Entry { Text::stateAbsent, "состояние отсутствует", "no saved state" },
+    Entry { Text::stateDamaged, "ошибка чтения", "read error" },
+    Entry { Text::matchFound, "версия %1", "version %1" },
+    Entry { Text::matchOtherVersion, "другая версия: %1 вместо %2", "different version: %1 instead of %2" },
+    Entry { Text::matchAmbiguous, "несколько вариантов", "several candidates" },
+    Entry { Text::matchMissing, "не найден", "not found" },
+    Entry { Text::importConfirmed, "подтверждено", "confirmed" },
+    Entry { Text::importTransferred, "передано, нужна проверка", "transferred, please check" },
+    Entry { Text::importOrderMissing, "Позиция не указана: эффект помещён в конец.", "No position was stored: placed at the end." },
+    Entry { Text::importKeyConflict, "Несколько экземпляров с одним ключом: настройки могут относиться к другому.",
+            "Several instances share one key: the settings may belong to another one." },
+    Entry { Text::importFileChanging, "Файл меняется во время чтения. Выберите его копию.",
+            "The file keeps changing while it is read. Choose a copy of it." },
+    Entry { Text::importNotSettings, "Это не файл настроек Light Host.", "This is not a Light Host settings file." },
+    Entry { Text::importTooLarge, "Файл слишком велик.", "The file is too large." },
+    Entry { Text::importNoEffects, "В файле нет активных эффектов.", "The file contains no active effects." },
+    Entry { Text::importChoose, "Выбрать…", "Choose…" },
+    Entry { Text::importKeepMissing, "Оставить как есть", "Keep as it is" },
+    Entry { Text::importDone, "Профиль создан. Проверьте настройки эффектов и нажмите «Запустить».",
+            "The profile was created. Check the effects' settings, then press Start." },
+    Entry { Text::importNeedsCatalog, "Сначала выполните сканирование, чтобы сопоставить плагины.",
+            "Scan first, so that the plugins can be matched." },
+
+    Entry { Text::safeStartTitle, "Прошлый запуск прервался", "The previous run was interrupted" },
+    Entry { Text::safeStartText, "Причина неизвестна. Можно запустить программу без загрузки плагинов.",
+            "The cause is unknown. You can start without loading the plugins." },
+    Entry { Text::safeStartTextEffect,
+            "Последним загружался или работал «%1». Это не доказывает, что причина в нём.",
+            "\"%1\" was the last one being loaded or used. That does not prove it is the cause." },
+    Entry { Text::safeStartWithout, "Без плагинов", "Without plugins" },
+    Entry { Text::safeStartDisable, "Отключить этот эффект", "Turn this effect off" },
+    Entry { Text::safeStartNormal, "Загрузить как обычно", "Load as usual" },
+    Entry { Text::safeStartNotice, "Безопасный запуск: плагины не загружены.", "Safe start: the plugins are not loaded." },
+    Entry { Text::retryEffect, "Загрузить плагины", "Load the plugins" },
+
+    Entry { Text::incompleteChainTitle, "Цепочка неполная", "The chain is incomplete" },
+    Entry { Text::incompleteChainText, "Не загружены: %1. Запустить без них?", "Not loaded: %1. Start without them?" },
+    Entry { Text::startAnyway, "Запустить без них", "Start without them" },
+    Entry { Text::chooseInputFirst, "Выберите микрофон.", "Choose a microphone." },
+    Entry { Text::chooseOutputFirst, "Выберите выход.", "Choose an output." },
+    Entry { Text::chooseMonitorFirst, "Выберите наушники.", "Choose headphones." },
+    Entry { Text::sameAsOutput, "Для прослушивания выберите устройство, отличное от основного выхода.",
+            "To listen, choose a device other than the main output." },
+    Entry { Text::startFirst, "Сначала запустите обработку.", "Start the processing first." },
+    Entry { Text::rateMismatch,
+            "Вход работает на %1, выход на %2. Установите одинаковую частоту в параметрах звука Windows.",
+            "The input runs at %1 and the output at %2. Set the same rate in the Windows sound settings." },
+    Entry { Text::bufferUnsupported, "Вход не поддерживает буфер %1 сэмплов.", "The input does not support a buffer of %1 samples." },
+    Entry { Text::bufferHint, "Windows отдаёт звук этого микрофона порциями от %1. Меньший буфер задержку не снижает.",
+            "Windows delivers this microphone in packets of %1 or more. A smaller buffer does not reduce the delay." },
+    Entry { Text::previousKept, "%1 Прежняя настройка восстановлена.", "%1 The previous setting was restored." },
+    Entry { Text::deviceGone, "Устройство отключено: %1. Передача остановлена.", "Device disconnected: %1. Transmission has stopped." },
+    Entry { Text::deviceReturned, "Устройства снова доступны. Нажмите «Запустить».", "The devices are available again. Press Start." },
+    Entry { Text::monitorGone, "Прослушивание отключено: %1", "Listening was turned off: %1" },
+    Entry { Text::pluginStuck, "Плагин не отвечает, ничего не изменено. Если звук не вернётся, выйдите из программы: при следующем запуске плагин можно будет не загружать.",
+            "A plugin does not respond; nothing was changed. If the sound does not return, exit the program: the next start lets you leave the plugin out." },
+    Entry { Text::pluginLoadFailed, "Не удалось загрузить «%1»: %2", "Could not load \"%1\": %2" },
+    Entry { Text::pluginNotVoice, "нет подходящего моно- или стереовхода и выхода", "no compatible mono or stereo input and output" },
+    Entry { Text::pluginFileMissing, "файл плагина не найден", "the plugin file was not found" },
+    Entry { Text::pluginRefused, "плагин не запустился (%1)", "the plugin did not start (%1)" },
+    Entry { Text::effectsNotLoaded, "Не загружены: %1. Причина видна в подсказке строки.", "Not loaded: %1. The tooltip of a row shows why." },
+    Entry { Text::pluginNotScanned, "плагин не найден; установите его и выполните сканирование", "not found; install the plugin and scan" },
+    Entry { Text::waitExpired, "Не дождались устройства: %1. Обработка не запущена.",
+            "The device did not appear: %1. Processing was not started." },
+    Entry { Text::startNotConfirmed, "Автозапуск пропущен: сначала запустите этот профиль и маршрут вручную.",
+            "Automatic start skipped: start this profile and route by hand first." },
+    Entry { Text::startIncomplete, "Автозапуск пропущен: загружены не все эффекты.",
+            "Automatic start skipped: not all effects are loaded." },
+    Entry { Text::startAfterCrash, "Автозапуск пропущен: прошлый запуск прервался.",
+            "Automatic start skipped: the previous run was interrupted." },
+    Entry { Text::saveFailed, "Не удалось сохранить: %1", "Could not save: %1" },
+    Entry { Text::profileDamaged, "Файл профиля повреждён.", "The profile file is damaged." },
+    Entry { Text::profileFromBackup, "Файл профиля повреждён, загружена предыдущая копия.",
+            "The profile file was damaged; the previous copy was loaded." },
+    Entry { Text::profileTooNew, "Профиль создан более новой версией программы.", "The profile was created by a newer version." },
+    Entry { Text::settingsFromBackup, "Файл настроек повреждён, загружена предыдущая копия.",
+            "The settings file was damaged; the previous copy was loaded." },
+    Entry { Text::settingsReset, "Файл настроек повреждён, использованы настройки по умолчанию.",
+            "The settings file was damaged; the defaults are used." },
+    Entry { Text::profileMissing, "Файл профиля не найден.", "The profile file was not found." },
+    Entry { Text::startupFailed, "Не удалось изменить автозагрузку: %1", "Could not change the startup entry: %1" },
+    Entry { Text::dismiss, "Скрыть", "Dismiss" },
+
+    Entry { Text::audioOpen, "Не удалось открыть устройство: %1", "Could not open the device: %1" },
+    Entry { Text::audioStart, "Не удалось запустить поток: %1", "Could not start the stream: %1" },
+    Entry { Text::audioStoppedByItself, "Звук остановился: %1", "The sound has stopped: %1" },
+    Entry { Text::reasonInvalidated, "устройство отключено или его формат изменился", "the device was disconnected or its format changed" },
+    Entry { Text::reasonInUse, "устройство монопольно занято другой программой", "another program uses the device exclusively" },
+    Entry { Text::reasonFormat, "формат не поддерживается", "the format is not supported" },
+    Entry { Text::reasonPeriod, "размер буфера не поддерживается", "the buffer size is not supported" },
+    Entry { Text::reasonLocked, "другая программа зафиксировала размер буфера", "another program has fixed the buffer size" },
+    Entry { Text::reasonService, "служба Windows Audio не запущена", "the Windows Audio service is not running" },
+    Entry { Text::reasonCreate, "Windows не смогла создать поток", "Windows could not create the stream" },
+    Entry { Text::reasonDenied, "нет доступа; проверьте разрешение на микрофон в параметрах Windows",
+            "access denied; check the microphone permission in the Windows settings" },
+    Entry { Text::reasonNotFound, "устройство недоступно", "the device is not available" },
+    Entry { Text::reasonOther, "ошибка Windows %1", "Windows error %1" },
+
+    Entry { Text::detailsMode, "Режим", "Mode" },
+    Entry { Text::detailsRequested, "Запрошенный буфер", "Requested buffer" },
+    Entry { Text::detailsInputPeriod, "Период входа", "Input period" },
+    Entry { Text::detailsOutputPeriod, "Период выхода", "Output period" },
+    Entry { Text::detailsBlock, "Блок для плагинов", "Plugin block" },
+    Entry { Text::detailsLoad, "Загрузка обработки", "Processing load" },
+    Entry { Text::detailsDrift, "Коррекция часов", "Clock correction" },
+    Entry { Text::detailsPath, "Оценка пути до выхода", "Estimated path to the output" },
+    Entry { Text::detailsInvalid, "Заглушено блоков с ошибкой плагина", "Blocks silenced due to a plugin error" },
+    Entry { Text::detailsMonitorDropouts, "Пропуски в наушниках", "Headphone dropouts" },
+    Entry { Text::detailsModeHint,
+            "Способ работы с устройствами. В общем режиме их могут одновременно использовать и другие программы.",
+            "How the devices are used. In shared mode other programs can use them at the same time." },
+    Entry { Text::detailsRequestedHint,
+            "Размер буфера, который вы выбрали, в сэмплах. Windows и устройство могут работать другими порциями.",
+            "The buffer size you have chosen, in samples. Windows and the device may work in different portions." },
+    Entry { Text::detailsInputPeriodHint,
+            "Как часто Windows передаёт программе новую порцию звука с микрофона.",
+            "How often Windows hands over a new portion of sound from the microphone." },
+    Entry { Text::detailsOutputPeriodHint,
+            "Как часто Windows забирает у программы готовый звук для выхода.",
+            "How often Windows takes finished sound for the output." },
+    Entry { Text::detailsBlockHint,
+            "Какими порциями звук проходит через плагины. Плагины обрабатывают порцию целиком.",
+            "The portions in which the sound passes through the plugins." },
+    Entry { Text::detailsPathHint,
+            "Примерная задержка голоса от микрофона до выхода: буферы, устройства и задержка самих плагинов. Чем меньше, тем лучше.",
+            "The approximate delay of your voice from the microphone to the output: buffers, devices and the plugins' own latency. Lower is better." },
+    Entry { Text::detailsLoadHint,
+            "Какую часть отведённого времени в среднем занимает обработка. Чем ближе к 100 %, тем вероятнее прерывания звука.",
+            "The average share of the available time that the processing takes. The closer to 100 %, the more likely are dropouts." },
+    Entry { Text::detailsDriftHint,
+            "Микрофон и выход отсчитывают время чуть по-разному. Программа незаметно выравнивает эту разницу; обычно она меньше 100 миллионных долей (ppm).",
+            "The clocks of the microphone and the output differ slightly. The program evens this out inaudibly; usually it is less than 100 parts per million (ppm)." },
+    Entry { Text::dropoutsHint,
+            "Сколько раз прерывался основной звук. Несколько прерываний не страшны. Если число растёт, увеличьте буфер или отключите тяжёлый плагин.",
+            "How often the main sound was interrupted. A few are harmless. If the number keeps growing, choose a larger buffer or switch off a demanding plugin." },
+    Entry { Text::detailsMonitorDropoutsHint,
+            "То же для прослушивания в наушниках. На звук для собеседников не влияет.",
+            "The same for listening on your headphones. It does not affect what others hear." },
+    Entry { Text::detailsInvalidHint,
+            "Сколько порций звука заглушено, потому что плагин выдал испорченные данные. В норме 0.",
+            "Portions of sound that were silenced because a plugin returned damaged data. Normally 0." },
+    Entry { Text::detailsPointHere, "Наведите указатель на строку, чтобы узнать, что она значит.", "Point at a line to see what it means." },
+
+    Entry { Text::restorePanels, "Вернуть исходное расположение панелей", "Restore the standard panel layout" },
+
+    Entry { Text::fileWriteFailed, "запись в «%1» не удалась (ошибка Windows %2)", "writing \"%1\" failed (Windows error %2)" },
+    Entry { Text::fileVerifyFailed, "проверка записи «%1» не прошла", "verifying \"%1\" failed" },
+};
+
+constexpr bool tableIsCompleteAndSorted()
+{
+    if (table.size() != static_cast<size_t> (Text::count))
+        return false;
+
+    for (size_t i = 0; i < table.size(); ++i)
+        if (table[i].id != static_cast<Text> (i) || table[i].russian[0] == 0 || table[i].english[0] == 0)
+            return false;
+
+    return true;
+}
+
+static_assert (tableIsCompleteAndSorted(), "Every Text needs an entry, in the order of the enumeration.");
+
+std::atomic<Language> activeLanguage { Language::english };
+
+} // namespace
+
+void setCurrentLanguage (Language language) noexcept
+{
+    activeLanguage.store (language);
+}
+
+Language currentLanguage() noexcept
+{
+    return activeLanguage.load();
+}
+
+juce::String tr (Text text)
+{
+    const auto& entry = table[static_cast<size_t> (text)];
+    return juce::String::fromUTF8 (currentLanguage() == Language::russian ? entry.russian : entry.english);
+}
+
+juce::String tr (Text text, std::initializer_list<juce::String> arguments)
+{
+    // One pass over the pattern, so that a "%1" inside an argument stays as it is.
+    const auto pattern = tr (text);
+    juce::String result;
+
+    for (auto position = pattern.getCharPointer(); ! position.isEmpty(); ++position)
+    {
+        if (*position == '%')
+        {
+            auto next = position;
+            ++next;
+            const auto index = static_cast<size_t> (*next - '1');
+
+            if (index < arguments.size())
+            {
+                result << *(arguments.begin() + index);
+                position = next;
+                continue;
+            }
+        }
+
+        result << juce::String::charToString (*position);
+    }
+
+    return result;
+}
+
+juce::String formatNumber (double value, int decimals)
+{
+    const auto text = juce::String (value, decimals);
+    return currentLanguage() == Language::russian ? text.replaceCharacter ('.', ',') : text;
+}
+
+juce::String formatBuffer (int frames, double sampleRateHz)
+{
+    return tr (Text::samplesAndMs, { juce::String (frames), formatNumber (1000.0 * frames / sampleRateHz, 1) });
+}
+
+juce::String formatRate (double sampleRateHz)
+{
+    const auto rate = juce::roundToInt (sampleRateHz);
+    const auto thinSpace = juce::String::charToString (0x2009);
+    return tr (Text::hertz, { juce::String (rate / 1000) + thinSpace + juce::String (rate % 1000).paddedLeft ('0', 3) });
+}

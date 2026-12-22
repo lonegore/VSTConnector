@@ -1,0 +1,138 @@
+#include "app/AppController.h"
+#include "app/Strings.h"
+#include "plugins/ScanProcess.h"
+#include "ui/MainWindow.h"
+#include "ui/Menus.h"
+#include "ui/TrayIcon.h"
+
+#include <juce_gui_extra/juce_gui_extra.h>
+
+namespace
+{
+
+/** For tests: a separate data and startup folder, and with them a separate single instance. */
+constexpr auto testFolderSwitch = "--test-folder";
+
+juce::File testFolder()
+{
+    const juce::ArgumentList arguments ({}, juce::JUCEApplicationBase::getCommandLineParameterArray());
+    const auto path = arguments.getValueForOption (testFolderSwitch);
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+}
+
+bool isAutostart (const juce::String& commandLine)
+{
+    return juce::StringArray::fromTokens (commandLine, true).contains (StartupEntry::argument);
+}
+
+} // namespace
+
+/** Connects the model with the window and the tray icon. */
+class Application final : public juce::JUCEApplication, private juce::ChangeListener
+{
+    const juce::String getApplicationName() override
+    {
+        const auto folder = testFolder();
+        return folder == juce::File() ? juce::String ("VST Connector") : "VST Connector test " + juce::String::toHexString (folder.hashCode64());
+    }
+
+    const juce::String getApplicationVersion() override { return VSTC_VERSION; }
+    bool moreThanOneInstanceAllowed() override { return false; }
+
+    void initialise (const juce::String&) override
+    {
+        juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+        const auto folder = testFolder();
+        const auto executable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        controller = std::make_unique<AppController> (
+            folder == juce::File() ? AppController::Options { AppPaths::forCurrentUser(), StartupEntry::userStartupFolder(), executable }
+                                   : AppController::Options { { folder.getChildFile ("data") }, folder.getChildFile ("startup"), executable });
+        window = std::make_unique<MainWindow> (*controller);
+        trayIcon = std::make_unique<TrayIcon> (*controller);
+        window->onCloseRequest = [this] { closeToTray(); };
+        trayIcon->onClick = [this] { window->showOnTop(); };
+        trayIcon->makeMenu = [this]
+        { return menus::tray (*controller, window->view(), [this] { window->showOnTop(); }, [this] { quit(); }); };
+
+        trayIcon->onSessionEnd = [this] { systemRequestedQuit(); };
+
+        controller->addChangeListener (this);
+        controller->launch();
+
+        if (! controller->appSettings().startMinimised || ! trayIcon->isAvailable())
+            window->showOnTop();
+    }
+
+    void anotherInstanceStarted (const juce::String& commandLine) override
+    {
+        // Windows may start the program although it already runs; that must not change anything.
+        if (window != nullptr && ! isAutostart (commandLine))
+            window->showOnTop();
+    }
+
+    void closeToTray()
+    {
+        if (! trayIcon->isAvailable())
+        {
+            controller->report (tr (Text::noTrayIcon));
+            return;
+        }
+
+        window->hide();
+
+        if (! controller->appSettings().trayHintShown)
+        {
+            trayIcon->showMessage (tr (Text::trayHintTitle), tr (Text::trayHint));
+            controller->setTrayHintShown();
+        }
+    }
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override
+    {
+        // Without a window the tray is the only place where a message can appear.
+        const auto& notice = controller->notice();
+
+        if (notice.has_value() && notice->serial != lastNotice)
+        {
+            lastNotice = notice->serial;
+
+            if (! window->isShown())
+                trayIcon->showMessage ("VST Connector", notice->text);
+        }
+    }
+
+    void systemRequestedQuit() override { quit(); }
+
+    void shutdown() override
+    {
+        if (controller != nullptr)
+            controller->removeChangeListener (this);
+
+        if (window != nullptr && window->isVisible())
+            window->hide();
+
+        trayIcon.reset();
+        window.reset();
+        controller.reset();
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    }
+
+    theme::LookAndFeel lookAndFeel;
+    std::unique_ptr<AppController> controller;
+    std::unique_ptr<MainWindow> window;
+    std::unique_ptr<TrayIcon> trayIcon;
+    int lastNotice = 0;
+};
+
+JUCE_CREATE_APPLICATION_DEFINE (Application)
+
+JUCE_MAIN_FUNCTION
+{
+    // Scanning must not depend on the application object or its single-instance check.
+    if (const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+        arguments[0] == scanprocess::commandLineSwitch)
+        return scanprocess::runChild (arguments);
+
+    juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;
+    return juce::JUCEApplicationBase::main();
+}
