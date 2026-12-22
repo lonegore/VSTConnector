@@ -27,6 +27,14 @@ struct Child
     Handle job;
     Handle process;
     Handle answer;
+
+    void stop() const
+    {
+        // Job termination is asynchronous. Let the worker exit before reporting completion.
+        if (! TerminateJobObject (job.get(), 1))
+            TerminateProcess (process.get(), 1);
+        WaitForSingleObject (process.get(), 1000);
+    }
 };
 
 /** Starts the child with nothing inherited except the write end of the pipe. */
@@ -70,7 +78,8 @@ std::optional<Child> launch (const juce::File& executable, const PluginCandidate
     child.job.reset (CreateJobObjectW (nullptr, nullptr));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject (child.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof (limits));
+    if (! child.job || ! SetInformationJobObject (child.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof (limits)))
+        return {};
 
     PROCESS_INFORMATION process {};
     constexpr DWORD flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT;
@@ -81,8 +90,12 @@ std::optional<Child> launch (const juce::File& executable, const PluginCandidate
 
     child.process.reset (process.hProcess);
     const Handle mainThread (process.hThread);
-    AssignProcessToJobObject (child.job.get(), process.hProcess);
-    ResumeThread (process.hThread);
+    if (! AssignProcessToJobObject (child.job.get(), process.hProcess) || ResumeThread (process.hThread) == static_cast<DWORD> (-1))
+    {
+        TerminateProcess (process.hProcess, 1);
+        WaitForSingleObject (process.hProcess, 1000);
+        return {};
+    }
     return child;
 }
 
@@ -159,6 +172,7 @@ ScannedModule scanprocess::check (const juce::File& executable, const PluginCand
 
         if (! readAvailable (child->answer.get(), answer))
         {
+            child->stop();
             result.outcome = ScanOutcome::invalidAnswer;
             return result;
         }
@@ -168,8 +182,9 @@ ScannedModule scanprocess::check (const juce::File& executable, const PluginCand
 
         if (shouldCancel() || GetTickCount64() > deadline)
         {
+            child->stop();
             result.outcome = ScanOutcome::timedOut;
-            return result; // closing the job ends the child
+            return result;
         }
     }
 
