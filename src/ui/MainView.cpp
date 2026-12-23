@@ -379,11 +379,14 @@ juce::PopupMenu MainView::profileCommands()
         openSheet (std::make_unique<QuestionSheet> (Text::deleteProfile, question, Text::remove,
             [this, profile] { controller.deleteProfile (profile.id); }));
     });
+    if (asioTab.getToggleState())
+        return menu;
+
     menu.addSeparator();
-    menu.addItem (tr (Text::importLightHost), [this]
+    menu.addItem (tr (Text::importLightHost), [this, direct]
     {
-        openSheet (std::make_unique<ImportSheet> (controller, cableTab.getToggleState() ? AppController::ProfileUse::cable
-            : asioTab.getToggleState() ? AppController::ProfileUse::asio : AppController::ProfileUse::library));
+        openSheet (std::make_unique<ImportSheet> (controller, direct ? AppController::ProfileUse::library
+                                                                   : AppController::ProfileUse::cable));
     });
     if (direct)
         menu.addItem (tr (Text::importApo), writable && ! controller.directRoutes().isChangingSetup(), false,

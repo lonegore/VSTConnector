@@ -32,7 +32,7 @@ public:
     bool stop();
     bool isProcessing() const noexcept override { return worker.joinable(); }
 
-    /** Incomplete capture chains stay silent. Playback passes through during initial loading. */
+    /** Pass dry audio during initial loading only. Later chain replacements stay silent. */
     void setHeld (bool shouldBeHeld) noexcept { held = shouldBeHeld; }
     bool isHeld() const noexcept { return held; }
 

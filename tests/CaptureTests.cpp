@@ -4,6 +4,7 @@
 #include "Studio.h"
 #include "TestSupport.h"
 #include "app/BackgroundAudio.h"
+#include "effects/PlainEffect.h"
 #include "ui/DirectPage.h"
 #include "ui/HeaderBar.h"
 #include "ui/MainView.h"
@@ -161,7 +162,7 @@ public:
     /** The loudness of the answer to a steady signal. */
     float send (float level)
     {
-        std::vector<float> samples (format.maxFrames, level);
+        samples.assign (format.maxFrames, level);
         APO_CONNECTION_PROPERTY buffer { reinterpret_cast<UINT_PTR> (samples.data()), format.maxFrames, BUFFER_VALID, 0 };
         bridge->process (buffer, buffer);
         return samples.back();
@@ -177,7 +178,8 @@ public:
     {
         for (int packet = 0; packet < juce::roundToInt (seconds * 100.0); ++packet)
         {
-            if (send (0.25f) != 0.0f)
+            send (0.25f);
+            if (std::any_of (samples.begin(), samples.end(), [] (float sample) { return sample != 0.0f; }))
                 return false;
             if (packet % 20 == 0)
                 test::pumpMessages (5);
@@ -186,6 +188,7 @@ public:
     }
 
     static constexpr apo::BlockFormat format { 480, 1, 48000 };
+    std::vector<float> samples;
     apo::CaptureSession session;
     std::unique_ptr<apo::CaptureBridge> bridge;
 };
@@ -209,7 +212,7 @@ public:
         verifyLostNotes();
         verifyRecovery();
         verifyMove();
-        verifyPlaybackStartup();
+        verifyStreamStartup();
         verifyEndpointRestart();
         verifyAudioRecovery();
         verifyExitDuringSetup();
@@ -558,7 +561,7 @@ private:
         const auto& route = *routes.all().front();
         expectEquals (route.device().label, juce::String ("Test Microphone"));
         Stream stream (prefix, firstMicrophone);
-        expect (stream.gives (0.25f) && route.status() == Status::running);
+        expect (test::pumpUntil ([&] { return stream.send (0.25f) == 0.25f && route.status() == Status::running; }, 5000));
 
         beginTest ("The user hears about a microphone whose settings Windows has reset");
         stream.session.close();
@@ -654,34 +657,64 @@ private:
         expect (setup.change (secondMicrophone, false).kind == Kind::done && registry.content() == before);
     }
 
-    void verifyPlaybackStartup()
+    void verifyStreamStartup()
     {
-        beginTest ("Playback passes through while the message thread is busy loading the first microphone");
+        beginTest ("Playback and unmuted capture pass through while the message thread is loading plugins");
+        struct Gain final : PlainEffect
+        {
+            using PlainEffect::processBlock;
+            void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&) override { audio.applyGain (2.0f); }
+        } gain;
         const auto prefix = "Local\\VstcTest-" + juce::Uuid().toString() + "-";
-        Stream music (prefix, speakers), voice (prefix, firstMicrophone);
-        CaptureHost output (prefix), input (prefix);
-        if (! music.bridge || ! voice.bridge)
+        Stream music (prefix, speakers), voice (prefix, firstMicrophone), mutedVoice (prefix, secondMicrophone);
+        CaptureHost output (prefix), input (prefix), mutedInput (prefix);
+        if (! music.bridge || ! voice.bridge || ! mutedVoice.bridge)
             return expect (false);
         output.setHeld (true);
         input.setHeld (true);
+        expect (input.editChain ([&] (EffectChain& chain) { chain.setEffects ({ &gain }); }));
+        mutedInput.setHeld (true);
+        mutedInput.setMuted (true);
         output.start (speakers);
         input.start (firstMicrophone);
-        // Do not pump messages: neither host can prepare its chain yet.
-        auto heard = false;
+        mutedInput.start (secondMicrophone);
+        // Do not pump messages: the hosts cannot prepare their chains yet.
+        bool heardMusic = false, heardVoice = false;
         const auto deadline = juce::Time::getMillisecondCounter() + 1500;
-        while (juce::Time::getMillisecondCounter() < deadline && ! heard)
+        while (juce::Time::getMillisecondCounter() < deadline && ! (heardMusic && heardVoice && mutedVoice.session.exchange()->muted))
         {
-            heard = music.send (0.25f) == 0.25f;
-            expect (voice.send (0.25f) == 0.0f);
+            heardMusic = music.send (0.25f) == 0.25f;
+            heardVoice = voice.send (0.25f) == 0.25f;
+            expect (mutedVoice.send (0.25f) == 0.0f);
             juce::Thread::sleep (10);
         }
-        expect (heard && output.link() == CaptureHost::Link::connected && output.processedPackets() == 0);
-        expect (music.gives (0.25f) && voice.isSilentFor (1.2));
+        expect (heardMusic && output.link() == CaptureHost::Link::connected && output.processedPackets() == 0);
+        expect (heardVoice && input.link() == CaptureHost::Link::connected && input.processedPackets() == 0);
+        expect (mutedVoice.session.exchange()->muted && mutedVoice.isSilentFor (1.2));
         output.setHeld (false);
         expect (test::pumpUntil ([&] { return music.send (0.25f) == 0.25f && output.processedPackets() > 2; }, 2000));
-        expect (voice.isSilentFor (1.2) && input.processedPackets() == 0);
-        input.setHeld (false);
+        expect (voice.gives (0.25f) && input.processedPackets() == 0 && input.packetFrames() == 0);
+        input.setMuted (true);
+        expect (voice.gives (0.0f) && voice.isSilentFor (1.2));
+        input.setMuted (false);
         expect (voice.gives (0.25f));
+        // Wait for each reply so a late test callback cannot skip the one crossfade packet.
+        const auto answered = [&] { return voice.session.exchange()->state.load() == apo::Exchange::State::output; };
+        expect (test::pumpUntil (answered, 2000));
+        input.setHeld (false);
+        voice.send (0.25f);
+        expect (test::pumpUntil (answered, 2000));
+        expect (voice.send (0.25f) == 0.5f, "the first processed packet reaches full gain");
+        expectWithinAbsoluteError (voice.samples.front(), 0.25f, 0.002f);
+        expectWithinAbsoluteError (voice.samples[119], 0.375f, 0.0001f);
+        expect (voice.gives (0.5f) && input.processedPackets() > 0);
+        mutedInput.setHeld (false);
+        expect (test::pumpUntil ([&] { return mutedVoice.send (0.25f) == 0.0f && mutedInput.processedPackets() > 2; }, 2000));
+        expect (mutedVoice.isSilentFor (1.2));
+
+        beginTest ("Replacing an already running chain does not expose the dry microphone");
+        input.setHeld (true);
+        expect (voice.gives (0.0f) && voice.isSilentFor (1.2));
     }
 
     void verifyEndpointRestart()

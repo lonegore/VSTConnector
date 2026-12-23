@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.0/VST-Connector-0.4.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.1/VST-Connector-0.4.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -156,8 +156,9 @@ This choice survives a restart and stays independent for each device, even with 
 To move an installed APO, turn off **⏻** in its row, select a free device of the same kind and confirm
 **Move APO**. The chain keeps its settings and stays off. Both devices may briefly disconnect.
 
-While plugins load at startup, each output plays without effects until its own chain is ready.
-Volume can change when effects take over. Microphones with processing enabled wait in silence.
+While plugins load at startup, each APO input and output passes audio without effects until its own chain is ready.
+Apps can hear your voice and background noise before noise suppression starts. **Mute** still works.
+Each device fades into processing over 5 ms. Volume can change as effects take over.
 
 **Stop** next to **Mute** pauses effects on all APO devices until **Start** or a full exit.
 **Start** respects each device's switch and plugin bypass settings. Mute still works when stopped.

@@ -160,8 +160,7 @@ void ImportSheet::createProfile()
 
     const auto name = nameEditor.getText().trim();
     if (controller.createProfile (name.isEmpty() ? tr (Text::importProfileName) : name, std::move (effects), use).isNotEmpty())
-        controller.report (use == AppController::ProfileUse::cable ? AppController::Page::cable
-                           : use == AppController::ProfileUse::asio ? AppController::Page::asio : AppController::Page::direct,
+        controller.report (use == AppController::ProfileUse::cable ? AppController::Page::cable : AppController::Page::direct,
                            tr (use != AppController::ProfileUse::cable ? Text::importLibraryDone : Text::importDone),
                            AppController::NoticeAction::none, false);
     close();

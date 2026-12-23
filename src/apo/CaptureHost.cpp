@@ -36,7 +36,7 @@ struct CaptureHost::Connection
     std::uint32_t lastLost = 0;
     ULONGLONG lastActivity = GetTickCount64();
     bool attached = false;
-    bool waitingForPlayback = false;
+    bool waitingForChain = true;
     int dryFrames = 0;
 
     ~Connection()
@@ -161,7 +161,6 @@ std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
         return nullptr;
 
     result->attached = true;
-    result->waitingForPlayback = endpoint.startsWith ("{0.0.0.00000000}.");
     result->session = result->exchange->session;
     result->lastLost = result->exchange->lost.load();
     return result;
@@ -299,19 +298,19 @@ void CaptureHost::answer (Connection& connection) noexcept
     const auto ready = prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load();
     const auto fadeFrames = static_cast<int> (connection.format.sampleRate * SignalPath::fadeSeconds);
     const bool stopped = effectsStopped.load();
-    if (stopped || (! ready && connection.waitingForPlayback))
+    if (stopped || (! ready && connection.waitingForChain))
     {
         // Keep answering Windows and acknowledge chain edits even while passing dry audio.
         signalPath.idle();
         lastFrames = ready ? frames : 0;
-        connection.dryFrames = connection.waitingForPlayback ? fadeFrames : 0;
+        connection.dryFrames = connection.waitingForChain ? fadeFrames : 0;
         load = 0;
     }
     else if (ready)
     {
         const auto startTime = juce::Time::getMillisecondCounterHiRes();
         signalPath.process (packet);
-        connection.waitingForPlayback = false;
+        connection.waitingForChain = false;
         if (connection.dryFrames > 0)
         {
             // Until reply() the exchange still holds our dry input. Complement SignalPath's fade-in.

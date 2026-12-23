@@ -212,6 +212,10 @@ private:
         auto& asio = *driver;
         guitar.refreshDrivers (std::move (driver));
         view.showPage (AppController::Page::asio);
+        const auto profiles = view.profileCommands();
+        for (juce::PopupMenu::MenuItemIterator item (profiles); item.next();)
+            expect (! item.getItem().isSeparator && item.getItem().text != tr (Text::importLightHost)
+                    && item.getItem().text != tr (Text::importApo), "ASIO only offers profile commands");
         guitar.selectDriver (guitar.drivers()[0]);
         if (guitar.chain().size() == 0)
         {

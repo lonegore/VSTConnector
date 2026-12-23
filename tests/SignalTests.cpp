@@ -536,17 +536,18 @@ private:
             std::fill (samples.begin(), samples.end(), 0.5f);
             APO_CONNECTION_PROPERTY buffer { reinterpret_cast<UINT_PTR> (samples.data()), captureTest::format.maxFrames, BUFFER_VALID, 0 };
             capture.process (buffer, buffer);
-            return buffer.u32BufferFlags == BUFFER_SILENT
-                && std::all_of (samples.begin(), samples.end(), [] (float x) { return x == 0.0f; });
+            return buffer.u32BufferFlags;
         };
         const auto answered = [&] { return session.exchange()->state.load() == apo::Exchange::State::output; };
 
         for (int i = 0; i < 200; ++i) // twice the patience of the client
         {
-            expect (send());
+            const float expected = i == 0 ? 0.0f : 0.5f; // one packet of bridge latency
+            expect (send() == (i == 0 ? BUFFER_SILENT : BUFFER_VALID));
+            expect (std::all_of (samples.begin(), samples.end(), [expected] (float x) { return x == expected; }));
             expect (test::pumpUntil (answered, 5000));
         }
-        expectEquals (slow.calls.load(), 0, "an incomplete chain is not heard, and neither is the microphone");
+        expectEquals (slow.calls.load(), 0, "the microphone passes through without invoking a partially loaded chain");
 
         second.start (captureTest::microphone);
         test::pumpMessages (300);

@@ -38,7 +38,9 @@ cable effects only load on Start.
 
 ### Cable-free devices
 
-`Capture` holds the message thread during startup and checks dry playback alongside silent capture.
+`Capture` holds the message thread during startup and checks dry playback, dry capture and a microphone
+muted before its first packet. It checks mute changes during loading, independent starts and silence
+while replacing an already running chain.
 It moves a powered-off test chain between two simulated devices, verifies the processed level after
 powering it back on and checks rollback with an occupied destination and a write-denied source.
 It also unloads a bypassed plugin in the background engine, reconnects the interface and checks
