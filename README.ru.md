@@ -6,7 +6,7 @@
 <p align="center">Убери шум микрофона для <strong>Discord или OBS</strong>, настрой звучание наушников и сохрани настройки в профилях.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.1/VST-Connector-0.3.1-x64.zip"><img src="docs/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.2/VST-Connector-0.3.2-x64.zip"><img src="docs/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="LICENSE">Лицензия</a></p>
@@ -101,6 +101,10 @@ Equalizer APO, отключает общую защиту Protected Audio DG (`D
 - **Прежде чем удалять программу**, нажми **Настройки → Удалить APO со всех устройств**. Если она уже удалена,
   скачай её снова: она найдёт устройства, которые остались включёнными.
 - Если Windows или драйвер сбросит настройки устройства, программа сообщит об этом. Нажми **Исправить**.
+- Если пропал звук, открой **Сведения об аудио → Проверить звук** на вкладке без кабеля. Программа проверит,
+  может ли Windows открыть устройства с APO, без записи и воспроизведения. При повторной ошибке `0x887C003A`
+  появится **Восстановить звук**. Сначала заверши звонки и запись: после подтверждения перезапуск службы
+  Windows Audio ненадолго прервёт звук во всех приложениях.
 - Если установке мешает другой APO, в строке устройства появится его название, когда его удаётся определить.
   Для пары Equalizer APO Pre-Mix и Post-Mix нажми **Управление APO → Заменить APO**. Замена коснётся только
   выбранного устройства. **Удалить APO** вернёт прежнюю пару, если Equalizer APO всё ещё установлен и места свободны.

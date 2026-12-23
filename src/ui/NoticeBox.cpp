@@ -6,7 +6,14 @@ NoticeBox::NoticeBox (AppController& appController, AppController::Page target) 
 {
     addAndMakeVisible (actionButton);
     addAndMakeVisible (closeButton);
-    actionButton.onClick = [this] { controller.runNoticeAction (page); };
+    actionButton.onClick = [this]
+    {
+        const auto& notice = controller.notice (page);
+        if (notice && notice->action == AppController::NoticeAction::recoverAudio && onRecoverAudio)
+            onRecoverAudio (notice->serial);
+        else
+            controller.runNoticeAction (page);
+    };
     closeButton.onClick = [this] { controller.dismissNotice (page); };
     closeButton.iconSize = 13.0f;
 }
@@ -39,6 +46,7 @@ void NoticeBox::refresh()
         case AppController::NoticeAction::loadPlugins:       actionButton.setButtonText (tr (Text::retryEffect)); break;
         case AppController::NoticeAction::repairMicrophones: actionButton.setButtonText (tr (Text::captureRepair)); break;
         case AppController::NoticeAction::restartDevice:     actionButton.setButtonText (tr (Text::restartDevice)); break;
+        case AppController::NoticeAction::recoverAudio:      actionButton.setButtonText (tr (Text::recoverAudio)); break;
     }
 
     actionButton.setVisible (notice->action != AppController::NoticeAction::none);

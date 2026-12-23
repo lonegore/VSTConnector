@@ -590,6 +590,7 @@ void BackgroundAudio::receive()
     if (! list.isArray())
         return;
     bool changed = false;
+    juce::StringArray disconnected;
     for (const auto& row : *list.getArray())
         for (auto& route : routes.routes)
         {
@@ -599,6 +600,8 @@ void BackgroundAudio::receive()
             const auto link = static_cast<CaptureHost::Link> (static_cast<int> (row["link"]));
             const auto loading = row["loading"].toString();
             const int frames = row["frames"];
+            if (stats.frames > 0 && stats.link == CaptureHost::Link::connected && link == CaptureHost::Link::waiting)
+                disconnected.add (route->choice.id);
             changed |= stats.link != link || route->remoteLoading != loading || (stats.frames == 0) != (frames == 0);
             stats = { link, frames, row["lost"], row["latency"], row["active"], row["load"] };
             route->sampleRate = row["rate"];
@@ -620,4 +623,6 @@ void BackgroundAudio::receive()
         }
     if (changed)
         routes.changed();
+    if (! disconnected.isEmpty())
+        routes.checkAudio (false, disconnected);
 }

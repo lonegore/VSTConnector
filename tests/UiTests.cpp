@@ -1414,6 +1414,9 @@ private:
             sheet.placeIn ({ MainView::minimumWidth, MainView::minimumHeight });
             auto* reset = findButton (sheet, tr (Text::resetCounters));
             auto* close = findButton (sheet, tr (Text::close));
+            auto* check = findButton (sheet, tr (Text::checkAudio));
+            expect (direct ? check && reset && close && check->getX() > reset->getRight() && check->getRight() < close->getX()
+                             && check->getTooltip() == tr (Text::checkAudioHint) : ! check);
             expect (reset && close && reset->getRight() < close->getX() && reset->getY() == close->getY());
             if (reset)
                 reset->onClick();

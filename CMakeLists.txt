@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.3.1 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.3.2 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VST Connector builds for Windows x64 only.")
@@ -37,6 +37,8 @@ function(vstc_add_capture_apo target route)
 endfunction()
 
 vstc_add_capture_apo(VstcCaptureApo src/apo/CaptureRoute.cpp)
+# The CLSID depends on the DLL bytes. Identical links must not differ by the time of day.
+target_link_options(VstcCaptureApo PRIVATE /Brepro)
 set(capture_apo "${CMAKE_CURRENT_BINARY_DIR}/apo/VstcCaptureApo.dll")
 set_target_properties(VstcCaptureApo PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/apo" PREFIX "")
 

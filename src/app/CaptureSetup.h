@@ -31,6 +31,8 @@ public:
         std::function<bool (const juce::String& endpointId)> restartDevice;
         juce::String outputs;
         std::function<bool (const juce::String& endpointId, bool enabled)> setEndpointEnabled;
+        std::function<juce::uint32 (const juce::String&)> checkStream;
+        std::function<juce::uint32()> restartAudio;
 
         static Places ofWindows();
         const juce::String& rootFor (const juce::String& id) const;
@@ -44,7 +46,7 @@ public:
         effectsOff      // the user has switched off the effects of this device
     };
 
-    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move };
+    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio };
 
     struct State
     {
@@ -70,6 +72,9 @@ public:
     explicit CaptureSetup (Places places, juce::MemoryBlock dll = embeddedDll());
 
     State state (const juce::String& endpointId) const;
+    // Observed on both capture and render when the shared audio graph could no longer be opened.
+    static constexpr juce::uint32 graphFailure = 0x887c003a;
+    juce::uint32 checkStream (const juce::String& endpointId) const;
 
     struct Microphone
     {
@@ -89,7 +94,7 @@ public:
         return changeTask (juce::StringArray (endpointId), install ? Action::install : Action::uninstall)();
     }
 
-    /** That second instance: --capture-setup on|off|replace-equalizer|restart|move <user> <endpoint>... */
+    /** That second instance: --capture-setup on|off|replace-equalizer|restart|move|restart-audio <user> <endpoint>... */
     static constexpr auto commandLineSwitch = "--capture-setup";
     static int runSetup (const juce::StringArray& arguments);
 
@@ -111,7 +116,7 @@ private:
     juce::File dllOf (const juce::String& classId) const;
     juce::File equalizerDll() const;
     bool isCurrent (const juce::File& file) const;
-    void discard (const juce::File& oldDll) const;
+    bool discard (const juce::File& oldDll, bool uninstalling) const;
 
     Places places;
     juce::MemoryBlock dll;

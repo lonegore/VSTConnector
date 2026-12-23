@@ -162,6 +162,13 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
 {
     addAndMakeVisible (hint);
     addAndMakeVisible (resetButton);
+    if (direct)
+        addAndMakeVisible (checkButton);
+    checkButton.onClick = [this]
+    {
+        controller.directRoutes().checkAudio (true);
+        close();
+    };
     addAndMakeVisible (closeButton);
     hint.setInterceptsMouseClicks (false, false);
     resetButton.onClick = [this]
@@ -181,6 +188,9 @@ void DetailsSheet::refresh()
 {
     setHeading (tr (Text::audioDetails));
     resetButton.setButtonText (tr (Text::resetCounters));
+    checkButton.setButtonText (tr (Text::checkAudio));
+    checkButton.setTooltip (tr (Text::checkAudioHint));
+    checkButton.setEnabled (direct && controller.directRoutes().canCheckAudio());
     closeButton.setButtonText (tr (Text::close));
     lines = direct ? directLines() : cableLines();
     hint.setText (tr (pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint), juce::dontSendNotification);
@@ -240,7 +250,7 @@ std::vector<DetailsSheet::Line> DetailsSheet::cableLines() const
 void DetailsSheet::resized()
 {
     auto area = contentArea();
-    placeButtons (area, { &closeButton });
+    placeButtons (area, { &checkButton, &closeButton });
     resetButton.setBounds (closeButton.getBounds().withX (area.getX()));
     area.setTop (lineArea (static_cast<int> (lines.size())).getY() + 12);
     hint.setBounds (area.withHeight (58));

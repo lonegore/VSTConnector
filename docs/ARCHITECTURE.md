@@ -162,7 +162,15 @@ value of `DisableProtectedAudioDG` is restored as well, unless another program h
 may keep the file open; then it is deleted at the next restart.
 
 Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
-from the contents of the DLL: an update is a new class, and two versions can serve two devices side by side.
+from the contents of the DLL. Reproducible linking avoids a new class on every relink. The 0.3.2 release
+recognizes the compatible 0.3.0 and 0.3.1 installations by full SHA-256. A changed binary can still get a new
+class. During upgrades, a locked old DLL keeps its COM and APO registrations until a later setup can remove it.
+
+The UI checks shared-mode initialization after launch, successful setup and stream loss. The probe runs
+off the UI thread, releases the client without `Start` and never accesses samples. The same check is available
+in **Audio details**. Only repeated `0x887C003A` errors offer service recovery. After confirmation and UAC,
+the helper verifies that the APO is still installed and the error persists before restarting `Audiosrv`.
+The UI then checks the devices again. Other failures never trigger a service restart.
 
 **Recovery.** The notes say what the user wants, place 7 says what Windows does. If only the notes are left, Windows or a
 driver has reset the device: the program reports it once and offers to enable all such devices again with one

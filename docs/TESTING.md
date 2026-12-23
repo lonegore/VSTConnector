@@ -75,6 +75,11 @@ reasons to refuse. It also covers missing notes, a refused removal, settings res
 microphones, one failure among several, and the end of the program during a change. A program without a window then processes a simulated stream, also after a restart. After a
 simulated crash it loads no plugin until the user has chosen, and the microphone itself goes on working.
 
+`Capture` holds the previous DLL open during an upgrade and verifies that both registrations survive until
+the file is released. Synthetic stream probes and a fake service callback cover `0x887C003A`, an unrelated
+exclusive-mode error, stale confirmation, recovery before elevation and a successful recheck. Tests never
+restart Windows Audio. For release builds, relink the same APO twice and compare the SHA-256 digests.
+
 `Capture` simulates a failed driver restart and clicks **Restart device** with identically named input and output
 endpoints. Only the original endpoint may switch. Re-enabling is retried and an already disabled endpoint stays off.
 

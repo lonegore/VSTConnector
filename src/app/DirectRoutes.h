@@ -157,6 +157,9 @@ public:
     /** Asks Windows to use or to leave out the effect. Takes a few seconds; the result is reported. */
     void changeDevice (const DirectRoute& route, CaptureSetup::Action);
     bool isChangingSetup() const noexcept { return changingSetup; }
+    bool canCheckAudio() const;
+    void checkAudio (bool manual, const juce::StringArray& disconnected = {});
+    void recoverAudio (int noticeSerial);
 
     /** Enables all again that need it, with a single question of Windows. */
     void repair();
@@ -212,6 +215,8 @@ private:
     juce::uint32 lastCaptureMs = 0, lastWriteMs = 0;
 
     bool changingSetup = false;
+    bool checkingAudio = false;
+    int checkGeneration = 0;
     juce::String reportedProblem; // so that the user hears of it once
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (DirectRoutes)

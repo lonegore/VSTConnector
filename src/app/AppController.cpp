@@ -229,12 +229,15 @@ void AppController::runNoticeAction (Page page)
         return;
 
     const auto action = notice (page)->action;
+    if (action == NoticeAction::recoverAudio)
+        return; // DirectPage must ask before interrupting all applications.
     const auto target = notice (page)->restartTarget;
     dismissNotice (page);
 
     switch (action)
     {
         case NoticeAction::none:        break;
+        case NoticeAction::recoverAudio: break;
         case NoticeAction::start:       start(); break;
         case NoticeAction::startAnyway: startNow(); break;
         case NoticeAction::loadPlugins:

@@ -209,6 +209,7 @@ public:
         verifyMove();
         verifyPlaybackStartup();
         verifyEndpointRestart();
+        verifyAudioRecovery();
         verifyExitDuringSetup();
         verifyPage();
         verifyProcessing();
@@ -440,11 +441,24 @@ private:
         expect (previous.change (firstMicrophone, true).kind == Kind::done && previous.change (secondMicrophone, true).kind == Kind::done);
         const auto classOf = [&] (const char* id) { return registry.text (registry.effects (id), juce::String (effectName) + "7"); };
         const auto oldClass = classOf (firstMicrophone);
+        const auto server = "Classes\\CLSID\\" + oldClass + "\\InprocServer32";
+        const auto effect = "Classes\\AudioEngine\\AudioProcessingObjects\\" + oldClass;
+        const auto path = registry.text (server, {});
         expect (next.state (firstMicrophone).installed && next.state (firstMicrophone).outdated);
         expect (next.change (firstMicrophone, true).kind == Kind::done && ! next.state (firstMicrophone).outdated);
         expect (classOf (firstMicrophone) != oldClass, "Windows would keep using the old file");
         expect (classOf (secondMicrophone) == oldClass && next.state (secondMicrophone).outdated && ! previous.state (secondMicrophone).outdated);
+        {
+            const apo::Handle locked (CreateFileW (path.toWideCharPointer(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+            expect (locked.get() != INVALID_HANDLE_VALUE);
+            expect (next.change (secondMicrophone, true).kind == Kind::done);
+            expect (registry.text (server, {}) == path && registry.text (effect, "FriendlyName").isNotEmpty(),
+                    "Keep both registrations while Windows still holds the old DLL");
+            expect (juce::File (path).loadFileAsString() == "one");
+        }
         expect (next.change (secondMicrophone, true).kind == Kind::done);
+        expect (registry.text (server, {}).isEmpty() && registry.text (effect, "FriendlyName").isEmpty());
         expectEquals (registry.places.folder.getNumberOfChildFiles (juce::File::findFiles), 1);
         expect (next.change (secondMicrophone, false).kind == Kind::done);
         registry.setText (juce::String ("Own\\") + firstMicrophone, "User", "S-1-5-18");
@@ -725,6 +739,82 @@ private:
         expect (setup.changeTask ({ firstMicrophone, secondMicrophone }, Action::restartEndpoint)().kind == Kind::failed);
         expect (setup.changeTask ({ "invalid" }, Action::restartEndpoint)().kind == Kind::failed);
         expect (switched.size() == 3 && registry.restarts == 2);
+    }
+
+    void verifyAudioRecovery()
+    {
+        beginTest ("Repeated WASAPI failure requires confirmation and a fresh failure in the helper");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        constexpr auto pageId = AppController::Page::direct;
+        constexpr auto recover = AppController::NoticeAction::recoverAudio;
+        std::atomic<juce::uint32> failure { CaptureSetup::graphFailure };
+        std::atomic<int> probes {}, restarts {};
+        registry.places.checkStream = [&] (const juce::String& id)
+        {
+            ++probes;
+            return id == speakers ? failure.load() : 0u;
+        };
+        registry.places.restartAudio = [&]
+        {
+            ++restarts;
+            failure = 0;
+            return 0u;
+        };
+        AppController controller ({ { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH),
+                                    60.0, registry.places, "Local\\VstcTest-" + juce::Uuid().toString() + "-" });
+        controller.launch();
+        auto& routes = controller.directRoutes();
+        const auto& output = routes.add (EndpointDirection::render, { speakers, "Discord" });
+        const auto done = [&] { return routes.canCheckAudio(); };
+        routes.changeDevice (output, Action::install);
+        expect (test::pumpUntil (done, 5000) && output.isEnabled());
+        const auto& notice = controller.notice (pageId);
+        expect (notice && notice->action == recover && notice->text.contains ("Discord") && notice->text.contains ("0x887C003A"));
+        expect (probes == 2 && restarts == 0 && ! controller.notice());
+        const auto before = registry.content();
+        DirectPage page (controller, routes);
+        std::function<void()> confirm;
+        page.onQuestion = [&] (Text heading, const juce::String& question, Text, std::function<void()> accept)
+        {
+            expect (heading == Text::recoverAudio && question.contains ("Windows Audio"));
+            confirm = std::move (accept);
+        };
+        page.setSize (1000, 500);
+        page.refresh (true);
+        auto* button = find (page, tr (Text::recoverAudio));
+        expect (button != nullptr);
+        if (! button)
+            return;
+        button->onClick();
+        expect (confirm && restarts == 0 && ! routes.isChangingSetup());
+        if (! confirm)
+            return;
+        controller.dismissNotice (pageId);
+        confirm();
+        expect (! routes.isChangingSetup() && restarts == 0);
+
+        routes.checkAudio (true);
+        expect (test::pumpUntil (done, 5000) && notice && notice->action == recover);
+        button->onClick();
+        failure = 0; // the device recovered while the question was open
+        confirm();
+        expect (test::pumpUntil (done, 5000) && restarts == 0 && ! notice);
+
+        failure = 0x8889000a; // exclusive use is not a broken graph
+        routes.checkAudio (true);
+        expect (test::pumpUntil (done, 5000) && notice && notice->action != recover && notice->text.contains ("0x8889000A"));
+        failure = CaptureSetup::graphFailure;
+        routes.checkAudio (true);
+        expect (test::pumpUntil (done, 5000) && notice && notice->action == recover);
+        button->onClick();
+        confirm();
+        expect (test::pumpUntil (done, 5000) && restarts == 1 && notice && ! notice->isError && notice->action != recover);
+        expect (registry.content() == before && registry.restarts == 1);
+        const CaptureSetup setup (registry.places);
+        expect (setup.changeTask ({ speakers, firstMicrophone }, Action::restartAudio)().kind == Kind::failed);
+        expect (setup.changeTask ({ firstMicrophone }, Action::restartAudio)().kind == Kind::failed);
+        expect (restarts == 1);
     }
 
     void verifyExitDuringSetup()

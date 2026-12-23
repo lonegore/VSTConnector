@@ -480,6 +480,16 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
     devicesPanel.addAndMakeVisible (viewport);
     devicesPanel.addChildComponent (unrolling);
     devicesPanel.addChildComponent (notice);
+    notice.onRecoverAudio = [this] (int serial)
+    {
+        if (onQuestion)
+            onQuestion (Text::recoverAudio, tr (Text::restartAudioQuestion), Text::recoverAudio,
+                        [self = SafePointer<DirectPage> (this), serial]
+                        {
+                            if (self)
+                                self->routes.recoverAudio (serial);
+                        });
+    };
     viewport.setViewedComponent (&content, false);
     viewport.setScrollBarsShown (true, false);
     auto arrangement = controller.appSettings().directPanelArrangement;

@@ -13,6 +13,7 @@
 #include <devpkey.h>
 #include <sddl.h>
 #include <shellapi.h>
+#include <winsvc.h>
 
 #include <optional>
 #include <vector>
@@ -361,6 +362,59 @@ bool restartAudioDevice (const juce::String& endpointId)
         && enableAfterRestart ([node] { return CM_Enable_DevNode (node, 0) == CR_SUCCESS; });
 }
 
+// Initialize is the call that fails on a broken graph. Never start, play or read a stream.
+juce::uint32 probeStream (const juce::String& id)
+{
+    wasapi::ComPtr<IAudioClient3> client;
+    auto code = wasapi::activateClient (id, client);
+    WAVEFORMATEX* raw = nullptr;
+    if (SUCCEEDED (code))
+        code = client->GetMixFormat (&raw);
+    const wasapi::MixFormat format (raw);
+    if (SUCCEEDED (code))
+        code = client->Initialize (AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST, 1000000, 0, format.get(), nullptr);
+    return FAILED (code) ? static_cast<juce::uint32> (code) : 0;
+}
+
+juce::uint32 restartWindowsAudio()
+{
+    using Service = std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, decltype (&CloseServiceHandle)>;
+    const Service manager (OpenSCManagerW (nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle);
+    if (! manager)
+        return GetLastError();
+    const Service audio (OpenServiceW (manager.get(), L"Audiosrv", SERVICE_QUERY_STATUS | SERVICE_STOP | SERVICE_START), CloseServiceHandle);
+    if (! audio)
+        return GetLastError();
+
+    SERVICE_STATUS status {};
+    const auto waitFor = [&] (DWORD state) -> DWORD
+    {
+        const auto started = GetTickCount64();
+        while (GetTickCount64() - started < 30000)
+        {
+            if (! QueryServiceStatus (audio.get(), &status))
+                return GetLastError();
+            if (status.dwCurrentState == state)
+                return ERROR_SUCCESS;
+            Sleep (100);
+        }
+        return ERROR_TIMEOUT;
+    };
+    // The helper outlives the window. Never force-stop any dependent service.
+    if (! ControlService (audio.get(), SERVICE_CONTROL_STOP, &status))
+        return GetLastError();
+    const auto stopped = waitFor (SERVICE_STOPPED);
+    if (! StartServiceW (audio.get(), 0, nullptr))
+    {
+        const auto error = GetLastError();
+        if (error != ERROR_SERVICE_ALREADY_RUNNING)
+            return error;
+        if (stopped != ERROR_SUCCESS)
+            return stopped;
+    }
+    return waitFor (SERVICE_RUNNING);
+}
+
 } // namespace
 
 CaptureSetup::Places CaptureSetup::Places::ofWindows()
@@ -374,7 +428,7 @@ CaptureSetup::Places CaptureSetup::Places::ofWindows()
              true,
              restartAudioDevice,
              "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
-             ::setEndpointEnabled };
+             ::setEndpointEnabled, probeStream, restartWindowsAudio };
 }
 
 const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
@@ -382,14 +436,42 @@ const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
     return id.startsWith (renderEndpoint) ? outputs : devices;
 }
 
-CaptureSetup::CaptureSetup (Places placesToUse, juce::MemoryBlock dllBytes) : places (std::move (placesToUse)), dll (std::move (dllBytes))
+static juce::String classForHash (const juce::String& digest)
 {
     auto id = apo::captureClass;
     juce::MemoryBlock hash;
-    hash.loadFromHexString (sha256 (dll));
+    hash.loadFromHexString (digest);
     if (hash.getSize() > apo::buildBytes)
         std::memcpy (id.Data4 + sizeof (id.Data4) - apo::buildBytes, hash.getData(), apo::buildBytes);
-    currentClass = textOf (id);
+    return textOf (id);
+}
+
+CaptureSetup::CaptureSetup (Places placesToUse, juce::MemoryBlock dllBytes) : places (std::move (placesToUse)), dll (std::move (dllBytes))
+{
+    const auto digest = sha256 (dll);
+    currentClass = classForHash (digest);
+
+    // The switch to reproducible linking did not change the APO source. Reuse an installed
+    // release only for this exact build, never for a new DLL or just a matching CLSID prefix.
+    if (places.hive == nullptr || digest != "15655ff58b85b152b5e232a0ca25227ae799081c0d9d681ff74851efccf8d920"
+        || isCurrent (dllOf (currentClass)))
+        return;
+    for (const auto* previous : { "d128c35bf342b85d6e107d0a09ce4a2082dd8a33542a0d34e99ffb6d308576e0",  // 0.3.1
+                                  "4b0877de701d9b2cc0ee05dfbc1db2dc4a81bd4cc9e36c7a68b48f3c269606bc" }) // 0.3.0
+    {
+        const auto id = classForHash (previous);
+        const auto file = dllOf (id);
+        Key registration;
+        juce::MemoryBlock installed;
+        if (file.getParentDirectory() == places.folder && file.getSize() == static_cast<juce::int64> (dll.getSize())
+            && registration.open (places.hive, wide (places.classes + effectList + id), KEY_QUERY_VALUE) == ERROR_SUCCESS
+            && file.loadFileAsData (installed) && sha256 (installed) == previous)
+        {
+            currentClass = id;
+            dll = std::move (installed);
+            return;
+        }
+    }
 }
 
 juce::MemoryBlock CaptureSetup::embeddedDll()
@@ -542,6 +624,13 @@ bool CaptureSetup::isActive (const juce::String& endpointId) const
         && (device.number (L"DeviceState").value_or (0) & 0xf) == DEVICE_STATE_ACTIVE; // Windows keeps marks of its own above
 }
 
+juce::uint32 CaptureSetup::checkStream (const juce::String& id) const
+{
+    if (! places.checkStream || ! isActive (id))
+        return ERROR_DEVICE_NOT_AVAILABLE;
+    return places.checkStream (id);
+}
+
 CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) const
 {
     if (! places.setEndpointEnabled || ! isActive (id))
@@ -557,7 +646,7 @@ CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) con
 namespace
 {
 
-const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move" }; // CaptureSetup::Action order
+const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio" }; // CaptureSetup::Action order
 
 /** A separate process can finish re-enabling the endpoint even if the UI closes. */
 CaptureSetup::Outcome runHelper (const std::wstring& program, const std::wstring& parameters, bool elevate)
@@ -619,6 +708,17 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
 
     if (action == Action::restartEndpoint)
         return restartEndpoint (endpointIds[0]);
+    if (action == Action::restartAudio)
+    {
+        if (endpointIds.size() != 1 || ! places.restartAudio || ! state (endpointIds[0]).installed)
+            return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
+        // A stale notification must not interrupt a working call.
+        if (checkStream (endpointIds[0]) != graphFailure)
+            return { Outcome::Kind::cancelled };
+        if (const auto error = places.restartAudio())
+            return { Outcome::Kind::failed, error };
+        return {};
+    }
     if (action == Action::move)
     {
         if (endpointIds.size() != 2 || endpointIds[0].equalsIgnoreCase (endpointIds[1])
@@ -646,7 +746,7 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
 
     if (isAnyChanged)
     {
-        const auto cleanup = unregisterUnused(); // now that Windows has let go of it
+        const auto cleanup = unregisterUnused();
         if (cleanup != 0 && (result.kind == Outcome::Kind::done || result.kind == Outcome::Kind::reconnect))
             result = { Outcome::Kind::failed, cleanup };
     }
@@ -973,16 +1073,18 @@ juce::uint32 CaptureSetup::unregisterUnused() const
     if (all.open (places.hive, wide (places.classes + effectList), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
         known = all.subKeys();
 
+    const auto uninstalling = std::none_of (used.begin(), used.end(), isOurClass);
     for (const auto& classId : known)
         if (isOurClass (classId) && ! used.contains (classId, true))
         {
-            const auto file = dllOf (classId);
+            // audiodg can still need the old COM class after the last endpoint switched to a new one.
+            if (! discard (dllOf (classId), uninstalling))
+                continue;
             RegDeleteTreeW (places.hive, wide (places.classes + "\\CLSID\\" + classId).c_str());
             RegDeleteTreeW (places.hive, wide (places.classes + effectList + classId).c_str());
-            discard (file);
         }
 
-    if (std::none_of (used.begin(), used.end(), isOurClass))
+    if (uninstalling)
     {
         const auto restored = restoreProtectedAudio();
         if (restored == 0)
@@ -996,13 +1098,16 @@ juce::uint32 CaptureSetup::unregisterUnused() const
 }
 
 /** Windows Audio may keep the DLL loaded for a while. */
-void CaptureSetup::discard (const juce::File& oldDll) const
+bool CaptureSetup::discard (const juce::File& oldDll, bool uninstalling) const
 {
     if (oldDll.getParentDirectory() != places.folder || ! oldDll.getFileName().startsWith ("CaptureApo-"))
-        return;
+        return true;
+    if (! uninstalling)
+        return oldDll.deleteFile(); // If locked, keep both registrations and retry on the next setup.
     for (int attempt = 0; attempt < 10 && oldDll.existsAsFile(); ++attempt)
         if (! oldDll.deleteFile())
             Sleep (200);
     if (places.needsElevation && oldDll.existsAsFile())
         MoveFileExW (oldDll.getFullPathName().toWideCharPointer(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+    return true;
 }

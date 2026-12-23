@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.1/VST-Connector-0.3.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.2/VST-Connector-0.3.2-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -100,6 +100,10 @@ right away, restart Windows.
 - **Before you delete the app**, click **Settings → Uninstall APO from all devices**. If the app is already gone, download it
   again: it finds the devices that are still enabled.
 - If Windows or a driver resets the device settings, the app says so. Click **Repair**.
+- If sound stops working, open **Audio details → Check audio** on the cable-free tab. The app checks whether
+  Windows can open devices with the APO without recording or playing audio. Repeated `0x887C003A` errors
+  offer **Restore audio**. Finish calls and recordings first: after confirmation, restarting the Windows Audio
+  service briefly interrupts audio in all apps.
 - If another APO blocks installation, the row shows its name when available. For the legacy Equalizer APO
   Pre-Mix and Post-Mix pair, **Manage APO → Replace APO** switches just this device to VST Connector.
   **Uninstall APO** restores the pair if Equalizer APO is still installed and the slots are free.

@@ -8,6 +8,7 @@ class NoticeBox final : public juce::Component, public juce::SettableTooltipClie
 {
 public:
     NoticeBox (AppController& controller, AppController::Page page);
+    std::function<void (int serial)> onRecoverAudio;
 
     void refresh();
     void placeAtBottom (juce::Rectangle<int>& area);

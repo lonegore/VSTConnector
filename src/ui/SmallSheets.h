@@ -88,5 +88,5 @@ private:
     int pointedLine = -1;
     TextLabel hint { theme::secondaryText, juce::Justification::topLeft };
     FadeIn hintFade { hint };
-    PushButton resetButton, closeButton;
+    PushButton resetButton, checkButton, closeButton;
 };

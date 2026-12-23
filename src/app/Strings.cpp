@@ -258,6 +258,22 @@ constexpr std::array table {
     Entry { Text::restartDevice, "Перезапустить", "Restart device" },
     Entry { Text::restartFailed, "%1: не удалось перезапустить устройство. Проверь, что оно включено в параметрах звука Windows, или перезагрузи компьютер.",
             "%1: could not restart this device. Check that it is enabled in Windows sound settings or restart Windows." },
+    Entry { Text::checkAudio, "Проверить звук", "Check audio" },
+    Entry { Text::checkAudioHint, "Проверить, может ли Windows открыть устройства с APO. Без записи и воспроизведения.",
+            "Check whether Windows can open devices with the APO. No recording or playback." },
+    Entry { Text::checkingAudio, "Проверяю устройства с APO…", "Checking devices with the APO…" },
+    Entry { Text::audioChecked, "Windows открыла все проверенные устройства: %1.", "Windows opened all %1 devices checked." },
+    Entry { Text::audioCheckFailed, "Windows не смогла открыть «%1» (%2). Проверь подключение и доступ к устройству.",
+            "Windows could not open \"%1\" (%2). Check the connection and device access." },
+    Entry { Text::graphFailed, "Windows не может открыть «%1» (0x887C003A). Может помочь перезапуск Windows Audio.",
+            "Windows cannot open \"%1\" (0x887C003A). Restarting Windows Audio may help." },
+    Entry { Text::recoverAudio, "Восстановить звук", "Restore audio" },
+    Entry { Text::restartAudioQuestion, "Перезапустить службу Windows Audio?\n\nЗвук и микрофоны ненадолго отключатся во всех приложениях. "
+            "Заверши запись и звонки. Некоторым программам может понадобиться переподключение.\n\nWindows запросит права администратора.",
+            "Restart the Windows Audio service?\n\nPlayback and microphones will briefly stop in all apps. "
+            "Finish any recordings and calls first. Some apps may need to reconnect.\n\nWindows will request administrator rights." },
+    Entry { Text::restartAudioFailed, "Не удалось перезапустить Windows Audio (код %1). Проверь службу или перезагрузи компьютер.",
+            "Could not restart Windows Audio (code %1). Check the service or restart Windows." },
     Entry { Text::foldGroup, "Свернуть цепочку", "Collapse chain" },
     Entry { Text::unfoldGroup, "Развернуть цепочку", "Expand chain" },
 

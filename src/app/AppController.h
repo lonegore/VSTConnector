@@ -88,7 +88,8 @@ public:
         startAnyway,
         loadPlugins,
         repairMicrophones,
-        restartDevice
+        restartDevice,
+        recoverAudio
     };
 
     /** Each page keeps its own message and pending action. */

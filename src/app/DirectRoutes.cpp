@@ -356,6 +356,7 @@ void DirectRoutes::open (bool startPaused)
         routes.push_back (std::make_unique<DirectRoute> (*this, std::move (draft)));
     addMissingRoutes();
     refresh();
+    checkAudio (false);
 }
 
 void DirectRoutes::setPaused (bool shouldBePaused)
@@ -484,6 +485,8 @@ bool DirectRoutes::stopBackground()
 
 AppController::Status DirectRoutes::status() const
 {
+    if (const auto& notice = controller.notice (directPage); notice && notice->action == AppController::NoticeAction::recoverAudio)
+        return AppController::Status::error;
     auto result = AppController::Status::stopped;
     for (const auto& route : routes)
         result = std::max (result, route->status());
@@ -1017,6 +1020,85 @@ void DirectRoutes::disableAll()
     changeSetup (ids, namesEnabled(), CaptureSetup::Action::uninstall);
 }
 
+bool DirectRoutes::canCheckAudio() const
+{
+    return ! changingSetup && ! checkingAudio && controller.options.role != AppController::Role::engine
+        && controller.options.captureSetup.checkStream
+        && std::any_of (routes.begin(), routes.end(), [] (const auto& route) { return route->isEnabled() && route->setupState.installed; });
+}
+
+void DirectRoutes::checkAudio (bool manual, const juce::StringArray& disconnected)
+{
+    if (! canCheckAudio())
+        return;
+    std::vector<DeviceChoice> devices;
+    for (const auto& route : routes)
+        if (route->isEnabled() && route->setupState.installed && (disconnected.isEmpty() || disconnected.contains (route->choice.id)))
+            devices.push_back (route->choice);
+    if (devices.empty())
+        return;
+
+    checkingAudio = true;
+    using NoticeAction = AppController::NoticeAction;
+    if (manual)
+        controller.report (directPage, tr (Text::checkingAudio), NoticeAction::none, false);
+    const auto& notice = controller.notice (directPage);
+    const auto serial = notice ? notice->serial : 0;
+    std::thread ([self = juce::WeakReference<DirectRoutes> (this), probe = setup, devices = std::move (devices),
+                  generation = ++checkGeneration, manual, serial]
+    {
+        const wasapi::ComScope com (COINIT_MULTITHREADED);
+        DeviceChoice problem;
+        juce::uint32 error = 0;
+        int opened = 0;
+        for (const auto& device : devices)
+        {
+            auto code = probe.checkStream (device.id);
+            if (code == CaptureSetup::graphFailure)
+            {
+                juce::Thread::sleep (500); // a graph may still be rebuilding after setup
+                code = probe.checkStream (device.id);
+            }
+            if (! code)
+                ++opened;
+            else if (! error || (error != CaptureSetup::graphFailure && code == CaptureSetup::graphFailure))
+            {
+                error = code;
+                problem = device;
+            }
+        }
+        juce::MessageManager::callAsync ([self, generation, manual, serial, opened, problem, error]
+        {
+            if (! self || generation != self->checkGeneration)
+                return;
+            self->checkingAudio = false;
+            auto& app = self->controller;
+            const auto& current = app.notice (directPage);
+            if (current && current->serial != serial)
+                return;
+            if (error == CaptureSetup::graphFailure && self->uses (problem.id))
+                app.report (directPage, tr (Text::graphFailed, { problem.label }), NoticeAction::recoverAudio, true, problem);
+            else if (manual && current)
+            {
+                if (error)
+                    app.report (directPage, tr (Text::audioCheckFailed, { problem.label, "0x" + juce::String::toHexString (error).toUpperCase() }));
+                else
+                    app.report (directPage, tr (Text::audioChecked, { juce::String (opened) }), NoticeAction::none, false);
+            }
+        });
+    }).detach();
+}
+
+void DirectRoutes::recoverAudio (int serial)
+{
+    const auto& notice = controller.notice (directPage);
+    if (! notice || notice->serial != serial || notice->action != AppController::NoticeAction::recoverAudio)
+        return;
+    const auto target = notice->restartTarget;
+    if (target.isSet() && uses (target.id))
+        changeSetup ({ target.id }, { target.label }, CaptureSetup::Action::restartAudio);
+}
+
 void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::StringArray& names, CaptureSetup::Action action, DirectRoute* moving)
 {
     if (changingSetup || ids.isEmpty() || (action == CaptureSetup::Action::move) != (moving != nullptr))
@@ -1028,7 +1110,7 @@ void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::String
         return;
     }
 
-    const auto restarting = action == CaptureSetup::Action::restartEndpoint;
+    const auto restarting = action == CaptureSetup::Action::restartEndpoint || action == CaptureSetup::Action::restartAudio;
     if (! restarting && background && ! background->flush (true))
         return;
     if (moving)
@@ -1042,9 +1124,12 @@ void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::String
             moving->moveTarget = {};
         return;
     }
-    if (const auto& notice = controller.notice (directPage); notice && notice->action == AppController::NoticeAction::restartDevice)
+    ++checkGeneration;
+    checkingAudio = false;
+    if (const auto& notice = controller.notice (directPage); notice && (notice->action == AppController::NoticeAction::restartDevice
+        || notice->action == AppController::NoticeAction::recoverAudio || notice->text == tr (Text::checkingAudio)))
         controller.dismissNotice (directPage);
-    if (const auto& input = controller.audioEngine().monitoredInput(); input.isNotEmpty() && ids.contains (input, true))
+    if (const auto& input = controller.audioEngine().monitoredInput(); input.isNotEmpty() && (ids.contains (input, true) || action == CaptureSetup::Action::restartAudio))
         controller.setListening (false);
     changingSetup = true;
     const DeviceChoice target { ids.size() == 1 ? ids[0] : juce::String(), names.joinIntoString (", ") };
@@ -1091,16 +1176,24 @@ void DirectRoutes::setupFinished (CaptureSetup::Outcome outcome, DeviceChoice ta
                 controller.report (directPage, tr (Text::restartPrompt, { endpointName() }), NoticeAction::restartDevice, false, target);
             else
                 controller.report (directPage, tr (Text::captureReconnect, { target.label }), NoticeAction::none, false);
+            checkAudio (false);
             break;
         case Kind::failed:
         case Kind::blocked:
-            if (action == CaptureSetup::Action::restartEndpoint)
+            if (action == CaptureSetup::Action::restartAudio)
+                controller.report (directPage, tr (Text::restartAudioFailed, { juce::String (outcome.code) }));
+            else if (action == CaptureSetup::Action::restartEndpoint)
                 controller.report (directPage, tr (Text::restartFailed, { endpointName() }));
             else
                 controller.report (directPage, tr (Text::captureSetupFailed, { target.label, outcome.kind == Kind::failed ? juce::String (outcome.code) : "-" }),
                                    NoticeAction::none, outcome.kind == Kind::failed);
             break;
         case Kind::cancelled:
-        case Kind::done:      break;
+            if (action == CaptureSetup::Action::restartAudio)
+                checkAudio (false);
+            break;
+        case Kind::done:
+            checkAudio (action == CaptureSetup::Action::restartAudio);
+            break;
     }
 }

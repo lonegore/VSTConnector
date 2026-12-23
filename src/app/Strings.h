@@ -43,6 +43,8 @@ enum class Text
     capturePaused, captureDuplicate, captureUnavailable, captureOccupied, occupiedBy, manageApo, replaceApo, replaceApoQuestion,
     captureEffectsOff, captureOutdated, captureReset, captureFound, captureTwice, captureRemoveHint, captureReconnect, captureSetupFailed,
     restartPrompt, restartDevice, restartFailed,
+    checkAudio, checkAudioHint, checkingAudio, audioChecked, audioCheckFailed, graphFailed,
+    recoverAudio, restartAudioQuestion, restartAudioFailed,
     foldGroup, unfoldGroup,
     // Settings dialog
     settingsTitle, settingsStartup, settingsAudio, settingsInterface, settingsAbout, startWithWindows, startMinimised, startProcessing,
