@@ -33,6 +33,19 @@ int largestBurst (int packetFrames, int blockFrames);
     a shorter period shortens the queue in front of the device without loading the plugins. */
 int playbackPeriodFor (const EndpointFormat& output, int bufferFrames);
 
+/** A shared-mode microphone already includes its APO. Forward its packets directly to the headphones. */
+class MonitorInput final : public WasapiStream::Client
+{
+public:
+    explicit MonitorInput (OutputFeed& target) : feed (target) {}
+    void prepare (int maxFrames) { stereo.setSize (2, maxFrames); }
+    void captured (const float*, int frames, int channels, bool, double now) noexcept override;
+
+private:
+    OutputFeed& feed;
+    juce::AudioBuffer<float> stereo;
+};
+
 /** Microphone -> effects -> main output, with an optional copy for the headphones.
 
     The microphone's clock drives the processing. Each output has its own ClockBridge, so the
@@ -63,13 +76,14 @@ public:
     /** Explains why the running streams ended by themselves. */
     juce::Result failure() const;
 
-    /** Plays the processed signal on a second device. The engine must be running. */
-    juce::Result startMonitor (const juce::String& endpointId);
+    /** Listen to the running cable chain, or to the signal Windows delivers after the input APO. */
+    juce::Result startMonitor (const juce::String& endpointId, const juce::String& directInput = {});
     void stopMonitor();
     bool isMonitorOpen() const noexcept { return monitorOpened; }
-    juce::Result monitorFailure() const { return monitor.failure(); }
+    const juce::String& monitoredInput() const noexcept { return monitorInputId; }
+    juce::Result monitorFailure() const;
 
-    void setMuted (bool muted) noexcept;
+    void setMuted (bool cableMuted, bool monitorMuted) noexcept;
     void setMonitorLevel (float level) noexcept { monitorFeed.setLevel (level); }
 
     double sampleRateHz() const noexcept { return capture.format().sampleRateHz; }
@@ -125,10 +139,13 @@ private:
     CaptureClient captureClient { *this };
     RenderClient playbackClient { mainFeed };
     RenderClient monitorClient { monitorFeed };
+    MonitorInput monitorInput { monitorFeed };
 
     WasapiStream capture { EndpointDirection::capture, captureClient };
     WasapiStream playback { EndpointDirection::render, playbackClient };
     WasapiStream monitor { EndpointDirection::render, monitorClient };
+    WasapiStream monitorCapture { EndpointDirection::capture, monitorInput };
+    juce::String monitorInputId;
 
     AudioRoute route;
     bool opened = false;

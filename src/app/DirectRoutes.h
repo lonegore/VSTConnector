@@ -41,6 +41,7 @@ public:
     void removeEffect (const juce::String& id) override;
     void moveEffect (const juce::String& id, int newIndex) override;
     void setBypassed (const juce::String& id, bool bypassed) override;
+    void setUnloaded (const juce::String& id, bool unloaded) override;
     void setAllBypassed (bool bypassed) override;
     void openEditor (const juce::String& id) override;
     void reloadEffect (const juce::String& id) override { loadEffect (id); }
@@ -119,6 +120,7 @@ public:
     void setEffectsStopped (bool stopped);
     bool stopBackground();
     bool uses (const juce::String& id) const;
+    const Endpoint* monitorInput (const juce::String& preferredId) const;
 
     struct Summary
     {

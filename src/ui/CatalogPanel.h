@@ -39,6 +39,7 @@ private:
     };
 
     int getNumRows() override { return static_cast<int> (rows.size()); }
+    juce::Component* refreshComponentForRow (int row, bool, juce::Component* existing) override;
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool isSelected) override;
     void listBoxItemClicked (int row, const juce::MouseEvent& event) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent& event) override;
@@ -57,6 +58,7 @@ private:
     AppController& controller;
     SearchBox searchBox;
     juce::ListBox list { {}, this };
+    WheelScroll scroll { *list.getViewport() };
     TextLabel emptyLabel { theme::secondaryText, juce::Justification::centred };
     TextLabel progressLabel { theme::secondaryText };
     PushButton foldersButton { theme::Icon::folder };

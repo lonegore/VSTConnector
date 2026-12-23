@@ -26,8 +26,9 @@ std::pair<size_t, size_t> positionOf (const Workspace::Columns& columns, int ite
 
 } // namespace
 
-Workspace::Workspace (std::vector<Item> panels, const juce::String& standardArrangement)
-    : items (std::move (panels)), standard (parse (standardArrangement).value()), columns (standard), shown (items.size())
+Workspace::Workspace (std::vector<Item> panels, const juce::String& standardArrangement, int limit)
+    : items (std::move (panels)), columnLimit (static_cast<size_t> (juce::jlimit (1, maxColumns, limit))),
+      standard (parse (standardArrangement).value()), columns (standard), shown (items.size())
 {
     for (const auto& item : items)
     {
@@ -75,7 +76,7 @@ std::optional<Workspace::Columns> Workspace::parse (const juce::String& text) co
     }
 
     const auto isComplete = std::find (used.begin(), used.end(), 0) == used.end();
-    return isComplete && result.size() <= maxColumns ? std::optional (std::move (result)) : std::nullopt;
+    return isComplete && result.size() <= columnLimit ? std::optional (std::move (result)) : std::nullopt;
 }
 
 juce::String Workspace::toText (const Columns& arrangement) const
@@ -379,7 +380,7 @@ std::vector<Workspace::Columns> Workspace::possibilities (int item) const
         others.erase (others.begin() + static_cast<std::ptrdiff_t> (column));
 
     // A column of its own.
-    if (others.size() < maxColumns)
+    if (others.size() < columnLimit)
         for (size_t index = 0; index <= others.size(); ++index)
         {
             auto& next = result.emplace_back (others);

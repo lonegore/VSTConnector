@@ -39,6 +39,7 @@ public:
 
         verifySlowFactory();
         verifyChainAndRestart();
+        verifyUnload();
         verifyEditors();
         verifyProfiles();
         verifyMissingPlugin();
@@ -181,6 +182,41 @@ private:
             expectWithinAbsoluteError (1000.0 * app->chain().latencySamples() / 48000.0, 50.0, 1e-9);
             app->setBypassed (app.id (0), true);
             expectEquals (app->chain().latencySamples(), 0);
+        }
+    }
+
+    void verifyUnload()
+    {
+        beginTest ("Unload keeps settings across restart; Load preserves bypass and enabling loads the plugin");
+        for (const auto& plugin : plugins)
+        {
+            const test::TemporaryFolder folder;
+            juce::String id;
+            {
+                App app (folder.path);
+                app->addEffect (plugin, 0);
+                id = app.id (0);
+                app->setUnloaded (id, true);
+                expect (app->chain()[0].isLoaded(), "an active plugin cannot be unloaded");
+                app->setBypassed (id, true);
+                app->openEditor (id);
+                app.gain (0).setValueNotifyingHost (0.73f);
+                app->setUnloaded (id, true);
+                const auto& effect = app->chain()[0];
+                expect (! effect.isLoaded() && ! effect.editorWindow && effect.record.unloaded && ! effect.record.state.isEmpty());
+            }
+            App app (folder.path);
+            const auto& effect = app->chain()[0];
+            expect (app.id (0) == id && effect.record.bypassed && effect.record.unloaded && ! effect.isLoaded());
+            expect (app->chain().nextToLoad() == nullptr && app->chain().namesNotLoaded().empty());
+            app->setUnloaded (id, false);
+            expect (test::pumpUntil ([&] { return effect.isLoaded(); }, 5000));
+            expect (effect.record.bypassed && ! effect.record.unloaded && app->chain().activeCount() == 0);
+            app->setUnloaded (id, true);
+            app->setBypassed (id, false);
+            expect (test::pumpUntil ([&] { return app->chain().activeCount() == 1; }, 5000));
+            if (effect.isLoaded())
+                expectWithinAbsoluteError (app.gain (0).getValue(), 0.73f, 0.001f);
         }
     }
 

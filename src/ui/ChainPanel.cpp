@@ -29,6 +29,8 @@ class ChainPanel::List final : public juce::ListBox
 public:
     explicit List (ChainPanel& owner) : ListBox ({}, &owner), panel (owner) {}
 
+    WheelScroll scroll { *getViewport() };
+
     bool keyPressed (const juce::KeyPress& key) override
     {
         const auto row = getSelectedRow();
@@ -83,16 +85,32 @@ public:
     explicit Row (ChainPanel& owner) : panel (owner)
     {
         addAndMakeVisible (enabledButton);
+        addChildComponent (unloadLink);
         addAndMakeVisible (openButton);
         addAndMakeVisible (menuButton);
         enabledButton.setMouseClickGrabsKeyboardFocus (false);
         enabledButton.onClick = [this] { panel.controller.setBypassed (effectId, ! enabledButton.getToggleState()); };
-        openButton.onClick = [this] { panel.controller.openEditor (effectId); };
+        unloadLink.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        unloadLink.setMouseClickGrabsKeyboardFocus (false);
+        unloadLink.onClick = [this] { panel.controller.setUnloaded (effectId, true); };
+        openButton.onClick = [this]
+        {
+            if (unloaded)
+                panel.controller.setUnloaded (effectId, false);
+            else
+                panel.controller.openEditor (effectId);
+        };
         menuButton.onClick = [this]
         {
             panel.list->selectRow (index);
             panel.showMenu (index);
         };
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        if (! panel.list->scroll.move (event, wheel))
+            juce::Component::mouseWheelMove (event, wheel);
     }
 
     void update (int newIndex, bool selected)
@@ -106,19 +124,27 @@ public:
         format = PluginHost::displayFormat (record.plugin);
         const auto available = panel.controller.canOpen (effect);
         isActive = available && ! record.bypassed;
-        secondary = record.bypassed ? tr (Text::bypass) : secondaryTextFor (effect, available || panel.controller.loadingEffect().isNotEmpty());
+        unloaded = record.unloaded;
+        secondary = unloaded ? tr (Text::unloaded) : record.bypassed ? tr (Text::bypass)
+                    : secondaryTextFor (effect, available || panel.controller.loadingEffect().isNotEmpty());
         isWarning = ! record.bypassed && (! available || effect.stateTransfer != EffectInstance::StateTransfer::unchecked)
                  && effect.stateTransfer != EffectInstance::StateTransfer::confirmed;
 
         enabledButton.setToggleState (! record.bypassed, juce::dontSendNotification);
-        enabledButton.setTitle (tr (Text::enableEffect, { name }));
-        enabledButton.setTooltip (tr (Text::enableEffect, { name }));
-        openButton.setButtonText (tr (Text::open));
-        openButton.setTitle (tr (Text::open) + " " + name);
-        openButton.setEnabled (available);
+        const auto hint = tr (unloaded ? Text::enableUnloadedHint : record.bypassed ? Text::enableEffect : Text::bypassHint, { name });
+        enabledButton.setTitle (hint);
+        enabledButton.setTooltip (hint);
+        unloadLink.setVisible (record.bypassed && ! unloaded && effect.isAvailable());
+        unloadLink.setButtonText (tr (Text::unloadEffect));
+        unloadLink.setTitle (unloadLink.getButtonText() + " " + name);
+        unloadLink.setTooltip (tr (Text::unloadHint, { name }));
+        openButton.setButtonText (tr (unloaded ? Text::loadEffect : Text::open));
+        openButton.setTitle (openButton.getButtonText() + " " + name);
+        openButton.setTooltip (unloaded ? tr (Text::loadHint, { name }) : openButton.getTitle());
+        openButton.setEnabled (available || unloaded);
         menuButton.setTitle (tr (Text::effectMenu, { name }));
         problem = effect.problem;
-        layoutTexts();
+        resized();
         repaint();
     }
 
@@ -129,11 +155,14 @@ public:
         auto area = getLocalBounds().withTrimmedRight (2);
         menuButton.setBounds (area.removeFromRight (28).withSizeKeepingCentre (28, 26));
         area.removeFromRight (5);
-        openButton.setBounds (area.removeFromRight (65).withSizeKeepingCentre (65, 26));
+        const auto openWidth = currentLanguage() == Language::russian ? 84 : 65;
+        const auto twoLines = unloadLink.isVisible() && getWidth() < narrowWidth + 20;
+        auto editor = area.removeFromRight (openWidth);
+        openButton.setBounds (twoLines ? editor.withHeight (22) : editor.withSizeKeepingCentre (openWidth, 26));
         badge = {};
 
         // In a narrow window the name is worth more than the format.
-        if (getWidth() >= narrowWidth)
+        if (getWidth() >= narrowWidth + (unloadLink.isVisible() ? 80 : 0))
         {
             area.removeFromRight (11);
             badge = area.removeFromRight (35).withSizeKeepingCentre (35, 19);
@@ -141,7 +170,7 @@ public:
 
         enabledButton.setBounds (24, 0, 20, getHeight() - 1);
         nameArea = area.withLeft (47).withTrimmedRight (8);
-        layoutTexts();
+        layoutTexts (twoLines);
     }
 
     juce::MouseCursor getMouseCursor() override
@@ -152,12 +181,11 @@ public:
     void paint (juce::Graphics& g) override
     {
         RowMotion::paint (g, getLocalBounds(), isSelected);
-        const auto nameWidth = juce::GlyphArrangement::getStringWidthInt (theme::font(), shownName);
         g.setFont (theme::font());
         g.setColour (isActive ? theme::text : theme::disabledText.brighter (0.2f));
         g.drawText (shownName, nameArea, juce::Justification::centredLeft, false);
         g.setColour (isWarning ? theme::warning : theme::secondaryText);
-        g.drawText (secondary, nameArea.withTrimmedLeft (nameWidth + 11), juce::Justification::centredLeft, true);
+        g.drawText (secondary, secondaryArea, juce::Justification::centredLeft, true);
         if (! badge.isEmpty())
             drawFormatBadge (g, badge, format);
     }
@@ -198,11 +226,23 @@ public:
 
 private:
     /** The name needs a tooltip only where it had to be shortened. */
-    void layoutTexts()
+    void layoutTexts (bool twoLines)
     {
         const auto font = theme::font();
-        const auto secondaryWidth = secondary.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (font, secondary) + 12;
-        shownName = theme::shortenedInMiddle (name, font, juce::jmax (juce::jmin (60, nameArea.getWidth()), nameArea.getWidth() - secondaryWidth));
+        const auto width = [&font] (const juce::String& text) { return juce::GlyphArrangement::getStringWidthInt (font, text); };
+        const auto linkWidth = unloadLink.isVisible() ? width (unloadLink.getButtonText()) + 18 : 0;
+        const auto reserved = twoLines || secondary.isEmpty() ? 0 : width (secondary) + 12 + linkWidth;
+        const auto minimum = unloadLink.isVisible() ? 0 : juce::jmin (60, nameArea.getWidth());
+        shownName = theme::shortenedInMiddle (name, font, juce::jmax (minimum, nameArea.getWidth() - reserved));
+        if (twoLines)
+        {
+            secondaryArea = nameArea.withRight (menuButton.getX()).withTop (22);
+            nameArea.setHeight (22);
+        }
+        else
+            secondaryArea = nameArea.withTrimmedLeft (width (shownName) + 11);
+        if (unloadLink.isVisible())
+            unloadLink.setBounds (secondaryArea.withX (secondaryArea.getX() + width (secondary) + 1).withWidth (linkWidth));
         juce::StringArray tip;
 
         if (shownName != name)
@@ -218,11 +258,22 @@ private:
 
     ChainPanel& panel;
     int index = 0;
-    bool isSelected = false, isActive = false, isWarning = false;
+    bool isSelected = false, isActive = false, isWarning = false, unloaded = false;
     bool wasDragged = false; // stays set after a cancelled drag until the button is released
     juce::String effectId, name, shownName, secondary, problem, format;
-    juce::Rectangle<int> nameArea, badge;
+    juce::Rectangle<int> nameArea, secondaryArea, badge;
     juce::ToggleButton enabledButton;
+    struct UnloadLink final : juce::TextButton
+    {
+        void paintButton (juce::Graphics& g, bool isOver, bool isDown) override
+        {
+            auto font = theme::font();
+            font.setUnderline (isOver || hasKeyboardFocus (false));
+            g.setFont (font);
+            g.setColour (isDown ? theme::accentDark : theme::accent);
+            g.drawText (getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+        }
+    } unloadLink;
     PushButton openButton;
     IconButton menuButton { theme::Icon::dots };
 };
@@ -388,7 +439,9 @@ void ChainPanel::showMenu (int row)
     auto& target = controller;
     juce::PopupMenu menu;
 
-    if (controller.canOpen (effect))
+    if (effect.record.unloaded)
+        menu.addItem (tr (Text::loadEffect), [&target, id] { target.setUnloaded (id, false); });
+    else if (controller.canOpen (effect))
         menu.addItem (tr (Text::open), [&target, id] { target.openEditor (id); });
     else
         menu.addItem (tr (Text::reload), [&target, id] { target.reloadEffect (id); });

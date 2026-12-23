@@ -298,6 +298,31 @@ private:
 
         expectEquals (juce::FloatVectorOperations::findMaximum (mainOut.data(), 960), 0.0f);
         expectEquals (juce::FloatVectorOperations::findMaximum (monitorOut.data(), 480), 0.0f);
+
+        beginTest ("Direct monitoring copies mono, stereo and silent Windows packets into the headphone feed");
+        MonitorInput input (monitor);
+        input.prepare (960);
+        monitor.setMuted (false);
+        monitor.prepare (rateHz, 480, { rateHz, 2, 480, 480, ChannelChoice::both });
+        std::vector<float> mic (960, 0.5f), phones (960);
+        const auto listen = [&] (const float* samples, int channels)
+        {
+            for (int i = 0; i < 20; ++i)
+            {
+                input.captured (samples, 480, channels, false, time);
+                monitor.render (phones.data(), 480, time + 0.002);
+                time += 0.01;
+            }
+        };
+        listen (mic.data(), 1);
+        expectWithinAbsoluteError (phones[900], 0.0625f, 1.0e-3f);
+        expectEquals (phones[901], phones[900]);
+        for (size_t i = 1; i < mic.size(); i += 2)
+            mic[i] = -0.5f;
+        listen (mic.data(), 2);
+        expectWithinAbsoluteError (phones[901], -0.0625f, 1.0e-3f);
+        listen (nullptr, 2);
+        expectEquals (juce::FloatVectorOperations::findMaximum (phones.data(), 960), 0.0f);
     }
 
     void testBypass()

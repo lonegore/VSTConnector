@@ -27,7 +27,7 @@ public:
     /** The panels of each column from top to bottom, as indices of the items. */
     using Columns = std::vector<std::vector<int>>;
 
-    Workspace (std::vector<Item> panels, const juce::String& standardArrangement);
+    Workspace (std::vector<Item> panels, const juce::String& standardArrangement, int columnLimit = maxColumns);
     ~Workspace() override;
 
     /** The user has arranged the panels differently. */
@@ -83,6 +83,7 @@ private:
     void scrollBarMoved (juce::ScrollBar* bar, double start) override;
 
     const std::vector<Item> items;
+    const size_t columnLimit;
     const Columns standard;
     Columns columns;
     Geometry geometry;

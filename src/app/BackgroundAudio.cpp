@@ -453,6 +453,7 @@ bool BackgroundAudio::readStates()
                 if (auto* effect = route->rack.find (record.id); effect && ! effect->isLoaded())
                 {
                     record.bypassed = effect->record.bypassed;
+                    record.unloaded = effect->record.unloaded;
                     effect->record = std::move (record);
                 }
         }
@@ -513,6 +514,12 @@ void BackgroundAudio::reload()
                 rack.insertRecord (std::move (record), index);
             else if ((previous != index && ! rack.move (record.id, index)) || ! rack.setBypassed (record.id, record.bypassed))
                 return app.report (directPage, tr (Text::pluginStuck));
+            else if (rack.setUnloaded (record.id, record.unloaded) && record.unloaded && rack[index].stateEdited)
+            {
+                // Closing an editor can commit parameters that were absent at the last flush.
+                routes.dirty = true;
+                routes.write (false);
+            }
             ++index;
         }
         if (! rack.setAllBypassed (draft.bypassed))

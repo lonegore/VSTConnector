@@ -48,7 +48,7 @@ private:
 class MonitorPanel final : public GroupPanel
 {
 public:
-    explicit MonitorPanel (AppController& controller);
+    explicit MonitorPanel (AppController& controller, std::function<const Endpoint*()> directInput = {});
 
     void refresh();
     void resized() override;
@@ -57,6 +57,7 @@ public:
 
 private:
     AppController& controller;
+    std::function<const Endpoint*()> directInput;
     DeviceBox deviceBox;
     juce::Slider levelSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     TextLabel levelLabel { theme::secondaryText, juce::Justification::centredRight };

@@ -211,6 +211,19 @@ juce::String shortenedInMiddle (const juce::String& name, const juce::Font& used
     return ellipsis;
 }
 
+juce::String wrapMetrics (const juce::String& metrics, const juce::Font& usedFont, int width)
+{
+    const auto fits = [&] (const juce::String& line) { return juce::GlyphArrangement::getStringWidthInt (usedFont, line) <= width; };
+    if (metrics.isEmpty() || fits (metrics))
+        return metrics;
+
+    const auto divider = juce::String::fromUTF8 (" · ");
+    for (auto split = metrics.lastIndexOf (divider); split > 0; split = metrics.substring (0, split).lastIndexOf (divider))
+        if (fits (metrics.substring (0, split)))
+            return metrics.substring (0, split) + "\n" + metrics.substring (split + divider.length());
+    return metrics;
+}
+
 bool animationsAreEnabled()
 {
     BOOL enabled = TRUE;
@@ -248,7 +261,7 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, b
 {
     g.setFont (font());
     g.setColour (! button.isEnabled() ? disabledText : button.getToggleState() ? accent : text);
-    g.drawFittedText (button.getButtonText(), button.getLocalBounds().reduced (6, 0), juce::Justification::centred, 1, 0.8f);
+    g.drawText (button.getButtonText(), button.getLocalBounds().reduced (4, 0), juce::Justification::centred);
 }
 
 void LookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isOver, bool)
@@ -265,7 +278,7 @@ void LookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& butto
 
     g.setFont (font());
     g.setColour (button.isEnabled() ? text : disabledText);
-    g.drawFittedText (button.getButtonText(), bounds.withTrimmedLeft (22), juce::Justification::centredLeft, 1, 0.8f);
+    g.drawText (button.getButtonText(), bounds.withTrimmedLeft (22), juce::Justification::centredLeft);
 }
 
 void LookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
@@ -302,7 +315,7 @@ void LookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
         g.drawText (shortenedInMiddle (label.getText(), usedFont, area.getWidth()), area, label.getJustificationType(), false);
     else
         g.drawFittedText (label.getText(), area, label.getJustificationType(),
-                          juce::jmax (1, static_cast<int> (static_cast<float> (area.getHeight()) / usedFont.getHeight())), 0.85f);
+                          juce::jmax (1, static_cast<int> (static_cast<float> (area.getHeight()) / usedFont.getHeight())), 1.0f);
 }
 
 void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float, float,
@@ -374,7 +387,7 @@ void LookAndFeel::drawPopupMenuItem (juce::Graphics& g, const juce::Rectangle<in
 
     g.setFont (font());
     g.setColour (! isActive ? disabledText : colour != nullptr ? *colour : text);
-    g.drawFittedText (itemText, row, juce::Justification::centredLeft, 1, 0.9f);
+    g.drawText (itemText, row, juce::Justification::centredLeft);
 
     if (shortcut.isNotEmpty())
     {

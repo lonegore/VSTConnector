@@ -73,6 +73,9 @@ void drawSquare (juce::Graphics& g, juce::Rectangle<float> area, bool isOn, juce
 /** Shortens the middle of a long name: device names often differ at the end. */
 juce::String shortenedInMiddle (const juce::String& name, const juce::Font& font, int width);
 
+/** Split a long line of measurements between complete values. */
+juce::String wrapMetrics (const juce::String& metrics, const juce::Font& font, int width);
+
 /** Below the explained element and in line with its left edge; above it where there is no room. */
 juce::Rectangle<int> tooltipBounds (juce::Rectangle<int> element, int width, int height, juce::Rectangle<int> window);
 

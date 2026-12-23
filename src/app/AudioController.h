@@ -50,7 +50,7 @@ public:
     /** Silences the outputs while the chain is incomplete. Independent of the user's mute. */
     void setHeld (bool held);
 
-    juce::Result startListening();
+    juce::Result startListening (const juce::String& directInput = {});
     void stopListening() { engine.stopMonitor(); }
     bool isListening() const noexcept { return engine.isMonitorOpen(); }
     void chooseMonitor (const Endpoint& endpoint);
@@ -67,7 +67,12 @@ public:
 
 private:
     juce::Result applyWhileRunning (const Settings& previous);
-    void applyMute() noexcept { engine.setMuted (settings.muted || held); }
+    void applyMute() noexcept { applyMute (engine.monitoredInput()); }
+    void applyMute (const juce::String& directInput) noexcept
+    {
+        // A deferred cable profile can stay on hold for the entire APO session.
+        engine.setMuted (settings.muted || held, settings.muted || (held && directInput.isEmpty()));
+    }
 
     Settings& settings;
     AudioEngine& engine;

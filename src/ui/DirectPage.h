@@ -55,6 +55,7 @@ private:
     DirectRoutes& routes;
     CatalogPanel plugins;
     Devices devicesPanel { *this };
+    MonitorPanel monitor;
     Workspace workspace;
     NoticeBox notice;
     TextLabel hint { theme::secondaryText };
@@ -63,6 +64,7 @@ private:
     PushButton mute { theme::Icon::microphoneOff };
     juce::Component content;
     juce::Viewport viewport;
+    WheelScroll deviceScroll { viewport };
     GroupAnimation unrolling { theme::panel };
     juce::OwnedArray<Group> groups;
     RowMotion motion { *this, [this] (double seconds, double share) { return slideGroups (seconds, share); } };

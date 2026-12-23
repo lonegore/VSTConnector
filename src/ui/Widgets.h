@@ -27,6 +27,21 @@ private:
     juce::VBlankAttachment frames;
 };
 
+/** Accumulate wheel steps while the viewport catches up. Dragging the scrollbar takes priority. */
+class WheelScroll final
+{
+public:
+    explicit WheelScroll (juce::Viewport& view) : viewport (view) {}
+    bool move (const juce::MouseEvent&, const juce::MouseWheelDetails&);
+
+private:
+    bool advance (double share);
+    juce::Viewport& viewport;
+    double position = 0.0;
+    int target = 0;
+    RowMotion motion { viewport, [this] (double, double share) { return advance (share); } };
+};
+
 /** A snapshot shared by both sortable lists. The shadow sits outside the selection stripe. */
 class LiftedRow final : public juce::Component
 {

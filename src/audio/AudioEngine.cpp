@@ -11,6 +11,22 @@ namespace
 
 constexpr auto shortestPlaybackPeriodSeconds = 0.005;
 
+void copyInput (const float* data, int frames, int channels, ChannelChoice choice, juce::AudioBuffer<float>& stereo, int offset)
+{
+    if (! data)
+        return stereo.clear (offset, frames);
+
+    const auto leftSource = channels > 1 && choice == ChannelChoice::second ? 1 : 0;
+    const auto rightSource = channels > 1 && choice != ChannelChoice::first ? 1 : 0;
+    auto* left = stereo.getWritePointer (0, offset);
+    auto* right = stereo.getWritePointer (1, offset);
+    for (int frame = 0; frame < frames; ++frame)
+    {
+        left[frame] = data[frame * channels + leftSource];
+        right[frame] = data[frame * channels + rightSource];
+    }
+}
+
 constexpr int commonBufferSizes[] = { 48,  64,  96,  128, 160, 192, 224,  256,  288,  320,  352,  384,  416,  448,  480,  512,
                                       576, 640, 704, 768, 832, 896, 960, 1024, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 2048 };
 
@@ -161,14 +177,15 @@ juce::Result AudioEngine::failure() const
     return playback.failure();
 }
 
-juce::Result AudioEngine::startMonitor (const juce::String& endpointId)
+juce::Result AudioEngine::startMonitor (const juce::String& endpointId, const juce::String& directInput)
 {
     stopMonitor();
 
-    if (! isRunning())
+    const bool direct = directInput.isNotEmpty();
+    if (! direct && ! isRunning())
         return juce::Result::fail (tr (Text::startFirst));
 
-    if (endpointId == route.outputId)
+    if (isOpen() && endpointId == route.outputId)
         return juce::Result::fail (tr (Text::sameAsOutput));
 
     EndpointFormat format;
@@ -176,22 +193,55 @@ juce::Result AudioEngine::startMonitor (const juce::String& endpointId)
     if (const auto result = EndpointCatalog::queryFormat (endpointId, format); result.failed())
         return result;
 
-    if (const auto result = monitor.open (endpointId, playbackPeriodFor (format, blockFrames())); result.failed())
-        return result;
-
-    const auto& target = monitor.format();
-    monitorFeed.prepare (sampleRateHz(), burstFrames(),
-                         { target.sampleRateHz, target.channels, target.periodFrames, target.bufferFrames, ChannelChoice::both });
-
-    if (const auto result = monitor.start(); result.failed())
+    if (direct)
     {
-        monitor.close();
+        EndpointFormat input;
+        if (const auto result = EndpointCatalog::queryFormat (directInput, input); result.failed())
+            return result;
+        if (const auto result = monitorCapture.open (directInput, input.defaultPeriodFrames); result.failed())
+            return result;
+        monitorInput.prepare (monitorCapture.format().bufferFrames);
+    }
+
+    const auto period = direct ? monitorCapture.format().periodFrames : blockFrames();
+    auto result = monitor.open (endpointId, playbackPeriodFor (format, period));
+    if (result.wasOk())
+    {
+        const auto& target = monitor.format();
+        monitorFeed.prepare (direct ? monitorCapture.format().sampleRateHz : sampleRateHz(), direct ? period : burstFrames(),
+                             { target.sampleRateHz, target.channels, target.periodFrames, target.bufferFrames, ChannelChoice::both });
+        result = monitor.start();
+    }
+    if (result.wasOk() && direct)
+        result = monitorCapture.start();
+
+    if (result.failed())
+    {
+        stopMonitor();
         return result;
     }
 
+    monitorInputId = directInput;
     monitorOpened = true;
-    monitorActive.store (true);
+    monitorActive.store (! direct);
     return juce::Result::ok();
+}
+
+juce::Result AudioEngine::monitorFailure() const
+{
+    if (monitorInputId.isNotEmpty())
+        if (const auto result = monitorCapture.failure(); result.failed())
+            return result;
+    return monitor.failure();
+}
+
+void MonitorInput::captured (const float* data, int frames, int channels, bool, double now) noexcept
+{
+    if (frames <= 0 || frames > stereo.getNumSamples())
+        return;
+    juce::AudioBuffer<float> packet (stereo.getArrayOfWritePointers(), 2, frames);
+    copyInput (data, frames, channels, ChannelChoice::both, packet, 0);
+    feed.push (packet, now);
 }
 
 void AudioEngine::stopMonitor()
@@ -203,14 +253,16 @@ void AudioEngine::stopMonitor()
     while (monitorPushing.load())
         juce::Thread::yield();
 
+    monitorCapture.close();
+    monitorInputId.clear();
     monitor.close();
     monitorOpened = false;
 }
 
-void AudioEngine::setMuted (bool muted) noexcept
+void AudioEngine::setMuted (bool cableMuted, bool monitorMuted) noexcept
 {
-    mainFeed.setMuted (muted);
-    monitorFeed.setMuted (muted);
+    mainFeed.setMuted (cableMuted);
+    monitorFeed.setMuted (monitorMuted);
 }
 
 AudioEngine::Peaks AudioEngine::takePeaks() noexcept
@@ -257,30 +309,12 @@ void AudioEngine::CaptureClient::captured (const float* data, int frames, int ch
 
 void AudioEngine::collect (const float* interleaved, int frames, int channels) noexcept
 {
-    const auto leftSource = channels > 1 && route.inputChannels == ChannelChoice::second ? 1 : 0;
-    const auto rightSource = channels > 1 && route.inputChannels != ChannelChoice::first ? 1 : 0;
-
     while (frames > 0)
     {
         const auto count = std::min (frames, block.getNumSamples() - blockFill);
-        auto* left = block.getWritePointer (0, blockFill);
-        auto* right = block.getWritePointer (1, blockFill);
-
-        if (interleaved == nullptr)
-        {
-            juce::FloatVectorOperations::clear (left, count);
-            juce::FloatVectorOperations::clear (right, count);
-        }
-        else
-        {
-            for (int frame = 0; frame < count; ++frame)
-            {
-                left[frame] = interleaved[frame * channels + leftSource];
-                right[frame] = interleaved[frame * channels + rightSource];
-            }
-
+        copyInput (interleaved, count, channels, route.inputChannels, block, blockFill);
+        if (interleaved)
             interleaved += count * channels;
-        }
 
         blockFill += count;
         frames -= count;

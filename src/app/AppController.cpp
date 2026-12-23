@@ -378,12 +378,14 @@ void AppController::setMuted (bool muted)
     sendChangeMessage();
 }
 
-void AppController::setListening (bool listening)
+void AppController::setListening (bool listening, const juce::String& directInput)
 {
     if (! listening)
         audio.stopListening();
-    else if (const auto result = audio.startListening(); result.failed())
-        report (result.getErrorMessage());
+    else if (directInput.isNotEmpty() && ! direct->monitorInput (directInput))
+        report (Page::direct, tr (Text::monitorInputHint));
+    else if (const auto result = audio.startListening (directInput); result.failed())
+        report (directInput.isEmpty() ? Page::cable : Page::direct, result.getErrorMessage());
 
     sendChangeMessage();
 }
@@ -486,6 +488,7 @@ void AppController::checkUnattendedStart()
 
 void AppController::timerCallback()
 {
+    const auto input = engine.monitoredInput();
     const auto problems = audio.collectProblems();
 
     if (problems.main.failed())
@@ -495,7 +498,9 @@ void AppController::timerCallback()
     }
 
     if (problems.monitor.failed())
-        report (tr (Text::monitorGone, { problems.monitor.getErrorMessage() }));
+        report (input.isEmpty() ? Page::cable : Page::direct, tr (Text::monitorGone, { problems.monitor.getErrorMessage() }));
+    else if (input.isNotEmpty() && ! direct->monitorInput (input))
+        setListening (false);
 
     const auto now = juce::Time::getMillisecondCounter();
 
@@ -578,7 +583,18 @@ void AppController::moveEffect (const juce::String& id, int newIndex)
 
 void AppController::setBypassed (const juce::String& id, bool bypassed)
 {
+    if (! bypassed && rack.setUnloaded (id, false, loadsOnDemand()) && ! loadsOnDemand())
+        scheduleLoading();
     chainEdited (rack.setBypassed (id, bypassed));
+}
+
+void AppController::setUnloaded (const juce::String& id, bool unloaded)
+{
+    if (! rack.setUnloaded (id, unloaded, loadsOnDemand()))
+        return;
+    if (! unloaded && ! loadsOnDemand())
+        scheduleLoading();
+    chainEdited (true);
 }
 
 void AppController::setAllBypassed (bool bypassed)

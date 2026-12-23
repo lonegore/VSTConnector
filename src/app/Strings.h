@@ -17,9 +17,10 @@ enum class Text
     audioDevices, input, output, sampleRate, bufferSize, samplesAndMs, start, stop, mute, unmute, chooseDevice,
     deviceMissing, clipping, rateUnknown, openSoundSettings, hertz,
     // Monitoring
-    monitoring, listen, stopListening, monitorLevel, monitorHint,
+    monitoring, listen, stopListening, monitorLevel, monitorHint, monitorInputHint,
     // Chain
-    effectChain, activeCount, bypassAll, notLoaded, open, bypass, moveUp, moveDown, removeEffect,
+    effectChain, activeCount, bypassAll, notLoaded, open, bypass, unloaded, unloadEffect, loadEffect,
+    unloadHint, loadHint, enableUnloadedHint, bypassHint, moveUp, moveDown, removeEffect,
     enableEffect, emptyChain, dragHint, chainOutput, effectMenu, reload,
     // Catalogue
     plugins, searchHint, unknownVendor, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,

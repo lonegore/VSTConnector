@@ -40,12 +40,22 @@ cable effects only load on Start.
 `Capture` holds the message thread during startup and checks dry playback alongside silent capture.
 It moves a powered-off test chain between two simulated devices, verifies the processed level after
 powering it back on and checks rollback with an occupied destination and a write-denied source.
+It also unloads a bypassed plugin in the background engine, reconnects the interface and checks
+that Load preserves bypass and enabling restores the saved gain. `App` repeats the restart and
+state checks for VST2 and VST3. `Ui` checks the Unload link beside Bypass, its position in narrow
+rows, the Load button and the localized tooltips.
+`Signal` feeds mono, stereo and silent packets into the APO monitoring path. `Ui` checks
+the panel below Audio devices, enables Listen only after installation on a simulated microphone
+and verifies that a failed connection stays on that tab. It also checks that device statistics
+wrap between measurements at four widths in both languages.
 
 `Ui` checks independent input and output groups in both languages, including selection, dragging,
 keyboard bypass, catalogue insertion, deletion and opening a separate test VST3 editor. Switching
 tabs preserves edits. The tests move device rows, cancel a drag with Escape and reload the saved
 order. Device headers keep their width when expanding a chain brings up the scrollbar. The power button
 works even with a collapsed chain. Moving the catalogue on one tab must preserve the layout on the other tab.
+Removing the second effect leaves exactly one row. Wheel scrolling checks intermediate frames in the
+chain, device list and catalogue. Only a chain that fits in full passes the wheel on to the devices.
 The dragged effect and device rows must both retain the full selection stripe and cast a shadow.
 Collapsed devices use the same height, separators and frame timing as effects. Drag slowly through
 several rows, reverse mid-slide and hold at the viewport edge to exercise scrolling.

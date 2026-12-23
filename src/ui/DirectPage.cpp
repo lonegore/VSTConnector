@@ -106,7 +106,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
     {
         // Child listeners also receive wheel events already handled by the plugin list.
-        if (event.eventComponent == this)
+        if (event.eventComponent == this && ! owner.deviceScroll.move (event, wheel))
             juce::Component::mouseWheelMove (event, wheel);
     }
 
@@ -188,10 +188,16 @@ public:
         panel.refresh();
     }
 
+    void setUnloaded (const juce::String& id, bool unloaded) override
+    {
+        route.setUnloaded (id, unloaded);
+        panel.refresh();
+    }
+
     void openEditor (const juce::String& id) override
     {
         const auto index = chain().indexOf (id);
-        if (index >= 0 && ! chain()[index].isAvailable() && ! chain()[index].record.suspended)
+        if (index >= 0 && ! chain()[index].isAvailable() && ! chain()[index].record.suspended && ! chain()[index].record.unloaded)
             reloadEffect (id);
         route.openEditor (id);
     }
@@ -260,7 +266,8 @@ public:
             text << "   ·   " << metrics;
         const auto active = ! route.effectsStopped() && route.link() == CaptureHost::Link::connected;
         details.setColour (juce::Label::textColourId, isProblem ? theme::warning : active ? theme::accent : theme::secondaryText);
-        details.setText (text, juce::dontSendNotification);
+        details.setText (text == metrics ? theme::wrapMetrics (text, details.getFont(), details.getWidth()) : text,
+                         juce::dontSendNotification);
         juce::StringArray others;
         if (route.group().isNotEmpty())
             for (const auto& peer : owner.routes.all())
@@ -281,7 +288,7 @@ public:
         // Keep the neighbouring device header in view even with a long chain.
         const auto reserve = owner.groups.size() > 1 ? headerHeight : 0;
         const auto available = juce::jmax (2, (owner.viewport.getHeight() - reserve - fixed) / ChainPanel::rowHeight);
-        return fixed + ChainPanel::rowHeight * juce::jlimit (2, available, chain().size());
+        return fixed + ChainPanel::rowHeight * juce::jlimit (1, available, chain().size());
     }
 
     void resized() override
@@ -303,6 +310,7 @@ public:
         auto row = getLocalBounds().withTrimmedTop (headerHeight).removeFromTop (detailsHeight).reduced (theme::gap, 0);
         enable.setBounds (row.removeFromRight (132).withSizeKeepingCentre (132, theme::controlHeight));
         details.setBounds (row.withTrimmedRight (8));
+        updateDetails();
         if (route.isExpanded())
             panel.setBounds (getLocalBounds().withTrimmedTop (headerHeight + detailsHeight).withTrimmedBottom (8));
     }
@@ -456,7 +464,15 @@ private:
 
 DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes)
     : controller (appController), routes (directRoutes), plugins (appController),
-      workspace ({ { &devicesPanel, "devices", 0, 260, true }, { &plugins, "plugins", 306, 240, true } }, "devices|plugins"),
+      monitor (appController, [this] () -> const Endpoint*
+      {
+          if (routes.isChangingSetup())
+              return nullptr;
+          const auto* route = selectedRoute();
+          return routes.monitorInput (route && route->direction == EndpointDirection::capture ? route->device().id : juce::String());
+      }),
+      workspace ({ { &devicesPanel, "devices", 0, 260, true }, { &monitor, "monitoring", 296, MonitorPanel::height, false },
+                   { &plugins, "plugins", 306, 240, true } }, "devices,monitoring|plugins", 2),
       notice (appController, AppController::Page::direct)
 {
     for (auto* child : std::initializer_list<juce::Component*> { &hint, &input, &output, &startStop, &mute, &sound, &workspace })
@@ -466,7 +482,10 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
     devicesPanel.addChildComponent (notice);
     viewport.setViewedComponent (&content, false);
     viewport.setScrollBarsShown (true, false);
-    workspace.setArrangement (controller.appSettings().directPanelArrangement);
+    auto arrangement = controller.appSettings().directPanelArrangement;
+    if (! arrangement.contains ("monitoring"))
+        arrangement = arrangement.replace ("devices", "devices,monitoring");
+    workspace.setArrangement (arrangement);
     workspace.onArranged = [this] { controller.setDirectPanelArrangement (workspace.arrangement()); };
     input.onClick = [this] { addRoute (EndpointDirection::capture); };
     output.onClick = [this] { addRoute (EndpointDirection::render); };
@@ -564,6 +583,7 @@ void DirectPage::select (Group* group)
     if (selected != group)
     {
         selected = group;
+        monitor.refresh();
         content.repaint();
         if (onProfileChanged)
             onProfileChanged();
@@ -628,6 +648,7 @@ void DirectPage::refresh (bool recheck)
             addRoute (EndpointDirection::capture, controller.appSettings().input);
     }
     updateHint();
+    monitor.refresh();
     notice.refresh();
     for (auto* group : groups)
         group->refresh (recheck);

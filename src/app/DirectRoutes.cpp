@@ -182,7 +182,24 @@ void DirectRoute::addEffect (const juce::PluginDescription& plugin, int index)
 
 void DirectRoute::removeEffect (const juce::String& id) { edited (rack.remove (id)); }
 void DirectRoute::moveEffect (const juce::String& id, int newIndex) { edited (rack.move (id, newIndex)); }
-void DirectRoute::setBypassed (const juce::String& id, bool bypassed) { edited (rack.setBypassed (id, bypassed)); }
+void DirectRoute::setBypassed (const juce::String& id, bool bypassed)
+{
+    if (! bypassed && rack.setUnloaded (id, false, ! isEnabled()) && isActive())
+        owner.scheduleLoading();
+    edited (rack.setBypassed (id, bypassed));
+}
+
+void DirectRoute::setUnloaded (const juce::String& id, bool unloaded)
+{
+    if (unloaded && isEnabled() && owner.background && ! owner.background->flush())
+        return;
+    if (! rack.setUnloaded (id, unloaded, ! isEnabled()))
+        return;
+    if (! unloaded && isActive())
+        owner.scheduleLoading();
+    edited();
+}
+
 void DirectRoute::setAllBypassed (bool bypassed) { edited (rack.setAllBypassed (bypassed)); }
 
 juce::Result DirectRoute::loadEffect (const juce::String& id)
@@ -208,7 +225,7 @@ juce::Result DirectRoute::loadEffect (const juce::String& id)
 void DirectRoute::openEditor (const juce::String& id)
 {
     const auto index = rack.indexOf (id);
-    if (index < 0 || rack[index].record.suspended)
+    if (index < 0 || rack[index].record.suspended || rack[index].record.unloaded)
         return;
     if (owner.background && ! owner.background->isEngine() && isEnabled())
         return owner.background->edit (id, true);
@@ -422,6 +439,28 @@ void DirectRoutes::resetDropouts()
         route->host.resetDropouts();
 }
 
+const Endpoint* DirectRoutes::monitorInput (const juce::String& preferredId) const
+{
+    if (paused)
+        return nullptr;
+    const Endpoint* input = nullptr;
+    for (const auto& route : routes)
+    {
+        const auto& id = route->device().id;
+        if (route->direction != EndpointDirection::capture || ! route->isEnabled()
+            || (preferredId.isNotEmpty() && preferredId != id))
+            continue;
+        // Never guess which of several microphones the user meant.
+        if (input || ! route->setup().installed || route->setup().outdated || route->setup().obstacle != CaptureSetup::Obstacle::none
+            || route->link() == CaptureHost::Link::off || route->link() == CaptureHost::Link::stuck)
+            return nullptr;
+        input = controller.endpoints().find (id, EndpointDirection::capture);
+        if (! input)
+            return nullptr;
+    }
+    return input;
+}
+
 bool DirectRoutes::uses (const juce::String& id) const
 {
     return id.isNotEmpty() && std::any_of (routes.begin(), routes.end(), [&] (const auto& route)
@@ -570,7 +609,14 @@ void DirectRoutes::syncGroup (DirectRoute& source)
         if (same)
         {
             for (int i = 0; i < target.size(); ++i)
-                ok = target.setBypassed (target[i].record.id, source.rack[i].record.bypassed) && ok;
+            {
+                const auto& id = target[i].record.id;
+                const auto& record = source.rack[i].record;
+                ok = target.setBypassed (id, record.bypassed) && ok;
+                target.setUnloaded (id, record.unloaded);
+            }
+            if (peer->isActive() && target.nextToLoad())
+                scheduleLoading();
         }
         else
         {
@@ -998,6 +1044,8 @@ void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::String
     }
     if (const auto& notice = controller.notice (directPage); notice && notice->action == AppController::NoticeAction::restartDevice)
         controller.dismissNotice (directPage);
+    if (const auto& input = controller.audioEngine().monitoredInput(); input.isNotEmpty() && ids.contains (input, true))
+        controller.setListening (false);
     changingSetup = true;
     const DeviceChoice target { ids.size() == 1 ? ids[0] : juce::String(), names.joinIntoString (", ") };
 

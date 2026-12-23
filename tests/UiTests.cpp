@@ -102,6 +102,7 @@ private:
         settings.input = { studio.mic.id, studio.mic.name };
         settings.output = { studio.cable.id, studio.cable.name };
         settings.monitor = { studio.phones.id, studio.phones.name };
+        settings.directPanelArrangement = "devices|plugins"; // before cable-free monitoring
         settings.folders = { { "C:\\Program Files\\Common Files\\VST3" }, { "C:\\Program Files\\VstPlugins" }, { "D:\\Audio\\Effects", false } };
         expect (settings.save (data.getChildFile ("settings.json")).wasOk());
 
@@ -286,10 +287,13 @@ private:
                     verifyDeviceProfiles (controller, view, *add->findParentComponentOfClass<DirectPage>());
                 }
                 profiles[1]->setText ("Music", juce::sendNotificationSync);
+                // Leave room for the drop between rows 2 and 3 without scrolling the chain.
+                view.setSize (view.getWidth(), MainView::preferredHeight + MonitorPanel::height + theme::gap);
                 expect (headerProfile && headerProfile->getText() == "Music" && controller.activeProfileId() == profile);
                 expect (profiles[0]->getText() == "Voice chat" && profiles[1]->getText() == "Music");
                 expect (profiles[0]->getParentComponent()->getHeight() > profiles[1]->getParentComponent()->getHeight());
                 verifyDraftChain (controller, view, *profiles[0]->getParentComponent(), *profiles[1]->getParentComponent());
+                view.setSize (view.getWidth(), MainView::preferredHeight);
                 expect (headerProfile && headerProfile->getText() == "Voice chat");
                 folds[1]->onClick();
                 expect (folds[1]->getTitle() == tr (Text::unfoldGroup));
@@ -300,6 +304,8 @@ private:
                 const auto& mic = *routes.all().front();
                 auto* install = findButton (*profiles[0]->getParentComponent(), tr (Text::installApo));
                 expect (install && install->getTooltip() == tr (Text::installApoHint));
+                auto* listen = findButton (*add->getParentComponent(), tr (Text::listen));
+                expect (listen && ! listen->isEnabled(), "A draft cannot open a microphone");
                 routes.changeDevice (mic, CaptureSetup::Action::install);
                 expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && mic.link() == CaptureHost::Link::connected
                                                       && mic.loadingEffect().isEmpty() && mic.chain().namesNotLoaded().empty(); }, 5000));
@@ -307,12 +313,42 @@ private:
                 view.refresh();
                 auto* uninstall = findButton (*profiles[0]->getParentComponent(), tr (Text::uninstallApo));
                 expect (uninstall && uninstall->getTooltip() == tr (Text::uninstallApoHint));
+                expect (listen && listen->isEnabled() && listen->getTooltip().contains (mic.device().label),
+                        "Listen is available on an installed microphone without starting the cable");
+                expect (! controller.audioState().isListening() && ! controller.audioState().isRunning());
+                if (listen)
+                {
+                    auto* panel = listen->findParentComponentOfClass<MonitorPanel>();
+                    auto* devices = profiles[0]->findParentComponentOfClass<GroupPanel>();
+                    expect (panel && devices && panel->getY() > devices->getBottom() && panel->getX() == devices->getX(),
+                            "Monitoring follows Audio devices");
+                    listen->onClick(); // the synthetic endpoints cannot be opened through WASAPI
+                    expect (! controller.audioState().isListening() && controller.notice (AppController::Page::direct)
+                            && ! controller.notice(), "Monitor failure stays on the direct tab");
+                    controller.dismissNotice (AppController::Page::direct);
+                }
                 juce::String details;
                 for (auto* child : profiles[0]->getParentComponent()->getChildren())
                     if (auto* label = dynamic_cast<juce::Label*> (child))
                         details = label->getText();
                 expect (details.startsWith (formatRate (48000)), "Device details start with the format, without repeating the header: " + details);
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight + MonitorPanel::height + theme::gap);
                 snapshot (view, "direct-" + code);
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                const auto metrics = tr (Text::directMetrics, { "48000", "480", "100.3", "110.3", "29.1", "267" });
+                TextLabel label (theme::accent);
+                for (const int width : { 568, 450, 420, 378 })
+                {
+                    const auto wrapped = theme::wrapMetrics (metrics, label.getFont(), width);
+                    expect (wrapped.replace ("\n", juce::String::fromUTF8 (" · ")) == metrics, "Keep values and units together");
+                    const auto lines = juce::StringArray::fromLines (wrapped);
+                    expectEquals (lines.size(), juce::GlyphArrangement::getStringWidthInt (label.getFont(), metrics) <= width ? 1 : 2);
+                    for (const auto& line : lines)
+                        expect (juce::GlyphArrangement::getStringWidthInt (label.getFont(), line) <= width, line);
+                    label.setSize (width, 39);
+                    label.setText (wrapped, juce::dontSendNotification);
+                    snapshot (label, "metrics-" + code + "-" + juce::String (width));
+                }
                 expectTextsFit (view, "direct");
                 if (power.size() == 2)
                 {
@@ -335,8 +371,9 @@ private:
                 view.setSize (MainView::minimumWidth, MainView::minimumHeight);
                 snapshot (view, "direct-small-" + code);
                 expectTextsFit (view, "direct-small");
-                view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight + MonitorPanel::height + theme::gap);
                 verifyDeviceOrder (controller, view, *profiles[0]->getParentComponent(), *profiles[1]->getParentComponent());
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight);
                 folds[0]->onClick();
                 juce::Component::SafePointer<IconButton> removed (remove[1]);
                 remove[1]->triggerClick();
@@ -424,7 +461,7 @@ private:
         if (! list)
             return expect (false, "missing input chain");
         auto& chain = *list->getViewport();
-        const auto wheel = [&] (juce::Component& area)
+        const auto wheel = [&] (juce::Component& area, float amount = -0.2f)
         {
             auto* target = area.getComponentAt (60, 16);
             if (! target)
@@ -432,26 +469,71 @@ private:
             const auto now = juce::Time::getCurrentTime();
             const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), {}, {}, juce::MouseInputSource::defaultPressure,
                                            0.0f, 0.0f, 0.0f, 0.0f, target, target, now, {}, now, 0, false };
-            const juce::MouseWheelDetails delta { 0.0f, -0.2f, false, false, false };
+            const juce::MouseWheelDetails delta { 0.0f, amount, false, false, false };
             target->mouseWheelMove (event, delta);
             // JUCE also notifies the group's recursive listener with the original event.
-            if (target != &group)
+            if (target != &group && group.isParentOf (target))
                 group.mouseWheelMove (event, delta);
         };
-        wheel (*list);
-        expect (chain.getViewPositionY() > 0 && devices.getViewPositionY() == 0, "inside a long chain");
+        const auto scroll = [&] (juce::Component& area, juce::Viewport& view, const juce::String& label, int steps = 1)
+        {
+            const auto bottom = view.getViewedComponent()->getHeight() - view.getViewHeight();
+            const auto distance = juce::roundToInt (2.8 * view.getVerticalScrollBar().getSingleStepSize());
+            const auto end = juce::jmin (bottom, distance * steps);
+            expect (end > 0 && view.getViewPositionY() == 0, label + ": scrollable");
+            for (int step = 0; step < steps; ++step)
+                wheel (area);
+            if (theme::animationsAreEnabled())
+                expect (test::pumpUntil ([&] { return view.getViewPositionY() > 0 && view.getViewPositionY() < end; }, 1200),
+                        label + ": intermediate frame");
+            expect (test::pumpUntil ([&] { return view.getViewPositionY() == end; }, 1500), label + ": final position");
+        };
+        scroll (*list, chain, "inside a long chain", 2);
+        expectEquals (devices.getViewPositionY(), 0);
         chain.setViewPosition (0, chain.getViewedComponent()->getHeight());
         wheel (*list);
+        test::pumpMessages (100);
         expectEquals (devices.getViewPositionY(), 0, "at the end of the chain");
         chain.setViewPosition (0, 0);
-        wheel (group);
-        expect (devices.getViewPositionY() > 0 && chain.getViewPositionY() == 0, "on the device header");
+        if (theme::animationsAreEnabled())
+        {
+            wheel (*list, -0.5f);
+            expect (test::pumpUntil ([&] { return chain.getViewPositionY() > 0; }, 1200));
+            const auto before = chain.getViewPositionY();
+            wheel (*list, 0.05f);
+            expect (test::pumpUntil ([&] { return chain.getViewPositionY() < before; }, 1200), "reverse immediately");
+            chain.setViewPosition (0, 0);
+        }
+        scroll (group, devices, "on the device header");
+        expectEquals (chain.getViewPositionY(), 0);
         devices.setViewPosition (0, 0);
+        auto& catalog = page.catalog();
+        catalog.setExpanded ("Northwind", true);
+        catalog.setExpanded ("Fabrikam", true);
+        for (auto* child : catalog.getChildren())
+            if (auto* plugins = dynamic_cast<juce::ListBox*> (child))
+            {
+                auto& view = *plugins->getViewport();
+                scroll (*plugins, view, "plugin catalogue");
+                wheel (*plugins);
+                view.setViewPosition (0, 5);
+                test::pumpMessages (120);
+                expectEquals (view.getViewPositionY(), 5, "a manual position overrides wheel motion");
+                expectEquals (devices.getViewPositionY(), 0);
+                view.setViewPosition (0, 0);
+                const auto before = plugins->getListBoxModel()->getNumRows();
+                if (auto* vendor = plugins->getComponentAt (60, 16))
+                {
+                    sendMouse (*vendor, &juce::Component::mouseDown, 16, 16);
+                    sendMouse (*vendor, &juce::Component::mouseUp, 16, 16);
+                }
+                expect (plugins->getListBoxModel()->getNumRows() > before, "the vendor still opens on click");
+                expectEquals (plugins->getSelectedRow(), 0);
+            }
         const auto height = page.getHeight();
-        page.setSize (page.getWidth(), 740);
+        page.setSize (page.getWidth(), 740 + MonitorPanel::height + theme::gap);
         expect (! list->getVerticalScrollBar().isVisible() && devices.getVerticalScrollBar().isVisible());
-        wheel (*list);
-        expect (devices.getViewPositionY() > 0, "all plugins fit");
+        scroll (*list, devices, "all plugins fit");
         devices.setViewPosition (0, 0);
         page.setSize (page.getWidth(), height);
     }
@@ -688,7 +770,7 @@ private:
         auto plugin = chain[0].record.plugin;
         plugin.name = "Dropped";
         target.itemDropped ({ ChainPanel::describePlugin (plugin), &view, { 100, output->getY() + 2 * ChainPanel::rowHeight } });
-        expect (chain.size() == 4 && chain[2].record.plugin.name == plugin.name && ! chain[2].isLoaded());
+        expect (chain.size() == 4 && chain[2].record.plugin.name == plugin.name && ! chain[2].isLoaded(), "drop before the third plugin");
         output->selectRow (2);
         output->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
         expectEquals (chain.size(), 3);
@@ -702,8 +784,39 @@ private:
 
         output->selectRow (2);
         output->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
-        expect (chain[2].isLoaded() && chain[2].editorWindow != nullptr);
+        expect (chain[2].isLoaded() && chain[2].editorWindow != nullptr, "open the draft plugin editor");
         expect (chain[2].processor() != controller.chain()[9].processor() && ! controller.chain()[9].editorWindow);
+        draft.setBypassed (chain[2].record.id, true);
+        if (auto* unload = findButton (second, tr (Text::unloadEffect)))
+        {
+            const auto pluginName = chain[2].record.plugin.name;
+            expect (unload->getTooltip() == tr (Text::unloadHint, { pluginName }));
+            const auto bypassEnd = 47 + juce::GlyphArrangement::getStringWidthInt (theme::font(), pluginName)
+                                 + 11 + juce::GlyphArrangement::getStringWidthInt (theme::font(), tr (Text::bypass));
+            expect (unload->getX() >= bypassEnd && unload->getX() <= bypassEnd + 5, "Unload follows Bypass");
+            expect (unload->getMouseCursor() == juce::MouseCursor::PointingHandCursor);
+            expectTextsFit (second, "unload");
+            const auto suffix = currentLanguage() == Language::russian ? "-ru" : "-en";
+            snapshot (second, juce::String ("unload") + suffix);
+            auto* pluginRow = unload->getParentComponent();
+            const auto normalWidth = pluginRow->getWidth();
+            pluginRow->setSize (240, pluginRow->getHeight());
+            expect (unload->getY() > 0 && unload->getRight() < pluginRow->getWidth() - 28);
+            snapshot (*pluginRow, juce::String ("unload-small") + suffix);
+            pluginRow->setSize (normalWidth, pluginRow->getHeight());
+            unload->onClick();
+            expect (! chain[2].isLoaded() && ! chain[2].editorWindow && chain[2].record.unloaded, "unload closes the editor");
+            auto* load = findButton (second, tr (Text::loadEffect));
+            expect (load && load->getTooltip() == tr (Text::loadHint, { pluginName }), "Load replaces Edit with a tooltip");
+            expectTextsFit (second, "load");
+            snapshot (second, juce::String ("load") + suffix);
+            if (load)
+                load->onClick();
+            expect (chain[2].isLoaded() && chain[2].record.bypassed, "Load preserves bypass");
+        }
+        else
+            expect (false, "missing Unload link");
+        draft.setBypassed (chain[2].record.id, false);
         if (chain[2].processor())
         {
             const auto& route = *controller.directRoutes().all().back();
@@ -724,6 +837,11 @@ private:
             controller.dismissNotice (AppController::Page::direct);
         }
         draft.removeEffect (juce::String (chain[2].record.id));
+        const auto twoRows = second.getHeight();
+        draft.removeEffect (juce::String (chain[1].record.id));
+        expectEquals (second.getHeight(), twoRows - ChainPanel::rowHeight, "no spare row under a single plugin");
+        expectEquals (output->getHeight(), ChainPanel::rowHeight);
+        snapshot (second, "single-plugin");
         sendMouse (first, &juce::Component::mouseDown, 20, 20);
         input->selectRow (1);
     }
@@ -1266,21 +1384,21 @@ private:
         auto& page = *findButton (view, tr (Text::addOutput))->findParentComponentOfClass<DirectPage>();
         auto& catalog = page.catalog();
         auto& direct = dynamic_cast<Workspace&> (*catalog.getParentComponent());
-        expectEquals (direct.arrangement(), juce::String ("devices|plugins"));
+        expectEquals (direct.arrangement(), juce::String ("devices,monitoring|plugins"));
         pull (catalog, { -860, 0 });
-        expectEquals (direct.arrangement(), juce::String ("plugins|devices"));
+        expectEquals (direct.arrangement(), juce::String ("plugins|devices,monitoring"));
         expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
-        expectEquals (direct.arrangement(), juce::String ("devices|plugins"));
+        expectEquals (direct.arrangement(), juce::String ("devices,monitoring|plugins"));
         const auto end = pull (catalog, { -860, 0 });
         send (catalog, &juce::Component::mouseUp, end, end);
         const auto saved = Settings::load (controller.paths().settings(), warning);
-        expectEquals (saved.directPanelArrangement, juce::String ("plugins|devices"));
+        expectEquals (saved.directPanelArrangement, juce::String ("plugins|devices,monitoring"));
         expectEquals (saved.panelArrangement, standard);
         view.showDirectPage (false);
         view.showDirectPage (true);
         expect (catalog.getX() == 0 && panels.arrangement() == standard);
         direct.restoreStandard();
-        expectEquals (controller.appSettings().directPanelArrangement, juce::String ("devices|plugins"));
+        expectEquals (controller.appSettings().directPanelArrangement, juce::String ("devices,monitoring|plugins"));
         view.showDirectPage (false);
     }
 

@@ -45,6 +45,8 @@ completion, so switching profiles or removing a device cannot load a stale posit
 instance creation, state restoration and VST2 loading still run on the message thread and may briefly stall it.
 If a direct device takes precedence at startup, viewing the cable tab leaves its chain unloaded.
 Opening an editor loads just that position; starting the cable loads the rest.
+An explicitly unloaded position stays bypassed and is skipped by both loading queues. Unload closes
+the editor and captures the state before releasing the instance. Load restores it in bypass.
 
 **Editing the running chain.** The message thread creates a `SignalPath::ScopedEdit`. The audio thread
 fades out, acknowledges and does not touch the chain until the edit is over; both outputs are silent
@@ -90,6 +92,11 @@ tried, the host answers with silence. The safe start after a crash covers these 
 profile gets IDs of its own, so leaving out the suspect concerns that chain only. Mute needs no plugin: it also works while none may be loaded.
 The master stop is session-wide. Each device also saves its own power switch in the draft, independently
 of linked chains. Either switch can make the host pass dry audio while it keeps handling microphone mute.
+
+**Monitoring.** Listen opens the selected microphone in shared mode in the interface process.
+`MonitorInput` forwards the signal Windows delivers after the APO to the existing headphone
+`OutputFeed`. It runs no second plugin chain. Closing the interface stops listening while the
+background engine continues processing.
 
 **Connection.** `LockForProcess` creates the session, because Windows also initialises instances that it never
 uses. It consists of a block of shared memory and an event in the `Global\` namespace; `audiodg.exe` runs as

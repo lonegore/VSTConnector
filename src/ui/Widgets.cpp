@@ -88,6 +88,38 @@ void RowMotion::handleAsyncUpdate()
         frames = {};
 }
 
+bool WheelScroll::move (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    const auto& bar = viewport.getVerticalScrollBar();
+    if (! bar.isVisible() || juce::approximatelyEqual (wheel.deltaY, 0.0f)
+        || event.mods.isAltDown() || event.mods.isCommandDown() || event.mods.isCtrlDown())
+        return false;
+
+    const auto current = viewport.getViewPositionY();
+    if (! motion.active() || current != juce::roundToInt (position))
+        position = target = current;
+
+    // Match JUCE's wheel distance, including the list's own row height.
+    const auto pixels = wheel.deltaY * 14.0 * bar.getSingleStepSize();
+    const auto distance = juce::roundToInt (std::copysign (juce::jmax (1.0, std::abs (pixels)), pixels));
+    const auto bottom = juce::roundToInt (bar.getMaximumRangeLimit() - bar.getCurrentRangeSize());
+    if ((target > current && distance > 0) || (target < current && distance < 0))
+        target = current;
+    target = juce::jlimit (0, bottom, target - distance);
+    if (target != current || motion.active())
+        motion.start (false);
+    return true;
+}
+
+bool WheelScroll::advance (double share)
+{
+    if (viewport.getViewPositionY() != juce::roundToInt (position) || ! viewport.getVerticalScrollBar().isVisible())
+        return false;
+    const auto moving = RowMotion::approach (position, target, share);
+    viewport.setViewPosition (viewport.getViewPositionX(), juce::roundToInt (position));
+    return moving;
+}
+
 LiftedRow::LiftedRow (juce::Component& row)
 {
     const auto scale = juce::Component::getApproximateScaleFactorForComponent (&row)
@@ -174,7 +206,7 @@ void PushButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
     area.removeFromLeft (spacing);
     g.setColour (colour);
     g.setFont (theme::font());
-    g.drawFittedText (getButtonText(), area, juce::Justification::centredLeft, 1, 0.8f);
+    g.drawText (getButtonText(), area, juce::Justification::centredLeft);
 }
 
 IconButton::IconButton (theme::Icon buttonIcon, juce::Colour normalColour) : Button ({}), icon (buttonIcon), colour (normalColour)

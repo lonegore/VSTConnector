@@ -184,12 +184,13 @@ void AudioController::setHeld (bool shouldHold)
     applyMute();
 }
 
-juce::Result AudioController::startListening()
+juce::Result AudioController::startListening (const juce::String& directInput)
 {
     if (! settings.monitor.isSet())
         return juce::Result::fail (tr (Text::chooseMonitorFirst));
 
-    return engine.startMonitor (settings.monitor.id);
+    applyMute (directInput);
+    return engine.startMonitor (settings.monitor.id, directInput);
 }
 
 void AudioController::chooseMonitor (const Endpoint& endpoint)

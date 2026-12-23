@@ -25,6 +25,7 @@ struct ChainController
     virtual void removeEffect (const juce::String& id) = 0;
     virtual void moveEffect (const juce::String& id, int newIndex) = 0;
     virtual void setBypassed (const juce::String& id, bool bypassed) = 0;
+    virtual void setUnloaded (const juce::String& id, bool unloaded) = 0;
     virtual void setAllBypassed (bool bypassed) = 0;
     virtual void openEditor (const juce::String& id) = 0;
     virtual void reloadEffect (const juce::String& id) = 0;
@@ -33,7 +34,7 @@ struct ChainController
     virtual bool loadsOnDemand() const { return true; }
     bool canOpen (const EffectInstance& effect) const
     {
-        return effect.isAvailable() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty());
+        return ! effect.record.unloaded && (effect.isAvailable() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty()));
     }
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (ChainController)
@@ -128,7 +129,7 @@ public:
 
     /** Both modes: whatever other programs hear from this one falls silent. */
     void setMuted (bool muted);
-    void setListening (bool listening);
+    void setListening (bool listening, const juce::String& directInput = {});
     void setMonitorLevel (float decibels);
     void chooseDevice (EndpointDirection direction, const Endpoint& endpoint);
     void chooseMonitor (const Endpoint& endpoint);
@@ -148,6 +149,7 @@ public:
     void removeEffect (const juce::String& id) override;
     void moveEffect (const juce::String& id, int newIndex) override;
     void setBypassed (const juce::String& id, bool bypassed) override;
+    void setUnloaded (const juce::String& id, bool unloaded) override;
     void setAllBypassed (bool bypassed) override;
     bool loadsOnDemand() const override { return cableDeferred && ! loadingPaused; }
     void openEditor (const juce::String& id) override;

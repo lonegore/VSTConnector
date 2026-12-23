@@ -164,7 +164,8 @@ void AudioPanel::resized()
     muteButton.setBounds (buttons.withTrimmedLeft (10));
 }
 
-MonitorPanel::MonitorPanel (AppController& appController) : controller (appController)
+MonitorPanel::MonitorPanel (AppController& appController, std::function<const Endpoint*()> source)
+    : controller (appController), directInput (std::move (source))
 {
     for (auto* child : std::initializer_list<juce::Component*> { &deviceBox, &levelSlider, &levelLabel, &listenButton })
         addAndMakeVisible (child);
@@ -179,7 +180,15 @@ MonitorPanel::MonitorPanel (AppController& appController) : controller (appContr
         controller.setMonitorLevel (static_cast<float> (levelSlider.getValue()));
         refresh();
     };
-    listenButton.onClick = [this] { controller.setListening (! controller.audioState().isListening()); };
+    listenButton.onClick = [this]
+    {
+        if (controller.audioState().isListening())
+            controller.setListening (false);
+        else if (! directInput)
+            controller.setListening (true);
+        else if (const auto* input = directInput())
+            controller.setListening (true, input->id);
+    };
 }
 
 void MonitorPanel::refresh()
@@ -188,7 +197,8 @@ void MonitorPanel::refresh()
     const auto isListening = controller.audioState().isListening();
     setTitle (tr (Text::monitoring));
     deviceBox.setTitle (tr (Text::monitoring));
-    deviceBox.show (controller.endpoints(), EndpointDirection::render, settings.monitor, settings.output.id);
+    const auto exclude = ! directInput || controller.audioState().isRunning() ? settings.output.id : juce::String();
+    deviceBox.show (controller.endpoints(), EndpointDirection::render, settings.monitor, exclude);
     levelSlider.setTitle (tr (Text::monitorLevel));
     levelSlider.setTooltip (tr (Text::monitorLevel));
     levelSlider.setValue (settings.monitorLevelDb, juce::dontSendNotification);
@@ -196,8 +206,12 @@ void MonitorPanel::refresh()
                         juce::dontSendNotification);
     listenButton.setButtonText (tr (isListening ? Text::stopListening : Text::listen));
     listenButton.setToggleState (isListening, juce::dontSendNotification);
-    listenButton.setEnabled (controller.audioState().isRunning() || isListening);
-    listenButton.setTooltip (tr (Text::monitorHint));
+    const auto* input = directInput ? directInput() : nullptr;
+    listenButton.setEnabled (isListening || (directInput ? input != nullptr : controller.audioState().isRunning()));
+    auto hint = tr (Text::monitorHint);
+    if (directInput && ! isListening)
+        hint = input ? input->name + "\n" + hint : tr (Text::monitorInputHint);
+    listenButton.setTooltip (hint);
 }
 
 void MonitorPanel::resized()

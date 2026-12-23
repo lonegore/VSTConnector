@@ -47,6 +47,9 @@ public:
     /** Leaves a position unloaded until reload() is called for it. */
     void suspend (const juce::String& id);
 
+    /** Load leaves bypass on. Live chains load on their usual queue, drafts on demand. */
+    bool setUnloaded (const juce::String& id, bool unloaded, bool loadNow = false);
+
     /** Tries again to load a position that failed or was suspended, from the given plugin file. */
     void reload (const juce::String& id, const juce::PluginDescription& plugin);
 

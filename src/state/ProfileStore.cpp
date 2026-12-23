@@ -39,6 +39,8 @@ juce::var toJson (const EffectRecord& effect)
     object->setProperty ("legacyUid", juce::String::toHexString (plugin.deprecatedUid));
     object->setProperty ("bypassed", effect.bypassed);
     object->setProperty ("suspended", effect.suspended);
+    if (effect.unloaded)
+        object->setProperty ("unloaded", true);
     object->setProperty ("state", juce::Base64::toBase64 (effect.state.getData(), effect.state.getSize()));
     object->setProperty ("stateChecksum", checksum (effect.state));
     return object;
@@ -58,6 +60,7 @@ juce::Result fromJson (const juce::var& json, EffectRecord& effect)
     plugin.deprecatedUid = json["legacyUid"].toString().getHexValue32();
     effect.bypassed = json["bypassed"];
     effect.suspended = json["suspended"];
+    effect.unloaded = effect.bypassed && ! effect.suspended && json["unloaded"].isBool() && static_cast<bool> (json["unloaded"]);
 
     if (effect.id.isEmpty() || plugin.name.isEmpty() || plugin.pluginFormatName.isEmpty())
         return juce::Result::fail (tr (Text::profileDamaged));

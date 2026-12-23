@@ -14,6 +14,7 @@ struct EffectRecord
 
     /** Not loaded until the user asks for it, for example after a crash. */
     bool suspended = false;
+    bool unloaded = false; // Deliberately unloaded while bypassed, independent of crash recovery.
 
     /** The last known state, exactly as the plugin produced it. It is kept even when the plugin
         is missing or refuses to load, so nothing is lost until the plugin returns. */

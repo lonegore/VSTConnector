@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.0/VST-Connector-0.3.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.1/VST-Connector-0.3.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -39,6 +39,8 @@ the corresponding options in Discord.
 
 - **Chain:** mix VST2 and VST3, drag rows to reorder them and open each plugin's editor with
   **Edit**. Use the switch beside an effect or **Bypass all** to compare the sound.
+- **Unload.** Bypass a plugin and click **Unload** to free memory. Its settings and chain position
+  survive a restart. **Load** brings it back in bypass. Checking the box loads and enables it.
 - **Profiles:** save a different chain for each use. Changes are saved during pauses in speech.
   Press `Ctrl+S` to save immediately.
 - **Folders:** standard VST locations are preselected when present. Add custom folders and check
@@ -90,6 +92,9 @@ right away, restart Windows.
 - **Mute** silences microphone routes in both modes. Playback continues. Cable-free microphones stay
   muted after **Exit**. Reopen the app to unmute them.
 - One Windows packet, usually 10 ms, is added to the latency of the plugins.
+- **Monitoring:** select a microphone with APO installed, choose headphones and press **Listen**
+  to hear the signal Windows sends to apps. With one installed microphone you can also start
+  listening from an output row. Listening stays on the same input until stopped.
 - **Uninstall APO** removes the APO from this device only and keeps your plugin chain.
   Windows may need a restart to delete the component file.
 - **Before you delete the app**, click **Settings → Uninstall APO from all devices**. If the app is already gone, download it

@@ -110,7 +110,7 @@ bool EffectRack::discardSpare()
 EffectInstance* EffectRack::nextToLoad() const
 {
     const auto next = std::find_if (effects.begin(), effects.end(), [] (const auto& effect)
-                                    { return ! effect->isLoaded() && effect->problem.isEmpty() && ! effect->record.suspended; });
+                                    { return ! effect->isLoaded() && effect->problem.isEmpty() && ! effect->record.suspended && ! effect->record.unloaded; });
     return next == effects.end() ? nullptr : next->get();
 }
 
@@ -122,8 +122,28 @@ void EffectRack::loadNext()
 
 void EffectRack::suspend (const juce::String& id)
 {
-    if (auto* effect = find (id); effect != nullptr && ! effect->isLoaded())
+    if (auto* effect = find (id); effect != nullptr && ! effect->isLoaded() && ! effect->record.unloaded)
         effect->record.suspended = true;
+}
+
+bool EffectRack::setUnloaded (const juce::String& id, bool unloaded, bool loadNow)
+{
+    auto* effect = find (id);
+    if (! effect || ! effect->record.bypassed || effect->record.suspended || effect->record.unloaded == unloaded)
+        return false;
+
+    // Bypass has already detached this processor. Keep the rest of the chain running.
+    if (unloaded && effect->isLoaded())
+    {
+        effect->editorWindow.reset();
+        captureState (*effect);
+        effect->unload();
+    }
+    effect->record.unloaded = unloaded;
+    effect->problem.clear();
+    if (! unloaded && loadNow)
+        load (*effect);
+    return true;
 }
 
 void EffectRack::reload (const juce::String& id, const juce::PluginDescription& plugin)
@@ -132,6 +152,7 @@ void EffectRack::reload (const juce::String& id, const juce::PluginDescription& 
     {
         effect->record.plugin = plugin;
         effect->record.suspended = false;
+        effect->record.unloaded = false;
         effect->problem.clear();
         load (*effect);
     }
@@ -305,6 +326,8 @@ bool EffectRack::setBypassed (const juce::String& id, bool bypassed)
     return change ([this, effect, bypassed]
     {
         effect->record.bypassed = bypassed;
+        if (! bypassed)
+            effect->record.unloaded = false;
 
         // Old echoes must not come back when the effect returns.
         if (! bypassed && prepared && effect->isLoaded())
