@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.3.2 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.3.3 LANGUAGES C CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VST Connector builds for Windows x64 only.")

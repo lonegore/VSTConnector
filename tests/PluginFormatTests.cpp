@@ -4,6 +4,7 @@
 #include "TestSupport.h"
 #include "effects/TestEffectDsp.h"
 #include "plugins/EffectChain.h"
+#include "plugins/EffectRack.h"
 #include "plugins/PluginHost.h"
 
 namespace
@@ -22,6 +23,7 @@ public:
     {
         verifyFormat (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll"));
         verifyFormat (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH));
+        verifyRestoredVst3();
         verifyMixedOrder();
         verifyCaptureSessions();
         verifyMissedDeadline();
@@ -138,6 +140,48 @@ private:
 
         restored->releaseResources();
         independent->releaseResources();
+    }
+
+    void verifyRestoredVst3()
+    {
+        beginTest ("VST3 prepares the saved delay before the first block in either startup order");
+        EffectRecord saved;
+        saved.plugin = describe (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH));
+        auto source = create (saved.plugin);
+        if (! source)
+            return;
+        setParameter (*source, TestEffectDsp::latency, 0.5f);
+        processConstant ({ source.get() }, 0.0f);
+        source->getStateInformation (saved.state);
+        source->releaseResources();
+
+        for (const bool streamFirst : { false, true })
+        {
+            CaptureHost capture ("Local\\VstcTest-" + juce::Uuid().toString());
+            EffectRack rack (capture);
+            expect (rack.setRecords ({ saved }));
+            if (streamFirst)
+                rack.prepare (sampleRateHz, blockFrames);
+            rack.loadNext();
+            if (! streamFirst)
+                rack.prepare (sampleRateHz, blockFrames);
+            auto* plugin = rack[0].processor();
+            expect (plugin != nullptr, rack[0].problem);
+            if (! plugin)
+                return;
+            test::pumpMessages (100);
+            expectEquals (rack.latencySamples(), 2400, streamFirst ? "stream first" : "plugin first");
+            expectWithinAbsoluteError (processConstant ({ plugin }, 0.25f, 5), 0.0f, 1.0e-5f);
+            expectWithinAbsoluteError (processConstant ({ plugin }, 0.25f, 1), 0.25f, 1.0e-5f);
+            expect (rack.setBypassed (saved.id, true) && rack.setBypassed (saved.id, false));
+            test::pumpMessages (100);
+            expectEquals (rack.latencySamples(), 2400, "after re-enabling");
+            setParameter (*plugin, TestEffectDsp::latency, 0.25f);
+            rack.prepare (44100.0, 441);
+            test::pumpMessages (100);
+            expectEquals (rack.latencySamples(), 1200, "new stream format reaches the active VST3");
+            rack.release();
+        }
     }
 
     /** Twice the input from VST2, then +0.1 from VST3. */

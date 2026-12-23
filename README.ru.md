@@ -6,7 +6,7 @@
 <p align="center">Убери шум микрофона для <strong>Discord или OBS</strong>, настрой звучание наушников и сохрани настройки в профилях.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.2/VST-Connector-0.3.2-x64.zip"><img src="docs/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.3/VST-Connector-0.3.3-x64.zip"><img src="docs/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="LICENSE">Лицензия</a></p>

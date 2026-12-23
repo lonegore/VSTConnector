@@ -8,7 +8,7 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 
 | Group | Covers |
 |---|---|
-| PluginFormats | Both formats: scan, create, process, editor, state, second instance, release |
+| PluginFormats | Both formats: scan, create, process, editor, state, second instance, release. VST3: saved latency before the first block in both startup orders and after a stream format change |
 | Signal | Transparency, bypass with a sine, listening does not alter the main output, clock drift, mute, editing under load, a hanging plugin, NaN, every buffer size on 10 ms packets |
 | Scanner | Duplicates, crash, timeout, results while a plugin hangs, 32-bit files, cancelling, unchanged files, no leftover processes |
 | Import | Light Host order and key rules, damaged and hostile files, matching, states of both formats |

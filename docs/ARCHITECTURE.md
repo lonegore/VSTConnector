@@ -43,6 +43,8 @@ JUCE module's private DLL cache. The message thread acquires the module and reta
 call until JUCE creates the instance. Both tabs use the same queue and recheck the current chain on
 completion, so switching profiles or removing a device cannot load a stale position. Module initialization,
 instance creation, state restoration and VST2 loading still run on the message thread and may briefly stall it.
+If the stream is already prepared, `EffectRack` reactivates each enabled VST3 after restoring its saved
+state so it can configure processing before the first block. Otherwise stream startup handles activation.
 If a direct device takes precedence at startup, viewing the cable tab leaves its chain unloaded.
 Opening an editor loads just that position; starting the cable loads the rest.
 An explicitly unloaded position stays bypassed and is skipped by both loading queues. Unload closes
@@ -162,8 +164,8 @@ value of `DisableProtectedAudioDG` is restored as well, unless another program h
 may keep the file open; then it is deleted at the next restart.
 
 Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
-from the contents of the DLL. Reproducible linking avoids a new class on every relink. The 0.3.2 release
-recognizes the compatible 0.3.0 and 0.3.1 installations by full SHA-256. A changed binary can still get a new
+from the contents of the DLL. Reproducible linking avoids a new class on every relink. VST Connector 0.3.2 and
+0.3.3 recognize compatible 0.3.0 and 0.3.1 installations by full SHA-256. A changed binary can still get a new
 class. During upgrades, a locked old DLL keeps its COM and APO registrations until a later setup can remove it.
 
 The UI checks shared-mode initialization after launch, successful setup and stream loss. The probe runs

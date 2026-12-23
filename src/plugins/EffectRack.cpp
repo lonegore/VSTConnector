@@ -88,7 +88,6 @@ std::unique_ptr<juce::AudioPluginInstance> EffectRack::takeSpare (const EffectRe
 
     // Nothing of the old sound may be left, and the format may have changed meanwhile.
     plugin->releaseResources();
-    plugin->setRateAndBufferSizeDetails (sampleRateHz, blockFrames);
     return plugin;
 }
 
@@ -204,6 +203,11 @@ void EffectRack::restoreState (EffectInstance& effect)
         if (PluginHost::isKnownState (effect.record.plugin.pluginFormatName, state))
         {
             processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+
+            // If the stream started first, VST3 activation used factory settings. Re-arm it
+            // with the restored state before connecting it, just as when leaving bypass.
+            if (prepared && ! allBypassed && ! effect.record.bypassed && effect.record.plugin.pluginFormatName == PluginHost::vst3FormatName)
+                processor.reset();
 
             if (effect.record.verifyState)
             {
@@ -358,12 +362,10 @@ void EffectRack::prepare (double newSampleRateHz, int newBlockFrames)
 
     change ([this]
     {
+        // JUCE checks the old format before reconfiguring an active VST3.
         for (const auto& effect : effects)
             if (effect->isLoaded())
-            {
-                effect->processor()->setRateAndBufferSizeDetails (sampleRateHz, blockFrames);
                 effect->processor()->prepareToPlay (sampleRateHz, blockFrames);
-            }
     });
 }
 
