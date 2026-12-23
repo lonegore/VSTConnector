@@ -186,12 +186,11 @@ install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
 install(FILES README.md README.ru.md ASIO.md LICENSE DESTINATION . COMPONENT app)
 install(FILES docs/ARCHITECTURE.md docs/TESTING.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
 install(FILES docs/icon.png docs/download-en.png docs/download-ru.png DESTINATION docs COMPONENT app)
+set(screenshots "docs/screenshots/0.4.0")
 foreach(lang IN ITEMS en ru)
-    install(FILES docs/screenshots/main-${lang}.png docs/screenshots/folders-${lang}.png
-                   docs/screenshots/direct-${lang}.png docs/screenshots/asio-${lang}.png
-                   docs/screenshots/asio-mix-${lang}.png
-                  docs/screenshots/import-${lang}.png docs/screenshots/settings-${lang}.png
-            DESTINATION docs/screenshots COMPONENT app)
+    foreach(page IN ITEMS main direct asio asio-mix settings import folders)
+        install(FILES "${screenshots}/${page}-${lang}.png" DESTINATION "${screenshots}" COMPONENT app)
+    endforeach()
 endforeach()
 install(FILES third_party/fst/LICENSE DESTINATION licenses RENAME FST.txt COMPONENT app)
 

@@ -63,7 +63,7 @@ try {
             'licenses/HarfBuzz.txt', 'licenses/SheenBidi.txt', 'licenses/libpng.txt', 'licenses/jpeglib.txt', 'licenses/zlib.txt'
             foreach ($lang in 'en', 'ru') {
                 "docs/download-$lang.png"
-                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'settings', 'import', 'folders') { "docs/screenshots/$page-$lang.png" }
+                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'settings', 'import', 'folders') { "docs/screenshots/0.4.0/$page-$lang.png" }
             }
         )
         Add-Type -AssemblyName System.IO.Compression.FileSystem
