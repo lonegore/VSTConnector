@@ -45,6 +45,7 @@ add_executable(vstc_tests
     TestMain.cpp
     TestSupport.cpp
     AppTests.cpp
+    AsioTests.cpp
     CaptureTests.cpp
     ImportTests.cpp
     PluginFormatTests.cpp
@@ -69,7 +70,7 @@ vstc_enable_warnings(vstc_tests)
 add_dependencies(vstc_tests TestGain CrashingPlugin HangingPlugin TestGainVst3_VST3 VSTConnector CapturePeer)
 
 # One CTest entry per category, so that they can run in parallel.
-foreach(category IN ITEMS App Capture Import PluginFormats Process Scanner Signal State Ui)
+foreach(category IN ITEMS App Asio Capture Import PluginFormats Process Scanner Signal State Ui)
     add_test(NAME ${category} COMMAND vstc_tests ${category})
     set_tests_properties(${category} PROPERTIES TIMEOUT 120)
 endforeach()

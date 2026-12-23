@@ -124,6 +124,7 @@ public:
     void setPeak (float peak, double secondsSinceLastCall);
 
     float levelDb() const noexcept { return shownDb; }
+    float heldPeakDb() const noexcept { return peakDb; }
     const juce::String& valueText() const noexcept { return shownText; }
 
     void paint (juce::Graphics& g) override;
@@ -136,14 +137,15 @@ private:
     static constexpr float lowestSegment = -60.0f;
 
     juce::Rectangle<int> barArea() const;
-    int litSegments() const;
+    int litSegments (float db) const;
     void updateText();
 
     float peakDb = silence; // held, then falling
+    float textPeak = silence;
     float shownDb = silence;
     double holdSeconds = 0.0;
     double secondsSinceText = 0.0;
-    int shownSegments = 0;
+    int shownSegments = 0, peakSegment = 0;
     juce::String shownText;
     bool hasClipped = false;
 };

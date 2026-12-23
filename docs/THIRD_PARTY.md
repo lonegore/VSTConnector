@@ -6,6 +6,7 @@ VST Connector is distributed under AGPL-3.0-only. It uses:
 |---|---|---|---|
 | [JUCE](https://github.com/juce-framework/JUCE) | 8.0.18-security, commit `e929d107f59a7d14d826236bbe66fcc4ee46fdc8` | AGPL-3.0 (alternatively commercial) | Framework; downloaded and verified by CMake |
 | [VST 3 SDK](https://github.com/steinbergmedia/vst3sdk) | 3.8.0, included in JUCE | MIT | VST3 hosting |
+| Steinberg ASIO SDK | Bundled with JUCE | GPL-3.0, see `licenses/ASIO.txt` | ASIO driver support |
 | [FST](https://git.iem.at/zmoelnig/FST) | 0.177.0, commit `30f49e6fe97cb822eaadcc6e1ae9941d004bff54`, modified | GPL-3.0-or-later | VST2 interface; changes documented in the source tree at `third_party/fst/VSTCONNECTOR-CHANGES.md` |
 
 For the Windows file chooser, `cmake/Dependencies.cmake` builds a private copy with JUCE's

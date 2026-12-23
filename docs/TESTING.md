@@ -2,12 +2,13 @@
 
 ## Automatic tests
 
-`.\build.ps1 -Preset release -Test` runs nine groups. They use synthetic signals, temporary folders,
+`.\build.ps1 -Preset release -Test` runs ten groups. They use synthetic signals, temporary folders,
 their own VST2 and VST3 test effects and devices that do not exist. No audio device is opened, the
 real startup folder is not touched. A single group: `ctest --preset release -R Signal`.
 
 | Group | Covers |
 |---|---|
+| Asio | Simulated JUCE driver, mono input 2, two output pairs, 64/128/256 frames, real VST2/VST3 effects, mute, unload, busy device, latency estimates, disconnect, silence after failure and manual restart. Capture also verifies guitar plus voice with the separate APO engine at 44.1 and 48 kHz, paused and muted mix states, live guitar level changes without affecting voice or headphones, independent mute and no second monitor. |
 | PluginFormats | Both formats: scan, create, process, editor, state, second instance, release. VST3: saved latency before the first block in both startup orders and after a stream format change |
 | Signal | Transparency, bypass with a sine, listening does not alter the main output, clock drift, mute, editing under load, a hanging plugin, NaN, every buffer size on 10 ms packets |
 | Scanner | Duplicates, crash, timeout, results while a plugin hangs, 32-bit files, cancelling, unchanged files, no leftover processes |
@@ -252,13 +253,16 @@ by extra VST2 files to scan for this run. Use absolute paths. `check-input <endp
 
 ## Known limitations
 
-- Plugins share the host for their mode. One that crashes can stop cable processing or the APO engine;
+- Cable and ASIO plugins share the interface process. A crash there stops both streams.
+  Cable-free plugins run in the separate APO engine. If a plugin crashes either process,
   the next interface start then offers safe start.
   One that hangs forever cannot be stopped; exit the program.
 - In cable mode, input and output must be set to the same sample rate in Windows. The headphones may differ.
 - Cable-free devices need a computer where Windows accepts unsigned audio components. RAW mode and
   unsupported formats bypass processing and microphone mute.
-- WASAPI shared mode only. No ASIO, no exclusive mode, no 32-bit plugins, no instruments.
+- ASIO requires one x64 driver for both the instrument input and headphone output. The automated tests
+  simulate the driver; check latency and channel routing on the actual interface using [ASIO.md](../ASIO.md).
+- WASAPI uses shared mode. The host supports 64-bit effects only; instruments are unsupported.
 - Effects see mono or stereo. Side-chain inputs receive silence.
 - Changing the chain interrupts the sound for a few milliseconds, or for as long as a plugin needs.
 - The state of a plugin is saved during pauses in speech. If the program is killed while you speak, the

@@ -59,7 +59,7 @@ ImportSheet::ImportSheet (AppController& appController, AppController::ProfileUs
 void ImportSheet::refresh()
 {
     setHeading (tr (Text::importTitle));
-    introLabel.setText (tr (use == AppController::ProfileUse::library ? Text::importLibraryIntro : Text::importIntro), juce::dontSendNotification);
+    introLabel.setText (tr (use != AppController::ProfileUse::cable ? Text::importLibraryIntro : Text::importIntro), juce::dontSendNotification);
     fileButton.setButtonText (tr (Text::importChooseFile));
     nameLabel.setText (tr (Text::profileName), juce::dontSendNotification);
     nameEditor.setTitle (tr (Text::profileName));
@@ -160,8 +160,9 @@ void ImportSheet::createProfile()
 
     const auto name = nameEditor.getText().trim();
     if (controller.createProfile (name.isEmpty() ? tr (Text::importProfileName) : name, std::move (effects), use).isNotEmpty())
-        controller.report (use == AppController::ProfileUse::library ? AppController::Page::direct : AppController::Page::cable,
-                           tr (use == AppController::ProfileUse::library ? Text::importLibraryDone : Text::importDone),
+        controller.report (use == AppController::ProfileUse::cable ? AppController::Page::cable
+                           : use == AppController::ProfileUse::asio ? AppController::Page::asio : AppController::Page::direct,
+                           tr (use != AppController::ProfileUse::cable ? Text::importLibraryDone : Text::importDone),
                            AppController::NoticeAction::none, false);
     close();
 }

@@ -78,26 +78,36 @@ MainView::MainView (AppController& appController)
                      { &chainPanel, "chain", 0, 240, true },
                      { &catalogPanel, "plugins", 306, 240, true } },
                  "audio,monitoring|chain|plugins"),
+      asioPanel (appController), asioChain (appController, appController.asioRoute(), AppController::Page::asio),
+      asioCatalog (appController),
+      asioWorkspace ({ { &asioPanel, "asio", 316, AsioPanel::height, false },
+                       { &asioChain, "chain", 0, 240, true },
+                       { &asioCatalog, "plugins", 306, 240, true } }, "asio|chain|plugins"),
       statusBar (appController), texture (makeTexture())
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
-    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &directTab, &pages, &statusBar })
+    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &directTab, &asioTab, &pages, &statusBar })
         addAndMakeVisible (child);
 
     pages.addAndMakeVisible (workspace);
     pages.addChildComponent (directPage);
+    pages.addChildComponent (asioWorkspace);
     cableTab.setToggleState (true, juce::dontSendNotification);
     cableTab.onClick = [this] { showDirectPage (false); };
     directTab.onClick = [this] { showDirectPage (true); };
+    asioTab.setButtonText ("ASIO");
+    asioTab.onClick = [this] { showPage (AppController::Page::asio); };
     workspace.setArrangement (controller.appSettings().panelArrangement);
     workspace.onArranged = [this] { controller.setPanelArrangement (workspace.arrangement()); };
     addChildComponent (backdrop);
     headerBar.onSettings = [this] { openSettings(); };
     headerBar.onProfileChosen = [this] (const juce::String& id)
     {
-        if (directTab.getToggleState())
+        if (asioTab.getToggleState())
+            controller.asioRoute().chooseProfile (id);
+        else if (directTab.getToggleState())
             directPage.chooseProfile (id);
         else
             controller.switchProfile (id);
@@ -115,9 +125,22 @@ MainView::MainView (AppController& appController)
     catalogPanel.onFolders = [this] { openFolders(); };
     catalogPanel.onAdd = [this] (const auto& plugin) { controller.addEffect (plugin, controller.chain().size()); };
     directPage.catalog().onFolders = catalogPanel.onFolders;
+    asioCatalog.onFolders = catalogPanel.onFolders;
+    asioCatalog.onAdd = [this] (const auto& plugin)
+    {
+        auto& route = controller.asioRoute();
+        route.addEffect (plugin, route.chain().size());
+    };
+    asioPanel.onReport = [this] { openSheet (std::make_unique<AsioDetails> (controller.asioRoute())); };
     directPage.onQuestion = [this] (Text heading, const juce::String& question, Text confirmation, std::function<void()> accept)
     { openSheet (std::make_unique<QuestionSheet> (heading, question, confirmation, std::move (accept))); };
-    statusBar.onDetails = [this] { openSheet (std::make_unique<DetailsSheet> (controller, directTab.getToggleState())); };
+    statusBar.onDetails = [this]
+    {
+        if (asioTab.getToggleState())
+            asioPanel.onReport();
+        else
+            openSheet (std::make_unique<DetailsSheet> (controller, directTab.getToggleState()));
+    };
     backdrop.onClick = [this]
     {
         if (sheet != nullptr && sheet->canBeDismissed())
@@ -135,30 +158,37 @@ MainView::~MainView()
     removeMouseListener (this);
 }
 
-void MainView::showDirectPage (bool show)
+void MainView::showPage (AppController::Page page)
 {
-    if (show == directTab.getToggleState())
+    if (page == activePage)
         return;
 
     workspace.cancelDrag();
     directPage.cancelDrag();
-    cableTab.setToggleState (! show, juce::dontSendNotification);
-    directTab.setToggleState (show, juce::dontSendNotification);
+    asioWorkspace.cancelDrag();
+    activePage = page;
+    const auto direct = page == AppController::Page::direct;
+    const auto asio = page == AppController::Page::asio;
+    cableTab.setToggleState (! direct && ! asio, juce::dontSendNotification);
+    directTab.setToggleState (direct, juce::dontSendNotification);
+    asioTab.setToggleState (asio, juce::dontSendNotification);
+    if (asio)
+        controller.asioRoute().visit();
     if (isTimerRunning())
         setShowing (true);
-    statusBar.refresh (show);
-    if (show)
+    if (direct)
         directPage.refresh (true);
-    headerBar.refresh (show ? &directPage : nullptr);
-    const auto target = show ? 1.0 : 0.0;
+    refresh();
+    const auto target = static_cast<double> (page);
     if (! isShowing() || ! getPeer() || ! theme::animationsAreEnabled() || pagePosition == target)
         return finishPageTurn();
 
-    // Both pages move together. Reversing mid-turn picks up at the current position.
-    workspace.setVisible (true);
-    directPage.setVisible (true);
-    workspace.setInterceptsMouseClicks (! show, ! show);
-    directPage.setInterceptsMouseClicks (show, show);
+    // Reversing mid-turn picks up at the current position.
+    for (auto* child : pages.getChildren())
+        child->setVisible (true);
+    workspace.setInterceptsMouseClicks (! direct && ! asio, ! direct && ! asio);
+    directPage.setInterceptsMouseClicks (direct, direct);
+    asioWorkspace.setInterceptsMouseClicks (asio, asio);
     const auto duration = pageTurnSeconds * std::sqrt (std::abs (target - pagePosition));
     pageFrames = juce::VBlankAttachment (&pages, [this, from = pagePosition, target, duration, start = 0.0] (double now) mutable
     {
@@ -172,7 +202,7 @@ void MainView::showDirectPage (bool show)
         if (t == 1.0)
             juce::MessageManager::callAsync ([self = SafePointer<MainView> (this), target]
             {
-                if (self && self->pagePosition == target && self->directTab.getToggleState() == (target == 1.0))
+                if (self && self->pagePosition == target && static_cast<double> (self->activePage) == target)
                     self->finishPageTurn();
             });
     });
@@ -184,24 +214,25 @@ void MainView::positionPages()
     const auto x = -juce::roundToInt (pagePosition * width);
     workspace.setTopLeftPosition (x, 0);
     directPage.setTopLeftPosition (x + width, GroupPanel::titleOverhang - 6);
-    repaint (cableTab.getBounds().getUnion (directTab.getBounds()).removeFromBottom (tabLineHeight));
+    asioWorkspace.setTopLeftPosition (x + 2 * width, 0);
+    repaint (cableTab.getBounds().getUnion (asioTab.getBounds()).removeFromBottom (tabLineHeight));
 }
 
 void MainView::finishPageTurn()
 {
     pageFrames = {};
-    const auto show = directTab.getToggleState();
-    pagePosition = show ? 1.0 : 0.0;
+    pagePosition = static_cast<double> (activePage);
     positionPages();
-    workspace.setVisible (! show);
-    directPage.setVisible (show);
-    workspace.setInterceptsMouseClicks (true, true);
-    directPage.setInterceptsMouseClicks (true, true);
+    workspace.setVisible (cableTab.getToggleState());
+    directPage.setVisible (directTab.getToggleState());
+    asioWorkspace.setVisible (asioTab.getToggleState());
+    for (auto* child : pages.getChildren())
+        child->setInterceptsMouseClicks (true, true);
 }
 
 void MainView::refresh()
 {
-    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr);
+    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr, asioTab.getToggleState());
     cableTab.setButtonText (tr (Text::cableTab));
     directTab.setButtonText (tr (Text::directTab));
     if (directTab.getToggleState())
@@ -210,7 +241,13 @@ void MainView::refresh()
     monitorPanel.refresh();
     chainPanel.refresh();
     catalogPanel.refresh();
-    statusBar.refresh (directTab.getToggleState());
+    if (asioTab.getToggleState())
+    {
+        asioPanel.refresh();
+        asioChain.refresh();
+        asioCatalog.refresh();
+    }
+    statusBar.refresh (directTab.getToggleState(), asioTab.getToggleState());
 
     if (sheet != nullptr)
         sheet->refresh();
@@ -225,11 +262,14 @@ void MainView::setShowing (bool isShowing)
         stopTimer();
         workspace.cancelDrag();
         directPage.cancelDrag();
+        asioWorkspace.cancelDrag();
         finishPageTurn();
         return;
     }
 
     controller.takePeaks(); // drops what has gathered while the window was hidden
+    controller.asioRoute().inputPeak();
+    controller.asioRoute().outputPeak();
     lastMeterTime = juce::Time::getMillisecondCounterHiRes();
     ticks = 0;
     startTimerHz (directTab.getToggleState() ? statusRateHz : meterRateHz);
@@ -245,11 +285,15 @@ void MainView::timerCallback()
     }
 
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    audioPanel.updateMeters (controller.takePeaks(), (now - lastMeterTime) * 0.001);
+    const auto seconds = (now - lastMeterTime) * 0.001;
+    if (asioTab.getToggleState())
+        asioPanel.updateMeters (seconds);
+    else
+        audioPanel.updateMeters (controller.takePeaks(), seconds);
     lastMeterTime = now;
 
     if (++ticks % (meterRateHz / statusRateHz) == 0)
-        statusBar.refresh (false);
+        statusBar.refresh (false, asioTab.getToggleState());
 }
 
 void MainView::openSheet (std::unique_ptr<Sheet> newSheet)
@@ -299,12 +343,13 @@ void MainView::openFolders()
 
 ProfileStore::Entry MainView::selectedProfile() const
 {
-    if (! directTab.getToggleState())
+    if (cableTab.getToggleState())
         return { controller.activeProfileId(), controller.activeProfileName() };
-    if (const auto* route = directPage.selectedRoute())
-        for (const auto& entry : controller.profiles())
-            if (entry.id == route->sourceProfile())
-                return entry;
+    const auto* route = directPage.selectedRoute();
+    const auto id = asioTab.getToggleState() ? controller.asioRoute().sourceProfile() : route ? route->sourceProfile() : juce::String();
+    for (const auto& entry : controller.profiles())
+        if (entry.id == id)
+            return entry;
     return {};
 }
 
@@ -314,7 +359,7 @@ juce::PopupMenu MainView::profileCommands()
     const auto profile = selectedProfile();
     const auto hasProfile = profile.id.isNotEmpty();
     const auto writable = ! direct || controller.directRoutes().fileState() != DirectRoutes::FileState::unreadable;
-    const auto canSave = direct ? writable && directPage.selectedRoute() != nullptr : hasProfile;
+    const auto canSave = direct ? writable && directPage.selectedRoute() != nullptr : asioTab.getToggleState() || hasProfile;
     juce::PopupMenu menu;
     menu.addItem (tr (Text::newProfile), [this] { askForNewProfile(); });
     juce::PopupMenu::Item save (tr (Text::save));
@@ -326,18 +371,19 @@ juce::PopupMenu MainView::profileCommands()
         openSheet (std::make_unique<NameSheet> (Text::renameProfile, Text::rename, profile.name,
             [this, profile] (const juce::String& name) { controller.renameProfile (profile.id, name); }));
     });
-    menu.addItem (tr (Text::deleteProfile), hasProfile, false, [this, profile, direct]
+    menu.addItem (tr (Text::deleteProfile), hasProfile, false, [this, profile]
     {
         auto question = tr (Text::deleteProfileQuestion, { profile.name });
-        if (direct && profile.id == controller.activeProfileId())
+        if (! cableTab.getToggleState() && profile.id == controller.activeProfileId())
             question += "\n" + tr (Text::cableProfileDelete);
         openSheet (std::make_unique<QuestionSheet> (Text::deleteProfile, question, Text::remove,
             [this, profile] { controller.deleteProfile (profile.id); }));
     });
     menu.addSeparator();
-    menu.addItem (tr (Text::importLightHost), [this, direct]
+    menu.addItem (tr (Text::importLightHost), [this]
     {
-        openSheet (std::make_unique<ImportSheet> (controller, direct ? AppController::ProfileUse::library : AppController::ProfileUse::cable));
+        openSheet (std::make_unique<ImportSheet> (controller, cableTab.getToggleState() ? AppController::ProfileUse::cable
+            : asioTab.getToggleState() ? AppController::ProfileUse::asio : AppController::ProfileUse::library));
     });
     if (direct)
         menu.addItem (tr (Text::importApo), writable && ! controller.directRoutes().isChangingSetup(), false,
@@ -351,7 +397,10 @@ void MainView::askForNewProfile()
     openSheet (std::make_unique<NameSheet> (Text::newProfile, Text::create, controller.uniqueProfileName (tr (Text::defaultProfileName)),
         [this, direct] (const juce::String& name)
         {
-            const auto id = controller.createProfile (name, {}, direct ? AppController::ProfileUse::library : AppController::ProfileUse::cable);
+            const auto id = controller.createProfile (name, {}, direct ? AppController::ProfileUse::library
+                : asioTab.getToggleState() ? AppController::ProfileUse::asio : AppController::ProfileUse::cable);
+            if (asioTab.getToggleState() && id.isNotEmpty())
+                controller.asioRoute().chooseProfile (id);
             if (direct && id.isNotEmpty() && controller.directRoutes().fileState() != DirectRoutes::FileState::unreadable)
                 directPage.chooseProfile (id);
         }));
@@ -365,10 +414,13 @@ void MainView::saveProfile (bool asCopy)
         return;
 
     const auto profile = selectedProfile();
-    const auto shared = direct && profile.id.isNotEmpty() && profile.id == controller.activeProfileId();
-    if (! asCopy && ! shared && (! direct || profile.id.isNotEmpty()))
+    const auto asio = asioTab.getToggleState();
+    const auto shared = (direct || asio) && profile.id.isNotEmpty() && profile.id == controller.activeProfileId();
+    if (! asCopy && ! shared && ((! direct && ! asio) || profile.id.isNotEmpty()))
     {
-        if (route)
+        if (asio)
+            controller.asioRoute().saveProfile();
+        else if (route)
             controller.directRoutes().saveProfile (*route);
         else
             controller.saveProfile();
@@ -377,9 +429,11 @@ void MainView::saveProfile (bool asCopy)
 
     const auto name = profile.name.isEmpty() ? tr (Text::defaultProfileName) : profile.name;
     openSheet (std::make_unique<NameSheet> (Text::saveProfileAs, Text::save, controller.uniqueProfileName (name),
-        [this, route] (const juce::String& copy)
+        [this, route, asio] (const juce::String& copy)
         {
-            if (! route)
+            if (asio)
+                controller.asioRoute().saveProfile (copy);
+            else if (! route)
                 controller.saveProfileAs (copy);
             else if (route == directPage.selectedRoute())
                 controller.directRoutes().saveProfile (*route, copy);
@@ -388,12 +442,12 @@ void MainView::saveProfile (bool asCopy)
 
 bool MainView::keyPressed (const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::escapeKey && (workspace.cancelDrag() || directPage.cancelDrag()))
+    if (key == juce::KeyPress::escapeKey && (workspace.cancelDrag() || directPage.cancelDrag() || asioWorkspace.cancelDrag()))
         return true;
 
     if (sheet == nullptr && key == juce::KeyPress ('f', juce::ModifierKeys::ctrlModifier, 0))
     {
-        (directTab.getToggleState() ? directPage.catalog() : catalogPanel).focusSearch();
+        (directTab.getToggleState() ? directPage.catalog() : asioTab.getToggleState() ? asioCatalog : catalogPanel).focusSearch();
         return true;
     }
 
@@ -430,6 +484,7 @@ void MainView::resized()
     auto tabs = area.removeFromTop (32).withTrimmedLeft (theme::gap);
     cableTab.setBounds (tabs.removeFromLeft (122));
     directTab.setBounds (tabs.removeFromLeft (146));
+    asioTab.setBounds (tabs.removeFromLeft (80));
     statusBar.setBounds (area.removeFromBottom (StatusBar::height - frame));
     area = area.reduced (theme::gap, theme::gap);
     area = area.withTrimmedRight (-Workspace::scrollBarSpace);
@@ -438,6 +493,7 @@ void MainView::resized()
 
     pages.setBounds (area);
     workspace.setSize (pages.getWidth(), pages.getHeight());
+    asioWorkspace.setSize (pages.getWidth(), pages.getHeight());
     positionPages();
     backdrop.setBounds (getLocalBounds());
 
@@ -467,9 +523,11 @@ void MainView::paint (juce::Graphics& g)
     g.fillRect (work.getX(), cableTab.getBottom() - 1, work.getWidth(), 1);
     g.fillRect (work.getX(), statusBar.getY(), work.getWidth(), 1);
 
-    const auto tab = static_cast<float> (pagePosition);
-    const auto left = juce::jmap (tab, static_cast<float> (cableTab.getX()), static_cast<float> (directTab.getX()));
-    const auto width = juce::jmap (tab, static_cast<float> (cableTab.getWidth()), static_cast<float> (directTab.getWidth()));
+    const auto& from = pagePosition <= 1.0 ? cableTab : directTab;
+    const auto& to = pagePosition <= 1.0 ? directTab : asioTab;
+    const auto tab = static_cast<float> (pagePosition <= 1.0 ? pagePosition : pagePosition - 1.0);
+    const auto left = juce::jmap (tab, static_cast<float> (from.getX()), static_cast<float> (to.getX()));
+    const auto width = juce::jmap (tab, static_cast<float> (from.getWidth()), static_cast<float> (to.getWidth()));
     g.setColour (theme::accent);
     g.fillRect (left, static_cast<float> (cableTab.getBottom() - tabLineHeight), width, static_cast<float> (tabLineHeight));
 }

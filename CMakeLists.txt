@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.3.3 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.4.0 LANGUAGES C CXX)
+set(VSTC_RELEASE "${PROJECT_VERSION}")
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "VST Connector builds for Windows x64 only.")
@@ -53,6 +54,7 @@ target_sources(vstc_core PRIVATE
     src/apo/CaptureHost.cpp
     src/app/AppController.cpp
     src/app/AppPaths.cpp
+    src/app/AsioRoute.cpp
     src/app/AudioController.cpp
     src/app/BackgroundAudio.cpp
     src/app/CaptureSetup.cpp
@@ -63,8 +65,10 @@ target_sources(vstc_core PRIVATE
     src/app/Strings.cpp
     src/app/Updates.cpp
     src/audio/AudioEngine.cpp
+    src/audio/AsioStream.cpp
     src/audio/ClockBridge.cpp
     src/audio/EndpointCatalog.cpp
+    src/audio/MicrophoneMix.cpp
     src/audio/OutputFeed.cpp
     src/audio/SignalPath.cpp
     src/audio/WasapiStream.cpp
@@ -83,6 +87,7 @@ target_sources(vstc_core PRIVATE
     src/state/SessionGuard.cpp
     src/state/Settings.cpp
     src/ui/CatalogPanel.cpp
+    src/ui/AsioPanel.cpp
     src/ui/ChainPanel.cpp
     src/ui/NoticeBox.cpp
     src/ui/DevicePanels.cpp
@@ -114,6 +119,8 @@ target_compile_definitions(vstc_core
     PUBLIC
         JUCE_PLUGINHOST_VST=1
         JUCE_PLUGINHOST_VST3=1
+        JUCE_ASIO=1
+        JUCE_DIRECTSOUND=0
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_REPORT_APP_USAGE=0
@@ -122,11 +129,13 @@ target_compile_definitions(vstc_core
         NOMINMAX=1
         WIN32_LEAN_AND_MEAN=1
         VSTC_VERSION="${PROJECT_VERSION}"
+        VSTC_RELEASE="${VSTC_RELEASE}"
     INTERFACE $<TARGET_PROPERTY:vstc_core,COMPILE_DEFINITIONS>)
 
 target_link_libraries(vstc_core
     PRIVATE
         juce::juce_audio_processors
+        juce::juce_audio_devices
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags
@@ -174,12 +183,13 @@ endif()
 
 # Package only the app component, excluding JUCE development files.
 install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
-install(FILES README.md README.ru.md LICENSE DESTINATION . COMPONENT app)
+install(FILES README.md README.ru.md ASIO.md LICENSE DESTINATION . COMPONENT app)
 install(FILES docs/ARCHITECTURE.md docs/TESTING.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
 install(FILES docs/icon.png docs/download-en.png docs/download-ru.png DESTINATION docs COMPONENT app)
 foreach(lang IN ITEMS en ru)
     install(FILES docs/screenshots/main-${lang}.png docs/screenshots/folders-${lang}.png
-                  docs/screenshots/direct-${lang}.png
+                   docs/screenshots/direct-${lang}.png docs/screenshots/asio-${lang}.png
+                   docs/screenshots/asio-mix-${lang}.png
                   docs/screenshots/import-${lang}.png docs/screenshots/settings-${lang}.png
             DESTINATION docs/screenshots COMPONENT app)
 endforeach()
@@ -188,6 +198,7 @@ install(FILES third_party/fst/LICENSE DESTINATION licenses RENAME FST.txt COMPON
 set(juce_modules "${juce_SOURCE_DIR}/modules")
 set(juce_formats "${juce_modules}/juce_audio_processors_headless/format_types")
 install(FILES "${juce_SOURCE_DIR}/LICENSE.md" DESTINATION licenses RENAME JUCE.md COMPONENT app)
+install(FILES "${juce_modules}/juce_audio_devices/native/asio/LICENSE.txt" DESTINATION licenses RENAME ASIO.txt COMPONENT app)
 install(FILES "${juce_formats}/VST3_SDK/LICENSE.txt" DESTINATION licenses RENAME VST3-SDK.txt COMPONENT app)
 install(FILES "${juce_formats}/LV2_SDK/lv2/COPYING" DESTINATION licenses RENAME LV2.txt COMPONENT app)
 install(FILES "${juce_modules}/juce_graphics/fonts/harfbuzz/COPYING" DESTINATION licenses RENAME HarfBuzz.txt COMPONENT app)
@@ -197,6 +208,6 @@ install(FILES "${juce_modules}/juce_graphics/image_formats/jpglib/README" DESTIN
 install(FILES "${juce_modules}/juce_core/zip/zlib/README" DESTINATION licenses RENAME zlib.txt COMPONENT app)
 
 set(CPACK_GENERATOR ZIP)
-set(CPACK_PACKAGE_FILE_NAME "VST-Connector-${PROJECT_VERSION}-x64")
+set(CPACK_PACKAGE_FILE_NAME "VST-Connector-${VSTC_RELEASE}-x64")
 set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};VSTConnector;app;/")
 include(CPack)

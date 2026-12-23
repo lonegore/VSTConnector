@@ -22,6 +22,8 @@ public:
         const auto result = parseRelease (json, "0.1.9");
         expect (result.status == Status::available && result.release.bytes == 12 && result.release.digest == digest);
         expect (parseRelease (json, "0.1.10").status == Status::current);
+        expect (parseRelease (json, "0.1.10-beta.1").status == Status::available);
+        expect (parseRelease (json, "0.2.0-beta.1").status == Status::current);
         expect (parseRelease (json, "0.2.0").status == Status::current);
         for (const auto& invalid : { json.replace ("false", "true"), json.replace ("github.com", "example.org"),
                                      json.replace ("0.1.10", "0.1.10-rc1"), json.replace ("0.1.10", "../10"), juce::String ("{}") })

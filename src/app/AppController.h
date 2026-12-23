@@ -14,6 +14,7 @@
 #include <thread>
 
 class DirectRoutes;
+class AsioRoute;
 
 /** Commands shared by the live chain and the independent device drafts. */
 struct ChainController
@@ -80,7 +81,7 @@ public:
         error
     };
 
-    enum class Page { cable, direct };
+    enum class Page { cable, direct, asio };
     enum class NoticeAction
     {
         none,
@@ -162,6 +163,7 @@ public:
 
     /** The chains that need no cable. */
     DirectRoutes& directRoutes() noexcept { return *direct; }
+    AsioRoute& asioRoute() noexcept { return *asio; }
 
     // --- Profiles ------------------------------------------------------------------------------
     const std::vector<ProfileStore::Entry>& profiles() const noexcept { return profileList; }
@@ -171,7 +173,7 @@ public:
     bool hasUnsavedChanges() const { return structureChanged || rack.hasUncapturedChanges(); }
 
     void switchProfile (const juce::String& id);
-    enum class ProfileUse { cable, library };
+    enum class ProfileUse { cable, library, asio };
     juce::String createProfile (const juce::String& name, std::vector<EffectRecord> effects = {}, ProfileUse use = ProfileUse::cable);
 
     /** Saves now instead of in the next pause, and confirms it. */
@@ -218,6 +220,7 @@ public:
 
 private:
     friend class DirectRoutes;
+    friend class AsioRoute;
     friend class BackgroundAudio;
     bool prepareFactory (const EffectInstance&, std::function<void()> resume);
     void handleAsyncUpdate() override;
@@ -288,11 +291,12 @@ private:
     juce::uint32 lastDeviceCheckMs = 0;
     int lastLatency = 0;
 
-    std::optional<Notice> notices[2];
+    std::optional<Notice> notices[3];
     int noticeSerial = 0;
     bool audioFailed = false;
     std::optional<SessionGuard::Interruption> safeStart;
     std::unique_ptr<DirectRoutes> direct;
+    std::unique_ptr<AsioRoute> asio;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (AppController)
     JUCE_DECLARE_NON_COPYABLE (AppController)

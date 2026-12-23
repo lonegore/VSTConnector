@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/ChainRunner.h"
+#include "audio/MicrophoneMix.h"
 
 #include <juce_events/juce_events.h>
 
@@ -25,6 +26,7 @@ public:
     std::function<void()> onChange;
 
     void start (const juce::String& endpointId);
+    const juce::String& mixToken() const { return guitar.token(); }
 
     /** False if a plugin hangs in its callback: its thread can then never be joined, so all stays as it is. */
     bool stop();
@@ -73,6 +75,7 @@ private:
     const juce::String prefix;
     juce::String endpoint;
     juce::AudioBuffer<float> block;
+    MicrophoneMix guitar;
     juce::LinearSmoothedValue<float> level { 1.0f }; // audio thread
     std::thread worker;
     struct EventCloser { void operator() (void* event) const noexcept; };

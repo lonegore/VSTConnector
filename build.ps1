@@ -51,19 +51,19 @@ try {
 
         # Check the final archive, even when older packages are still in the build folder.
         $config = Get-Content -Raw -LiteralPath "build/$Preset/CPackConfig.cmake"
-        if ($config -cnotmatch 'set\(CPACK_PACKAGE_FILE_NAME "(VST-Connector-[0-9.]+-x64)"\)') {
+        if ($config -cnotmatch 'set\(CPACK_PACKAGE_FILE_NAME "(VST-Connector-[0-9.]+(?:-beta\.[0-9]+)?-x64)"\)') {
             throw 'Unexpected CPack archive name.'
         }
         $name = $Matches[1]
         $path = "build/$Preset/$name.zip"
         $expected = @(
-            'VST Connector.exe', 'README.md', 'README.ru.md', 'LICENSE'
+            'VST Connector.exe', 'README.md', 'README.ru.md', 'ASIO.md', 'LICENSE'
             'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/icon.png'
-            'licenses/FST.txt', 'licenses/JUCE.md', 'licenses/VST3-SDK.txt', 'licenses/LV2.txt'
+            'licenses/FST.txt', 'licenses/JUCE.md', 'licenses/VST3-SDK.txt', 'licenses/LV2.txt', 'licenses/ASIO.txt'
             'licenses/HarfBuzz.txt', 'licenses/SheenBidi.txt', 'licenses/libpng.txt', 'licenses/jpeglib.txt', 'licenses/zlib.txt'
             foreach ($lang in 'en', 'ru') {
                 "docs/download-$lang.png"
-                foreach ($page in 'main', 'direct', 'settings', 'import', 'folders') { "docs/screenshots/$page-$lang.png" }
+                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'settings', 'import', 'folders') { "docs/screenshots/$page-$lang.png" }
             }
         )
         Add-Type -AssemblyName System.IO.Compression.FileSystem

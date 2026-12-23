@@ -38,6 +38,7 @@ public:
 
     Stats stats() const noexcept;
     void resetDropouts() noexcept;
+    void discard() noexcept;
 
 private:
     static constexpr int kernelTaps = 32;

@@ -85,6 +85,11 @@ enum class Text
     restorePanels,
     // Files
     fileWriteFailed, fileVerifyFailed,
+    asioDriver, asioRescan, asioNoDrivers, asioSelect, asioProbe, asioUnavailable, asioChanged,
+    asioPanel, asioRouting, asioSend, asioOff, asioReport, asioCopy, asioCopied, asioReportHint,
+    asioTotal, asioReset, asioMuted, asioRateChanged, asioDamaged, asioRate,
+    asioMicSetup, asioEngine, asioListen, asioMicStopped, asioGuitarLevel, asioGuitarLevelHint,
+    asioMixPaused, asioMixWaiting,
 
     count
 };

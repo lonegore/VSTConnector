@@ -1,4 +1,6 @@
 #include "CaptureTest.h"
+#include "FakeAsio.h"
+#include "app/AsioRoute.h"
 #include "Studio.h"
 #include "TestSupport.h"
 #include "app/BackgroundAudio.h"
@@ -1173,13 +1175,84 @@ private:
         expect (route.link() == CaptureHost::Link::off);
     }
 
+    void verifyGuitarMix (AppController& app, Stream& stream)
+    {
+        beginTest ("Only the selected APO input gets the processed ASIO signal, after the voice effects");
+        auto& guitar = app.asioRoute();
+        auto driver = std::make_unique<test::FakeAsio>();
+        auto& asio = *driver;
+        guitar.refreshDrivers (std::move (driver));
+        guitar.selectDriver (guitar.drivers()[0]);
+        guitar.configure (guitar.format(), speakers);
+        guitar.start();
+        expect (! asio.callback, "Playback cannot be a microphone");
+        guitar.addEffect (app.directRoutes().all().front()->chain()[0].record.plugin, 0);
+        if (! test::pumpUntil ([&] { return guitar.chain().activeCount() == 1; }, 5000))
+            return expect (false, "Guitar gain failed to load");
+        guitar.chain()[0].processor()->getParameters()[0]->setValueNotifyingHost (0.75f);
+        for (const double rate : { 48000.0, 44100.0 })
+        {
+            guitar.configure ({ 1, 0, rate, 128 }, firstMicrophone);
+            guitar.start();
+            if (! asio.callback)
+                return expect (false, guitar.report());
+            app.setListening (true, firstMicrophone);
+            expect (app.audioEngine().monitoredInput().isEmpty(), "No delayed second monitor");
+            app.dismissNotice (AppController::Page::direct);
+            float input[128], left[128], right[128];
+            std::fill_n (input, 128, 0.125f);
+            const float* in[] { input };
+            float* out[] { left, right };
+            const auto gives = [&] (float mic, float headphones)
+            {
+                int stable = 0;
+                return test::pumpUntil ([&]
+                {
+                    if (! asio.callback)
+                        return false;
+                    for (int part = 0; part < 4; ++part)
+                        asio.callback->audioDeviceIOCallbackWithContext (in, 1, out, 2, 128, {});
+                    const auto ok = std::abs (stream.send (0.25f) - mic) < 0.0002f
+                                 && std::abs (left[127] - headphones) < 0.0001f && left[127] == right[127];
+                    stable = ok ? stable + 1 : 0;
+                    return stable >= 3;
+                }, 4000);
+            };
+            constexpr float processedGuitar = 0.1875f;
+            expect (gives (processedLevel + processedGuitar, processedGuitar), "Two independent VST chains, one sum");
+            for (const int db : { -12, 6, 0 })
+            {
+                guitar.setSendLevelDb (db);
+                const auto sent = processedGuitar * juce::Decibels::decibelsToGain (static_cast<float> (db));
+                expect (gives (processedLevel + sent, processedGuitar), "Send level changes only the guitar in the microphone");
+            }
+            guitar.toggleMute();
+            expect (gives (processedLevel, 0), "Voice stays live when guitar is muted");
+            expect (guitar.report().contains ("Microphone mix: muted"));
+            guitar.toggleMute();
+            expect (gives (processedLevel + processedGuitar, processedGuitar));
+            app.setMuted (true);
+            expect (gives (0, processedGuitar), "Mic mute covers the whole mix and keeps headphones");
+            expect (guitar.mixStatus() == AsioRoute::Mix::muted);
+            app.setMuted (false);
+            expect (gives (processedLevel + processedGuitar, processedGuitar));
+            app.directRoutes().setEffectsStopped (true);
+            expect (gives (0.25f, processedGuitar) && guitar.report().contains ("Microphone mix: paused"));
+            app.directRoutes().setEffectsStopped (false);
+            expect (gives (processedLevel + processedGuitar, processedGuitar));
+            expect (test::pumpUntil ([&] { return guitar.mixStatus() == AsioRoute::Mix::on; }, 1000));
+            guitar.stop();
+            expect (stream.gives (processedLevel), "ASIO stop restores just the voice");
+        }
+    }
+
     void verifyBackground (const juce::File& savedGain)
     {
         beginTest ("The same background VST processes a stream across interface exit, reconnect and bypass");
         const test::TemporaryFolder folder;
-        test::Studio devices (secondMicrophone, speakers);
+        test::Studio original (firstMicrophone, speakers), devices (secondMicrophone, speakers);
         auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
-        options.devices = &devices;
+        options.devices = &original;
         TestRegistry registry (options.captureSetup.folder, juce::String::toHexString (folder.path.hashCode64()));
         options.paths.root.createDirectory();
         options.startupFolder.createDirectory();
@@ -1222,7 +1295,9 @@ private:
             stream.session.exchange()->lost.fetch_add (1);
             expect (stream.gives (processedLevel));
             expect (test::pumpUntil ([&] { return route.lostPackets() > 0 && route.lostPackets() < 7; }, 5000));
+            verifyGuitarMix (app, stream);
         }
+        options.devices = &devices;
         test::pumpMessages (700);
         expect (stream.session.exchange()->left == 0 && stream.gives (processedLevel), "no interface or tray");
         {

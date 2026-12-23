@@ -1,27 +1,28 @@
 <h1 align="center"><img src="docs/icon.png" width="24" height="24" alt=""> VST Connector</h1>
 
-<h2 align="center">Real-time effects for your microphone and headphones</h2>
+<h2 align="center">Real-time effects for your microphone, guitar and headphones</h2>
 
 <p align="center">VST Connector is a free Windows app for processing audio with <strong>VST2 and VST3</strong> plugins.</p>
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.3.3/VST-Connector-0.3.3-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.0/VST-Connector-0.4.0-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
 
 Use **Virtual cable** to send your processed microphone to other apps and monitor it at a separate
 volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
-directly to individual microphones and playback devices.
+directly to individual microphones and playback devices. [**ASIO**](#guitar-through-asio)
+lets you play guitar through your interface and share the processed sound with your voice.
 
 ![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/main-en.png)
 
 *Example devices and effects. Install your own 64-bit plugins and virtual audio cable separately.*
 
-## Quick start
+## Virtual cable quick start
 
-1. In [Releases](https://github.com/lonegore/VSTConnector/releases/latest), download the ZIP ending in `-x64.zip`. Extract it and run `VST Connector.exe`.
+1. Extract the archive and run `VST Connector.exe`.
    The host needs no installer or administrator rights.
 2. Set **Input** to your microphone and **Output** to the **playback** end of the cable.
    Set both devices to the same sample rate in Windows, for example 48 kHz.
@@ -34,6 +35,34 @@ directly to individual microphones and playback devices.
 If you hear a doubled voice, check whether another host is sending the microphone to the same cable.
 If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
 the corresponding options in Discord.
+
+## Guitar through ASIO
+
+Use the **ASIO** tab to play through a virtual amp and hear it in your headphones without opening
+FL Studio or another DAW. Guitar has its own effect chain and profiles.
+
+Plug your guitar and headphones into the same interface. Turn off direct monitoring, select the
+interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz and 128 samples
+if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
+**Send to microphone** off. You won't need APO or a virtual cable.
+
+![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/asio-en.png)
+
+### Share guitar and voice in Discord or OBS
+
+1. Enable your voice microphone under **Cable-free APO**. A separate USB microphone works too.
+2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
+3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
+
+![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/asio-mix-en.png)
+
+The guitar goes through its VST chain to your headphones. The background APO engine receives
+a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
+This keeps your voice gate from cutting off guitar notes. The slider changes only that copy.
+
+**Every app using this microphone through APO receives the mix.** Mute ASIO to keep speaking
+without sharing the guitar. Muting the microphone silences both signals for those apps.
+See the [ASIO guide](ASIO.md#guitar-through-asio) for levels, latency and diagnostics.
 
 ## Working with effects
 
@@ -89,7 +118,7 @@ right away, restart Windows.
 
 - Cable-free effects keep running after **Exit**. A separate instance of `VST Connector.exe` starts at
   Windows sign-in while any device is enabled. Reopen the app to control the same plugins.
-- **Mute** silences microphone routes in both modes. Playback continues. Cable-free microphones stay
+- **Mute** silences microphone routes on the cable and APO tabs. ASIO has its own mute. Playback continues. Cable-free microphones stay
   muted after **Exit**. Reopen the app to unmute them.
 - One Windows packet, usually 10 ms, is added to the latency of the plugins.
 - **Monitoring:** select a microphone with APO installed, choose headphones and press **Listen**
@@ -117,7 +146,7 @@ Each has its own plugin instances. Close the plugin editor to apply changes to t
 To keep the current settings and edit them separately, click **+** on a linked device and choose
 **Make this chain independent**.
 
-Both tabs share the **Profiles…** menu. On **Cable-free APO**, select a device group before saving.
+All three tabs share the **Profiles…** menu. On **Cable-free APO**, select a device group before saving.
 `Ctrl+S` saves its chain to the selected profile. If the cable tab uses that profile, the app asks
 for a new name to keep the cable settings intact. **Import from Light Host** adds a profile to the library.
 Choose **None** in the device row or the top profile list to keep the group's plugins and settings
@@ -150,9 +179,9 @@ Chains are stored in `%APPDATA%\VST Connector\apo-drafts.json`, separate from pr
 Close the window to keep the host in the tray. Right-click its icon to mute, listen, change
 profiles, edit effects, including those of cable-free devices, or **Exit**. The C is lime while processing or
 ready, grey when stopped, amber when muted or waiting for a device, and red on error. Hover for the exact status
-of both modes.
+of active modes. The **ASIO** submenu lets you mute or stop the guitar independently.
 
-**Exit** closes the interface and stops cable processing. **Stop all processing and exit** also stops
+**Exit** closes the interface and stops cable and ASIO processing. **Stop all processing and exit** also stops
 the APO engine until you reopen the app or sign in again. Uninstalling the APO from the last device removes its startup shortcut.
 
 **Settings → Startup** controls the interface and cable mode. All three options are off by default.
@@ -164,7 +193,7 @@ to move it together with its effects. Press **Esc** to cancel a drag.
 Switch between English and Russian in the status bar. Settings, profiles and logs are stored
 locally in `%APPDATA%\VST Connector`.
 
-**Compatibility:** 64-bit audio effects only. The host uses WASAPI shared mode. Active effects
+**Compatibility:** 64-bit audio effects only. The host supports WASAPI shared mode and ASIO. Active effects
 run inside the host, so a faulty plugin can close it. See [known limitations](docs/TESTING.md#known-limitations).
 
 ## Updates

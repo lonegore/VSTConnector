@@ -2,6 +2,7 @@
 
 #include "app/Strings.h"
 #include "app/DirectRoutes.h"
+#include "app/AsioRoute.h"
 
 namespace
 {
@@ -52,9 +53,9 @@ StatusBar::StatusBar (AppController& appController) : controller (appController)
     setWantsKeyboardFocus (false);
 }
 
-void StatusBar::refresh (bool showDirect)
+void StatusBar::refresh (bool showDirect, bool asio)
 {
-    setTooltip (tr (Text::audioDetails));
+    setTooltip (tr (asio ? Text::asioReport : Text::audioDetails));
     russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
     englishButton.setToggleState (currentLanguage() == Language::english, juce::dontSendNotification);
 
@@ -66,6 +67,23 @@ void StatusBar::refresh (bool showDirect)
             repaint();
         }
     };
+    if (asio)
+    {
+        const auto& guitar = controller.asioRoute();
+        const auto& stream = guitar.audio();
+        const auto format = stream.isOpen() ? stream.actual : guitar.format();
+        const auto ms = [&] (int samples)
+        {
+            return stream.isOpen() && samples >= 0 ? tr (Text::milliseconds, { formatNumber (1000.0 * samples / format.rate, 1) })
+                                                    : juce::String ("-");
+        };
+        const auto xruns = stream.xruns();
+        display ({ { {}, "ASIO" }, { {}, format.rate > 0 ? formatRate (format.rate) + " / " + juce::String (format.frames) : "-" },
+                   { tr (Text::input), ms (stream.inputLatency) }, { tr (Text::output), ms (stream.outputLatency) },
+                   { "VST", ms (guitar.chain().latencySamples()) }, { tr (Text::asioTotal), ms (stream.estimatedLatency()) },
+                   { tr (Text::dropouts), xruns >= 0 ? juce::String (xruns) : "-", xruns > 0 } });
+        return;
+    }
     if (showDirect)
     {
         const auto summary = controller.directRoutes().summary();

@@ -2,6 +2,7 @@
 #include "ui/DirectPage.h"
 
 #include "app/DirectRoutes.h"
+#include "app/AsioRoute.h"
 #include "app/Strings.h"
 
 namespace
@@ -48,12 +49,16 @@ StatusLine currentStatus (AppController& controller, const juce::String& separat
     const auto cable = controller.status(), direct = controller.directRoutes().status();
     juce::StringArray parts;
 
-    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices())
+    const auto asio = controller.asioRoute().status();
+    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices() && asio == AppController::Status::stopped)
         return { statusName (cable), cable };
     if (cable != AppController::Status::stopped)
         parts.add (tr (Text::cableTab) + ": " + statusName (cable));
-    parts.add (tr (Text::directMode) + ": " + statusName (direct));
-    return { parts.joinIntoString (separator), std::max (cable, direct) };
+    if (direct != AppController::Status::stopped || controller.directRoutes().hasDevices())
+        parts.add (tr (Text::directMode) + ": " + statusName (direct));
+    if (asio != AppController::Status::stopped)
+        parts.add ("ASIO: " + statusName (asio));
+    return { parts.joinIntoString (separator), std::max ({ cable, direct, asio }) };
 }
 
 HeaderBar::HeaderBar (AppController& appController) : controller (appController)
@@ -74,16 +79,17 @@ HeaderBar::HeaderBar (AppController& appController) : controller (appController)
         button->setWantsKeyboardFocus (false);
 }
 
-void HeaderBar::refresh (const DirectPage* direct)
+void HeaderBar::refresh (const DirectPage* direct, bool asio)
 {
     profileLabel.setText (tr (Text::profile), juce::dontSendNotification);
     profilesButton.setButtonText (tr (Text::profilesButton));
     settingsButton.setButtonText (tr (Text::settings));
     const auto* selected = direct ? direct->selectedRoute() : nullptr;
-    const auto id = ! direct ? controller.activeProfileId() : selected ? selected->sourceProfile() : juce::String();
+    const auto id = asio ? controller.asioRoute().sourceProfile()
+                         : ! direct ? controller.activeProfileId() : selected ? selected->sourceProfile() : juce::String();
     profileBox.setEnabled (! direct || selected != nullptr);
-    profileBox.refresh (controller, id, direct != nullptr);
-    const auto unsaved = ! direct && controller.hasUnsavedChanges();
+    profileBox.refresh (controller, id, direct != nullptr || asio);
+    const auto unsaved = ! direct && ! asio && controller.hasUnsavedChanges();
     profileBox.setTooltip (profileBox.getText() + (unsaved ? "\n" + tr (Text::unsavedChanges) : juce::String()));
 
     auto loading = controller.preparingPlugin();
@@ -92,7 +98,10 @@ void HeaderBar::refresh (const DirectPage* direct)
     for (const auto& route : controller.directRoutes().all())
         if (loading.isEmpty())
             loading = route->loadingEffect();
-    const auto current = currentStatus (controller, "     ");
+    const auto asioStatus = controller.asioRoute().status();
+    if (asio)
+        loading = controller.asioRoute().loadingEffect();
+    const auto current = asio ? StatusLine { statusName (asioStatus), asioStatus } : currentStatus (controller, "     ");
     statusText = loading.isNotEmpty() ? tr (Text::loadingEffect, { loading }) : current.text;
     shortStatusText = loading.isNotEmpty() ? statusText : statusName (current.status);
     statusColour = loading.isNotEmpty() ? theme::warning : ::statusColour (current.status);

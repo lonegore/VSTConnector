@@ -15,7 +15,7 @@ public:
     std::function<void (const juce::String&)> onProfileChosen;
     std::function<void()> onMinimise, onMaximise, onClose;
 
-    void refresh (const class DirectPage* direct = nullptr);
+    void refresh (const class DirectPage* direct = nullptr, bool asio = false);
     void setMaximised (bool isMaximised);
 
     /** Which window control lies at a point, for Snap and the system menu. */

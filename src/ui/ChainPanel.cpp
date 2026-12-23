@@ -279,9 +279,13 @@ private:
 };
 
 ChainPanel::ChainPanel (AppController& appController)
-    : ChainPanel (static_cast<ChainController&> (appController))
+    : ChainPanel (appController, appController, AppController::Page::cable)
+{}
+
+ChainPanel::ChainPanel (AppController& appController, ChainController& target, AppController::Page page)
+    : ChainPanel (target)
 {
-    noticeBox = std::make_unique<NoticeBox> (appController, AppController::Page::cable);
+    noticeBox = std::make_unique<NoticeBox> (appController, page);
     addChildComponent (*noticeBox);
 }
 

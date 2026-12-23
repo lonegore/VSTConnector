@@ -300,6 +300,7 @@ void DirectRoute::finishMove()
             owner.controller.report (directPage, tr (Text::pluginStuck));
         choice = moveTarget;
         remote = {};
+        remoteMix.clear();
         remoteLoading.clear();
         sampleRate = maximumFrames = 0;
     }
@@ -686,6 +687,7 @@ void DirectRoutes::refresh()
             if (! route->isEnabled())
             {
                 route->remote = {};
+                route->remoteMix.clear();
                 route->remoteLoading.clear();
             }
             background->updateOwnership (*route);

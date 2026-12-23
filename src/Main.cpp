@@ -45,7 +45,7 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
         return isEngine() ? name + " APO" : name;
     }
 
-    const juce::String getApplicationVersion() override { return VSTC_VERSION; }
+    const juce::String getApplicationVersion() override { return VSTC_RELEASE; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
     void initialise (const juce::String&) override

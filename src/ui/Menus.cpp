@@ -1,5 +1,6 @@
 #include "ui/Menus.h"
 
+#include "app/AsioRoute.h"
 #include "app/DirectRoutes.h"
 #include "app/Strings.h"
 #include "ui/HeaderBar.h"
@@ -108,6 +109,13 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
     menu.addItem (tr (Text::showWindow), showWindow);
     menu.addSeparator();
     menu.addItem (tr (Text::mute), true, isMuted, [&controller, isMuted] { controller.setMuted (! isMuted); });
+    if (auto& guitar = controller.asioRoute(); guitar.audio().isOpen())
+    {
+        juce::PopupMenu asio;
+        asio.addItem (tr (Text::mute), true, guitar.audio().isMuted(), [&guitar] { guitar.toggleMute(); });
+        asio.addItem (tr (Text::stop), [&guitar] { guitar.stop(); });
+        menu.addSubMenu ("ASIO", std::move (asio));
+    }
     menu.addSeparator();
 
     if (addDirectRoutes (menu, controller.directRoutes()))

@@ -116,11 +116,13 @@ Result parseRelease (const juce::String& json, const juce::String& installed)
     const auto tag = root["tag_name"].toString();
     Release release { tag.substring (1), {} };
     const auto latest = parseVersion (release.version);
-    const auto local = parseVersion (installed);
+    const auto beta = installed.fromFirstOccurrenceOf ("-beta.", false, false);
+    const bool isBeta = beta.isNotEmpty() && beta.containsOnly ("0123456789");
+    const auto local = parseVersion (isBeta ? installed.upToFirstOccurrenceOf ("-beta.", false, false) : installed);
     if (! latest || ! local || ! tag.startsWithChar ('v') || ! root["draft"].isBool() || ! root["prerelease"].isBool()
         || static_cast<bool> (root["draft"]) || static_cast<bool> (root["prerelease"]))
         return { Status::checkFailed };
-    if (*latest <= *local)
+    if (*latest < *local || (*latest == *local && ! isBeta))
         return { Status::current };
 
     if (const auto* assets = root["assets"].getArray())
@@ -184,7 +186,7 @@ bool Worker::start (const Release& release)
 {
     if (job.valid() && ! finished())
         return false;
-    job = std::async (std::launch::async, [release] { return release.version.isEmpty() ? check (VSTC_VERSION) : download (release); });
+    job = std::async (std::launch::async, [release] { return release.version.isEmpty() ? check (VSTC_RELEASE) : download (release); });
     return true;
 }
 

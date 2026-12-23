@@ -1,4 +1,5 @@
 #include "app/AppController.h"
+#include "app/AsioRoute.h"
 
 #include "app/DirectRoutes.h"
 #include "app/BackgroundAudio.h"
@@ -85,6 +86,8 @@ AppController::AppController (Options appOptions)
     direct = std::make_unique<DirectRoutes> (*this, options.captureSetup, options.capturePrefix);
     direct->onChange = [this] { sendChangeMessage(); };
     direct->onRiskyStage = rack.onRiskyStage;
+    if (options.role != Role::engine)
+        asio = std::make_unique<AsioRoute> (*this);
 }
 
 AppController::~AppController()
@@ -92,6 +95,8 @@ AppController::~AppController()
     stopTimer();
     ++loadingTicket;
     const auto directHasStopped = direct->stop();
+    if (asio)
+        asio->stop();
     const auto hasStopped = audio.stop() && directHasStopped;
     flushProfile();
     direct->save();
@@ -111,6 +116,7 @@ AppController::~AppController()
         factoryThread.join();
     cancelPendingUpdate();
     factoryTask = {};
+    asio.reset();
     direct.reset();
     rack.setRecords ({});
     guard.finishedCleanly();
@@ -119,7 +125,7 @@ AppController::~AppController()
 
 void AppController::launch()
 {
-    log.write ("Start " + juce::String (VSTC_VERSION));
+    log.write ("Start " + juce::String (VSTC_RELEASE));
     if (options.role != Role::engine)
         refreshProfiles();
 
@@ -140,7 +146,7 @@ void AppController::launch()
             options.paths.engineSession().deleteFile();
     }
 
-    if (interruption && (rack.size() > 0 || direct->hasEnabled()))
+    if (interruption && (rack.size() > 0 || direct->hasEnabled() || (asio && asio->chain().size() > 0)))
     {
         safeStart = interruption;
         loadingPaused = true;
@@ -385,6 +391,8 @@ void AppController::setListening (bool listening, const juce::String& directInpu
 {
     if (! listening)
         audio.stopListening();
+    else if (directInput.isNotEmpty() && asio && asio->audio().isOpen() && asio->sendId() == directInput)
+        report (Page::direct, tr (Text::asioListen));
     else if (directInput.isNotEmpty() && ! direct->monitorInput (directInput))
         report (Page::direct, tr (Text::monitorInputHint));
     else if (const auto result = audio.startListening (directInput); result.failed())
@@ -531,6 +539,8 @@ void AppController::timerCallback()
 
     saveWhenQuiet();
     direct->saveWhenQuiet();
+    if (asio)
+        asio->service();
 }
 
 // --- Chain -------------------------------------------------------------------------------------
@@ -961,7 +971,7 @@ juce::String AppController::createProfile (const juce::String& name, std::vector
     profile.name = store.uniqueName (name);
     profile.effects = std::move (effects);
 
-    if (! storeProfile (profile, use == ProfileUse::cable ? Page::cable : Page::direct)
+    if (! storeProfile (profile, use == ProfileUse::cable ? Page::cable : use == ProfileUse::asio ? Page::asio : Page::direct)
         || (use == ProfileUse::cable && ! activate (profile)))
         return {};
     return profile.id;
@@ -1069,6 +1079,8 @@ void AppController::deleteProfile (juce::String id)
 
     refreshProfiles();
     direct->forgetProfile (id);
+    if (asio && asio->sourceProfile() == id)
+        asio->chooseProfile ({});
 
     if (active && (profileList.empty() || ! loadProfile (profileList.front().id)))
         activate ({ {}, {}, {} });
@@ -1095,6 +1107,8 @@ void AppController::resolveSafeStart (SafeStartChoice choice)
     {
         // On the disk before the next plugin is loaded: that one may end the program too.
         direct->suspendEffect (suspect);
+        if (asio)
+            asio->suspend (suspect);
 
         if (rack.indexOf (suspect) >= 0)
         {

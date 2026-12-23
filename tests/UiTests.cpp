@@ -1,4 +1,5 @@
 #include "TestSupport.h"
+#include "FakeAsio.h"
 #include "Studio.h"
 #include "app/AppController.h"
 #include "app/Strings.h"
@@ -192,10 +193,98 @@ private:
             expect (controller.endpoints().find (settings.output.id, EndpointDirection::render) != nullptr);
             expect (controller.endpoints().find (settings.monitor.id, EndpointDirection::render) != nullptr);
             expect (! controller.notice().has_value());
+            // Keep the VST3 test fixture for editor and drag tests, outside the example voice chain.
+            const auto testPlugin = controller.chain()[9].record;
+            controller.removeEffect (testPlugin.id);
+            view.refresh();
             snapshot (view, juce::String ("main-") + code);
+            controller.addEffect (testPlugin.plugin, 9);
+            view.refresh();
             expectTextsFit (view, code);
             verifyDirectPage (controller, view, code);
         }
+    }
+
+    void verifyAsio (AppController& controller, MainView& view, const juce::String& code)
+    {
+        auto& guitar = controller.asioRoute();
+        auto driver = std::make_unique<test::FakeAsio>();
+        auto& asio = *driver;
+        guitar.refreshDrivers (std::move (driver));
+        view.showPage (AppController::Page::asio);
+        guitar.selectDriver (guitar.drivers()[0]);
+        if (guitar.chain().size() == 0)
+        {
+            auto plugin = controller.chain()[0].record.plugin;
+            for (const auto* effect : { "Noise Gate", "Overdrive", "Guitar Amp", "Cabinet", "Stereo Delay", "Room Reverb" })
+            {
+                plugin.name = effect;
+                guitar.addEffect (plugin, guitar.chain().size());
+            }
+        }
+        expect (test::pumpUntil ([&] { return guitar.chain().activeCount() == 6; }, 5000));
+        view.refresh();
+        auto* report = findButton (view, tr (Text::asioReport));
+        auto* panel = report ? report->findParentComponentOfClass<AsioPanel>() : nullptr;
+        DropDown* microphones = nullptr;
+        juce::Slider* slider = nullptr;
+        if (panel)
+            for (auto* child : panel->getChildren())
+            {
+                if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::asioRouting))
+                    microphones = box;
+                if (auto* bar = dynamic_cast<juce::Slider*> (child); bar && bar->getTitle() == tr (Text::asioGuitarLevel))
+                    slider = bar;
+            }
+        expect (microphones && microphones->getNumItems() == 2 && microphones->getSelectedItemIndex() == 0
+                && microphones->getItemText (1) == "Studio USB Microphone", "Only Off and recording devices, never headphones");
+        expect (slider && ! slider->isEnabled());
+        if (microphones && slider)
+        {
+            microphones->setSelectedItemIndex (1, juce::sendNotificationSync);
+            view.refresh();
+            expect (slider->isEnabled() && slider->getTooltip() == tr (Text::asioGuitarLevelHint));
+            slider->setValue (-6, juce::sendNotificationSync);
+            expectEquals (guitar.sendLevelDb(), -6);
+            expect (! controller.notice (AppController::Page::asio));
+            view.refresh();
+            snapshot (view, "asio-mix-" + code);
+            slider->setValue (slider->getDoubleClickReturnValue(), juce::sendNotificationSync);
+            expectEquals (guitar.sendLevelDb(), 0);
+            microphones->setSelectedItemIndex (0, juce::sendNotificationSync);
+            view.refresh();
+        }
+        auto* start = panel ? findButton (*panel, tr (Text::start)) : nullptr;
+        expect (start && start->isEnabled());
+        if (start)
+            start->onClick();
+        view.refresh();
+        expect (guitar.audio().isOpen());
+        expectTextsFit (view, code);
+        if (panel && asio.callback && guitar.format().frames == 128)
+        {
+            float input[128], left[128], right[128];
+            std::fill_n (input, 128, 0.25f);
+            const float* in[] { input };
+            float* out[] { left, right };
+            for (int i = 0; i < 10; ++i)
+            {
+                asio.callback->audioDeviceIOCallbackWithContext (in, 1, out, 2, 128, {});
+                panel->updateMeters (0.016);
+            }
+        }
+        snapshot (view, "asio-" + code);
+        AsioDetails details (guitar);
+        details.placeIn (view.getLocalBounds());
+        snapshot (details, "asio-report-" + code);
+        const auto tray = menus::tray (controller, view, [] {}, [] {});
+        for (juce::PopupMenu::MenuItemIterator item (tray); item.next();)
+            if (item.getItem().text == "ASIO" && item.getItem().subMenu)
+                for (juce::PopupMenu::MenuItemIterator choice (*item.getItem().subMenu); choice.next();)
+                    if (choice.getItem().text == tr (Text::stop))
+                        choice.getItem().action();
+        expect (! guitar.audio().isOpen(), "stop only the guitar from the tray");
+        view.showDirectPage (true);
     }
 
     void verifyDirectPage (AppController& controller, MainView& view, const juce::String& code)
@@ -335,6 +424,7 @@ private:
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight + MonitorPanel::height + theme::gap);
                 snapshot (view, "direct-" + code);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                verifyAsio (controller, view, code);
                 const auto metrics = tr (Text::directMetrics, { "48000", "480", "100.3", "110.3", "29.1", "267" });
                 TextLabel label (theme::accent);
                 for (const int width : { 568, 450, 420, 378 })
@@ -543,17 +633,18 @@ private:
         beginTest ("A cable start conflict stays on the cable page, even when APO reports its own warning");
         NoticeBox* cable = nullptr;
         NoticeBox* direct = nullptr;
+        NoticeBox* asio = nullptr;
         const auto find = [&] (auto& self, juce::Component& parent) -> void
         {
             for (auto* child : parent.getChildren())
                 if (auto* box = dynamic_cast<NoticeBox*> (child))
-                    (box->findParentComponentOfClass<DirectPage>() ? direct : cable) = box;
+                    (box->findParentComponentOfClass<DirectPage>() ? direct : view.panels().isParentOf (box) ? cable : asio) = box;
                 else
                     self (self, *child);
         };
         find (find, view);
-        expect (cable && direct);
-        if (! cable || ! direct)
+        expect (cable && direct && asio);
+        if (! cable || ! direct || ! asio)
             return;
 
         view.showDirectPage (false);
@@ -568,6 +659,13 @@ private:
         controller.dismissNotice (AppController::Page::direct);
         view.refresh();
         expect (! direct->isVisible() && cable->isVisible() && cable->getTooltip() == tr (Text::captureTwice));
+        view.showPage (AppController::Page::asio);
+        expect (! asio->isVisible());
+        controller.report (AppController::Page::asio, tr (Text::asioChanged));
+        view.refresh();
+        expect (asio->getTooltip() == tr (Text::asioChanged) && cable->getTooltip() == tr (Text::captureTwice));
+        controller.dismissNotice (AppController::Page::asio);
+        view.showDirectPage (true);
         controller.dismissNotice();
         view.refresh();
         expect (! cable->isVisible());
@@ -1561,12 +1659,16 @@ private:
         run (gain (-20.0f), 0.4);
         expectWithinAbsoluteError (meter.levelDb(), -20.0f, 0.5f);
         run (0.0f, 0.3);
-        expectWithinAbsoluteError (meter.levelDb(), -20.0f, 0.5f, "a peak is held");
+        expectWithinAbsoluteError (meter.heldPeakDb(), -20.0f, 0.5f, "only the marker holds the peak");
+        expect (meter.levelDb() < -30.0f && meter.valueText() == silent && silent.endsWith (" dBFS"));
         run (0.0f, 1.0);
-        expect (meter.levelDb() < -30.0f && meter.levelDb() > -60.0f, "then it falls steadily");
+        expect (meter.levelDb() < -60.0f && meter.heldPeakDb() < -30.0f, "then both fall steadily");
         run (0.0f, 5.0);
         expect (meter.valueText() == silent);
 
+        meter.setPeak (gain (-4.0f), step);
+        run (gain (-52.0f), 0.24);
+        expect (meter.valueText().contains ("52.0 dBFS") && meter.heldPeakDb() > -5.0f);
         juce::Random random (7);
         run (gain (-62.0f), 1.0);
 

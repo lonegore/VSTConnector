@@ -609,6 +609,12 @@ private:
         expect (movedEntry.setEnabled (false).wasOk());
         expectEquals (foreign.loadFileAsString(), juce::String ("somebody else's"));
 
+        StartupEntry engine (startupFolder, program, true);
+        expect (engine.setEnabled (true).wasOk());
+        expect (StartupEntry (startupFolder, moved, true).isEnabled() == juce::String (VSTC_RELEASE).contains ("-beta"),
+                "a portable beta keeps the installed APO login target");
+        expect (engine.setEnabled (false).wasOk());
+
         const auto impostor = startupFolder.getChildFile ("VST Connector.lnk");
         impostor.replaceWithText ("not a shortcut");
         expect (entry.setEnabled (true).failed());

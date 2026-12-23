@@ -451,12 +451,14 @@ CaptureSetup::CaptureSetup (Places placesToUse, juce::MemoryBlock dllBytes) : pl
     const auto digest = sha256 (dll);
     currentClass = classForHash (digest);
 
-    // The switch to reproducible linking did not change the APO source. Reuse an installed
-    // release only for this exact build, never for a new DLL or just a matching CLSID prefix.
-    if (places.hive == nullptr || digest != "15655ff58b85b152b5e232a0ca25227ae799081c0d9d681ff74851efccf8d920"
+    // Same APO source, different link metadata. Reuse only verified release binaries.
+    constexpr auto stable = "15655ff58b85b152b5e232a0ca25227ae799081c0d9d681ff74851efccf8d920";
+    constexpr auto asioRelease = "2c52635960931270e801b9814dbedc4858425c473e6dda184a01d947aa25552c";
+    if (places.hive == nullptr || (digest != stable && digest != asioRelease)
         || isCurrent (dllOf (currentClass)))
         return;
-    for (const auto* previous : { "d128c35bf342b85d6e107d0a09ce4a2082dd8a33542a0d34e99ffb6d308576e0",  // 0.3.1
+    for (const auto* previous : { stable, // 0.3.2 and 0.3.3
+                                  "d128c35bf342b85d6e107d0a09ce4a2082dd8a33542a0d34e99ffb6d308576e0",  // 0.3.1
                                   "4b0877de701d9b2cc0ee05dfbc1db2dc4a81bd4cc9e36c7a68b48f3c269606bc" }) // 0.3.0
     {
         const auto id = classForHash (previous);

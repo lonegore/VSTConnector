@@ -112,7 +112,11 @@ bool StartupEntry::ownsShortcut() const
 bool StartupEntry::isEnabled() const
 {
     Shortcut found;
-    return ownsShortcut() && SUCCEEDED (readShortcut (shortcut, found)) && found.target == executable;
+    if (! ownsShortcut() || FAILED (readShortcut (shortcut, found)))
+        return false;
+    // Trying a portable beta must not redirect a working APO login shortcut to a temporary folder.
+    return found.target == executable || (arguments == engineArgument && juce::String (VSTC_RELEASE).contains ("-beta")
+                                           && found.target.existsAsFile());
 }
 
 bool StartupEntry::isDisabledByWindows() const

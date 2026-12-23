@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/CatalogPanel.h"
+#include "ui/AsioPanel.h"
 #include "ui/ChainPanel.h"
 #include "ui/DevicePanels.h"
 #include "ui/DirectPage.h"
@@ -22,7 +23,8 @@ public:
 
     void openSheet (std::unique_ptr<Sheet> sheet);
     void openSettings();
-    void showDirectPage (bool show);
+    void showDirectPage (bool show) { showPage (show ? AppController::Page::direct : AppController::Page::cable); }
+    void showPage (AppController::Page);
     void openFolders();
     juce::PopupMenu profileCommands();
 
@@ -68,7 +70,7 @@ private:
     struct Tab final : PushButton
     {
         void paintButton (juce::Graphics&, bool, bool) override;
-    } cableTab, directTab;
+    } cableTab, directTab, asioTab;
     juce::Component pages;
     DirectPage directPage;
     AudioPanel audioPanel;
@@ -76,8 +78,13 @@ private:
     ChainPanel chainPanel;
     CatalogPanel catalogPanel;
     Workspace workspace;
+    AsioPanel asioPanel;
+    ChainPanel asioChain;
+    CatalogPanel asioCatalog;
+    Workspace asioWorkspace;
+    AppController::Page activePage = AppController::Page::cable;
     juce::VBlankAttachment pageFrames;
-    double pagePosition = 0.0; // 0: cable, 1: direct
+    double pagePosition = 0.0;
     StatusBar statusBar;
     Backdrop backdrop;
     std::unique_ptr<Sheet> sheet;

@@ -13,7 +13,25 @@ every program ◄──────────── (one packet later) ◄═�
 
 Windows mix ─ Windows Audio: CaptureApo ═ shared memory, event ═ CaptureHost ─ SignalPath ─ EffectChain
 speakers ◄───────────────── (one packet later) ◄══════════════════════════════════════════════════┘
+
+Guitar ─ ASIO input ─ AsioStream ─ SignalPath ─ EffectChain ─┬─ ASIO headphone pair
+                                                            └─ MicrophoneMix ─ ClockBridge ─ selected capture host
 ```
+
+`AsioRoute` keeps its own chain and device choices in `asio.json`. Visiting the tab enumerates
+drivers. Selecting a driver or refreshing the saved selection probes its channels and closes it.
+Start opens one ASIO device for both directions. The callback duplicates one input to stereo and
+returns the processed block to the selected outputs. The optional microphone mix crosses clocks.
+Each capture host advertises a fresh local mapping name over the existing status channel.
+The interface writes only processed guitar frames, with a 10 ms gain ramp on this copy alone.
+For a mono microphone the host averages the two guitar channels. The host reads recent frames without waiting,
+adapts the sample rate with ClockBridge and adds the result after the voice effects, before microphone mute.
+The ASIO output remains independent. A stopped APO chain passes the dry microphone without guitar.
+Old playback IDs are ignored and a disconnected input never falls back to another microphone.
+A changed buffer size or missing callback stops the stream. ASIO never starts automatically.
+The estimated headphone latency sums driver input and output delays and active plugin latency.
+An unavailable driver delay leaves the estimate blank. Meter readings show sample peaks over
+each display interval; a separate marker holds peaks for 400 ms.
 
 | Directory | Contents |
 |---|---|
@@ -164,8 +182,8 @@ value of `DisableProtectedAudioDG` is restored as well, unless another program h
 may keep the file open; then it is deleted at the next restart.
 
 Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
-from the contents of the DLL. Reproducible linking avoids a new class on every relink. VST Connector 0.3.2 and
-0.3.3 recognize compatible 0.3.0 and 0.3.1 installations by full SHA-256. A changed binary can still get a new
+from the contents of the DLL. Reproducible linking avoids a new class on every relink. VST Connector 0.4.0
+recognizes compatible 0.3.0 through 0.3.3 installations by full SHA-256. A changed binary can still get a new
 class. During upgrades, a locked old DLL keeps its COM and APO registrations until a later setup can remove it.
 
 The UI checks shared-mode initialization after launch, successful setup and stream loss. The probe runs

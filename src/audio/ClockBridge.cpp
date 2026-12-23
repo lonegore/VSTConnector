@@ -68,6 +68,13 @@ void ClockBridge::resetDropouts() noexcept
     overrunCount.store (0, std::memory_order_relaxed);
 }
 
+void ClockBridge::discard() noexcept
+{
+    // Called only by a reader that also owns the writer (the microphone mix).
+    readFrame.store (written);
+    restart();
+}
+
 void ClockBridge::buildKernel (double cutoff)
 {
     // A Kaiser-windowed sinc. At a cutoff of 1 and a phase of 0 it is an exact unit impulse,

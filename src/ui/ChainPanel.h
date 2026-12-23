@@ -17,6 +17,7 @@ class ChainPanel final : public GroupPanel,
 {
 public:
     explicit ChainPanel (AppController& controller);
+    ChainPanel (AppController&, ChainController&, AppController::Page);
     explicit ChainPanel (ChainController& draft);
     ~ChainPanel() override;
 

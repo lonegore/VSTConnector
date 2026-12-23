@@ -182,6 +182,7 @@ void BackgroundAudio::failed()
     for (auto& route : routes.routes)
     {
         route->remote = {};
+        route->remoteMix.clear();
         route->remoteLoading.clear();
         for (auto& effect : route->rack.effects)
             effect->loadedInEngine = false;
@@ -542,6 +543,8 @@ void BackgroundAudio::publish()
         juce::var row (new juce::DynamicObject());
         auto& values = *row.getDynamicObject();
         values.setProperty ("id", route->choice.id);
+        if (route->direction == EndpointDirection::capture)
+            values.setProperty ("mix", route->host.mixToken());
         values.setProperty ("link", static_cast<int> (stats.link));
         values.setProperty ("frames", stats.frames);
         values.setProperty ("lost", stats.lost);
@@ -607,6 +610,7 @@ void BackgroundAudio::receive()
             route->sampleRate = row["rate"];
             route->maximumFrames = row["maximum"];
             route->remoteLoading = loading;
+            route->remoteMix = row["mix"].toString();
             if (const auto* effects = row["effects"].getArray())
                 for (const auto& item : *effects)
                     if (item.size() == 4)

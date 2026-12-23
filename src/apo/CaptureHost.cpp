@@ -68,6 +68,8 @@ void CaptureHost::start (const juce::String& endpointId)
         return;
 
     endpoint = endpointId;
+    if (endpoint.startsWith ("{0.0.1.00000000}."))
+        guitar.open();
     ResetEvent (stopRequested.get());
     worker = std::thread ([this] { run(); });
 }
@@ -86,6 +88,7 @@ bool CaptureHost::stop()
         return false;
 
     cancelPendingUpdate();
+    guitar.close();
     prepared = 0;
     return true;
 }
@@ -125,6 +128,8 @@ void CaptureHost::handleAsyncUpdate()
             prepared = wanted.session;
     }
 
+    if (wanted.session)
+        guitar.prepare (wanted.sampleRateHz, wanted.maxFrames);
     if (onChange)
         onChange();
 }
@@ -170,6 +175,7 @@ void CaptureHost::run()
     std::unique_ptr<Connection> streams[apo::sessionSlots];
     Connection* active = nullptr;
     ULONGLONG lastPacket = 0, nextSearch = 0;
+    uint64_t guitarFormat = 0;
     const auto selectStream = [&] (Connection* stream)
     {
         active = stream;
@@ -194,6 +200,11 @@ void CaptureHost::run()
 
     for (;;)
     {
+        if (const auto next = guitar.sourceFormat(); guitarFormat != next)
+        {
+            guitarFormat = next;
+            triggerAsyncUpdate();
+        }
         const auto now = GetTickCount64();
         HANDLE events[2 + apo::sessionSlots] { stopRequested.get(), nudged.get() };
         Connection* clients[apo::sessionSlots] {};
@@ -287,7 +298,8 @@ void CaptureHost::answer (Connection& connection) noexcept
 
     const auto ready = prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load();
     const auto fadeFrames = static_cast<int> (connection.format.sampleRate * SignalPath::fadeSeconds);
-    if (effectsStopped.load() || (! ready && connection.waitingForPlayback))
+    const bool stopped = effectsStopped.load();
+    if (stopped || (! ready && connection.waitingForPlayback))
     {
         // Keep answering Windows and acknowledge chain edits even while passing dry audio.
         signalPath.idle();
@@ -321,6 +333,7 @@ void CaptureHost::answer (Connection& connection) noexcept
         signalPath.idle();
     }
 
+    guitar.mix (packet, ready && ! stopped && ! isMuted, connection.format.channels == 1);
     level.applyGain (packet, frames);
     apo::reply (exchange, block, frames);
     // Count only new losses: resetting the host must leave the Windows stream untouched.

@@ -67,7 +67,7 @@ SettingsSheet::SettingsSheet (AppController& appController) : Sheet (752, 480), 
 
     logo.setImage (appIcon());
     versionLabel.setFont (theme::font (15.0f, true));
-    versionLabel.setText ("VST Connector " VSTC_VERSION, juce::dontSendNotification);
+    versionLabel.setText ("VST Connector " VSTC_RELEASE, juce::dontSendNotification);
     authorLabel.setFont (theme::font (13.0f));
     authorLink.setColour (juce::HyperlinkButton::textColourId, theme::accent);
     authorLink.setFont (theme::font (13.0f), false, juce::Justification::centredLeft);

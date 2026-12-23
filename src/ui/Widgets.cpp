@@ -255,7 +255,7 @@ LevelMeter::LevelMeter()
 void LevelMeter::setPeak (float peak, double seconds)
 {
     constexpr auto peakHoldSeconds = 0.4, riseSeconds = 0.07, textSeconds = 0.11;
-    constexpr auto fallDbPerSecond = 24.0f;
+    constexpr auto fallDbPerSecond = 48.0f;
     const auto current = juce::Decibels::gainToDecibels (peak, silence);
     holdSeconds -= seconds;
 
@@ -269,15 +269,20 @@ void LevelMeter::setPeak (float peak, double seconds)
         peakDb = juce::jmax (current, peakDb - fallDbPerSecond * static_cast<float> (seconds));
     }
 
-    shownDb = juce::jmin (peakDb, shownDb + (peakDb - shownDb) * static_cast<float> (1.0 - std::exp (-seconds / riseSeconds)));
+    // The value is the peak of this readout interval. Only the bar is smoothed.
+    textPeak = juce::jmax (textPeak, current);
+    shownDb = current > shownDb ? shownDb + (current - shownDb) * static_cast<float> (1.0 - std::exp (-seconds / riseSeconds))
+                                : juce::jmax (current, shownDb - fallDbPerSecond * static_cast<float> (seconds));
     secondsSinceText += seconds;
 
     if (secondsSinceText >= textSeconds)
         updateText();
 
-    if (const auto segments = litSegments(); segments != shownSegments)
+    if (const auto segments = litSegments (shownDb), marker = litSegments (peakDb);
+        segments != shownSegments || marker != peakSegment)
     {
         shownSegments = segments;
+        peakSegment = marker;
         repaint();
     }
 
@@ -292,7 +297,8 @@ void LevelMeter::setPeak (float peak, double seconds)
 void LevelMeter::updateText()
 {
     const auto minus = juce::String::charToString (0x2212);
-    const auto text = (shownDb < silence + 0.5f ? minus + juce::String::charToString (0x221e) : juce::String (shownDb, 1).replace ("-", minus)) + " dB";
+    const auto text = (textPeak <= silence ? minus + juce::String::charToString (0x221e) : juce::String (textPeak, 1).replace ("-", minus)) + " dBFS";
+    textPeak = silence;
     secondsSinceText = 0.0;
 
     // Only what a user can see is worth a repaint.
@@ -305,7 +311,8 @@ void LevelMeter::updateText()
 
 void LevelMeter::resized()
 {
-    shownSegments = litSegments();
+    shownSegments = litSegments (shownDb);
+    peakSegment = litSegments (peakDb);
 }
 
 void LevelMeter::mouseDown (const juce::MouseEvent&)
@@ -317,15 +324,15 @@ void LevelMeter::mouseDown (const juce::MouseEvent&)
 
 juce::Rectangle<int> LevelMeter::barArea() const
 {
-    constexpr auto valueWidth = 70;
+    constexpr auto valueWidth = 88;
     const auto area = getLocalBounds().withTrimmedRight (valueWidth);
     return area.withSizeKeepingCentre (area.getWidth(), 10);
 }
 
-int LevelMeter::litSegments() const
+int LevelMeter::litSegments (float db) const
 {
     const auto count = static_cast<float> (barArea().getWidth() / segmentPitch);
-    return juce::roundToInt (count * juce::jmax (0.0f, 1.0f - shownDb / lowestSegment));
+    return juce::roundToInt (count * juce::jlimit (0.0f, 1.0f, 1.0f - db / lowestSegment));
 }
 
 void LevelMeter::paint (juce::Graphics& g)
@@ -337,7 +344,7 @@ void LevelMeter::paint (juce::Graphics& g)
     {
         const auto level = lowestSegment * (1.0f - (static_cast<float> (index) + 1.0f) / static_cast<float> (count));
         const auto colour = level > -1.0f ? theme::danger : level > -6.0f ? theme::warning : theme::accent.darker (0.25f);
-        g.setColour (index < shownSegments ? colour : juce::Colour (0xff2a2a2a));
+        g.setColour (index == peakSegment - 1 ? theme::text : index < shownSegments ? colour : juce::Colour (0xff2a2a2a));
         g.fillRect (bars.getX() + index * segmentPitch, bars.getY(), segmentWidth, bars.getHeight());
     }
 

@@ -51,6 +51,7 @@ public:
     // The microphone
     const CaptureSetup::State& setup() const noexcept { return setupState; }
     CaptureHost::Link link() const noexcept;
+    const juce::String& mixToken() const { return isActive() ? host.mixToken() : remoteMix; }
     int lostPackets() const noexcept;
     juce::String metrics() const;
 
@@ -97,7 +98,7 @@ private:
     };
     Statistics statistics() const;
     Statistics remote;
-    juce::String remoteLoading;
+    juce::String remoteLoading, remoteMix;
 };
 
 /** All cable-free chains: keeps them in their file, loads the plugins of the enabled ones and lets the user enable them. */
