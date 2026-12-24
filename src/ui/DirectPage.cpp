@@ -9,7 +9,7 @@ class DirectPage::Group final : public juce::Component, public ChainController
 public:
     Group (DirectPage& page, DirectRoute& shownRoute) : owner (page), controller (page.controller), route (shownRoute)
     {
-        for (auto* child : std::initializer_list<juce::Component*> { &fold, &power, &devices, &profiles, &check, &link, &remove, &details, &enable, &panel })
+        for (auto* child : std::initializer_list<juce::Component*> { &fold, &power, &devices, &meter, &profiles, &check, &link, &remove, &details, &enable, &panel })
         {
             addAndMakeVisible (child);
             child->addMouseListener (this, true);
@@ -214,6 +214,7 @@ public:
         const auto label = tr (isInput() ? Text::input : Text::output);
         const auto isBusy = owner.routes.isChangingSetup();
         const auto isEnabled = route.isEnabled();
+        meter.setVisible (isEnabled);
         power.setEnabled (isEnabled && owner.routes.canToggleEffects() && owner.routes.fileState() != DirectRoutes::FileState::unreadable);
         power.setToggleState (isEnabled && route.areEffectsOn(), juce::dontSendNotification);
         power.setTitle (tr (power.getToggleState() ? Text::deviceEffectsOff : Text::deviceEffectsOn));
@@ -255,6 +256,12 @@ public:
         repaint();
     }
 
+    void updateMeter (double seconds)
+    {
+        if (meter.isVisible())
+            meter.setPeak (route.outputPeak(), seconds);
+    }
+
     void updateDetails()
     {
         auto isProblem = warning.isNotEmpty();
@@ -294,10 +301,11 @@ public:
     void resized() override
     {
         auto line = getLocalBounds().removeFromTop (headerHeight).reduced (6, (headerHeight - theme::controlHeight) / 2);
+        line.translate (0, -1); // Leave a gap between the selector and the meter without growing the row.
         line.removeFromLeft (18);
         fold.setBounds (line.removeFromLeft (30));
         power.setBounds (line.removeFromLeft (30));
-        line.removeFromLeft (65);
+        line.removeFromLeft (LevelMeter::deviceLabelWidth);
         remove.setBounds (line.removeFromRight (30));
         line.removeFromRight (8);
         check.setBounds (line.removeFromRight (30));
@@ -306,6 +314,8 @@ public:
         line.removeFromRight (8);
         profiles.setBounds (line.removeFromRight (juce::jmin (300, line.getWidth() / 3)));
         devices.setBounds (line.withTrimmedRight (76));
+        meter.setBounds (power.getRight(), headerHeight / 2, devices.getRight() - power.getRight(),
+                         devices.getBottom() + LevelMeter::deviceBarSpace - headerHeight / 2);
 
         auto row = getLocalBounds().withTrimmedTop (headerHeight).removeFromTop (detailsHeight).reduced (theme::gap, 0);
         enable.setBounds (row.removeFromRight (132).withSizeKeepingCentre (132, theme::controlHeight));
@@ -321,7 +331,11 @@ public:
         const auto header = getLocalBounds().withHeight (headerHeight);
         g.setFont (theme::font());
         g.setColour (theme::text);
-        g.drawText (devices.getTitle(), header.withLeft (power.getRight() + 6).withRight (devices.getX()), juce::Justification::centredLeft);
+        const auto label = header.withLeft (power.getRight()).withRight (devices.getX());
+        if (meter.isVisible())
+            g.drawText (devices.getTitle(), label.withHeight (headerHeight / 2).withTrimmedTop (devices.getY()), juce::Justification::centred);
+        else
+            g.drawText (devices.getTitle(), label.withTrimmedLeft (6), juce::Justification::centredLeft);
         g.setColour (theme::secondaryText);
         g.drawText (profiles.getTitle(), header.withLeft (devices.getRight()).withRight (profiles.getX() - 10), juce::Justification::centredRight);
     }
@@ -452,6 +466,7 @@ private:
     double position = 0.0;
     juce::String warning, format;
     Language language = currentLanguage();
+    LevelMeter meter { LevelMeter::Layout::deviceHeader };
     DeviceBox devices;
     ProfileBox profiles;
     IconButton fold { theme::Icon::chevronDown }, remove { theme::Icon::close };
@@ -522,6 +537,12 @@ bool DirectPage::cancelDrag()
         return true;
     }
     return workspace.cancelDrag();
+}
+
+void DirectPage::updateMeters (double seconds)
+{
+    for (auto* group : groups)
+        group->updateMeter (seconds);
 }
 
 void DirectPage::updateMetrics()
@@ -687,12 +708,12 @@ void DirectPage::resized()
 
 void DirectPage::Devices::resized()
 {
-    auto area = contentArea().withTrimmedTop (21).withTrimmedBottom (theme::gap);
-    owner.notice.placeAtBottom (area);
+    const auto area = contentArea().withTrimmedTop (21).withTrimmedBottom (theme::gap);
     if (owner.viewport.getBounds() != area)
         owner.unrolling.finish();
     owner.viewport.setBounds (area);
     owner.layoutGroups();
+    owner.notice.placeAtBottom (area.withWidth (owner.content.getWidth()));
 }
 
 void DirectPage::dragGroup (Group& group, int pointer)

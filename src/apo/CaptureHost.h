@@ -32,9 +32,11 @@ public:
     bool stop();
     bool isProcessing() const noexcept override { return worker.joinable(); }
 
-    /** Pass dry audio during initial loading only. Later chain replacements stay silent. */
-    void setHeld (bool shouldBeHeld) noexcept { held = shouldBeHeld; }
-    bool isHeld() const noexcept { return held; }
+    /** A new device can play its ready prefix. Later replacements wait for the full chain. */
+    void beginStartup() noexcept { loading = Loading::startup; }
+    bool isStartingChain() const noexcept override { return loading == Loading::startup; }
+    void setHeld (bool shouldBeHeld) noexcept { loading = shouldBeHeld ? Loading::held : Loading::ready; }
+    bool isHeld() const noexcept { return loading == Loading::held; }
 
     /** Silences the answers after the effects. The stream stays silent if this program ends while muted. */
     void setMuted (bool shouldBeMuted) noexcept;
@@ -56,6 +58,7 @@ public:
     int processedPackets() const noexcept { return processed.load (std::memory_order_relaxed); }
     int packetFrames() const noexcept { return lastFrames.load(); }
     float loadPercent() const noexcept { return load.load(); }
+    float takePeak() noexcept { return outputPeak.exchange (0.0f, std::memory_order_relaxed); }
 
 private:
     struct Connection;
@@ -85,10 +88,12 @@ private:
     std::mutex offerLock; // never held while audio is processed
     Offer offer;
     std::atomic<std::uint64_t> prepared { 0 }; // the session that the effects are ready for
-    std::atomic<bool> connected { false }, held { false }, muted { false }, effectsStopped { false };
+    enum class Loading { ready, startup, held };
+    std::atomic<Loading> loading { Loading::ready };
+    std::atomic<bool> connected { false }, muted { false }, effectsStopped { false };
     std::atomic<int> processed { 0 }, lost { 0 };
     std::atomic<int> lastFrames { 0 };
-    std::atomic<float> load { 0 };
+    std::atomic<float> load { 0 }, outputPeak { 0 };
     bool pluginHangs = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CaptureHost)

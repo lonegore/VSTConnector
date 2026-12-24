@@ -1060,8 +1060,12 @@ private:
             expect (! route.chain()[0].record.bypassed && ! output.chain()[0].record.bypassed);
             controller.setMuted (true);
             expect (stream.gives (0.0f) && music.gives (0.25f));
+            route.outputPeak();
+            output.outputPeak();
             routes.setEffectsStopped (false);
             expect (stream.gives (0.0f) && music.gives (processedLevel));
+            expectEquals (route.outputPeak(), 0.0f, "the capture meter is after mute");
+            expectWithinAbsoluteError (output.outputPeak(), processedLevel, 0.0001f, "the output meter is after its own VST");
             controller.setMuted (false);
             expect (! route.areEffectsOn() && stream.gives (bypassedLevel));
             output.setEffectsOn (false);
@@ -1128,6 +1132,7 @@ private:
             expect (route.status() == Status::waiting, "the test device does not exist");
         }
 
+        verifyProgressiveLoading (options.paths.directDrafts());
         verifyBackground (options.paths.directDrafts());
 
         beginTest ("A muted microphone stays silent when the program ends, until it returns");
@@ -1279,6 +1284,95 @@ private:
         }
     }
 
+    void verifyProgressiveLoading (const juce::File& savedGain)
+    {
+        beginTest ("The microphone and output take turns, and a slow VST3 cannot silence the ready prefix");
+        std::vector<DirectDraft> drafts;
+        if (DirectDrafts::load (savedGain, drafts) != DirectDrafts::Status::loaded || drafts.empty() || drafts[0].effects.empty())
+            return expect (false);
+        const auto gain = drafts[0].effects.front();
+        const auto copy = [&]
+        {
+            auto effect = gain;
+            effect.id = juce::Uuid().toDashedString();
+            return effect;
+        };
+        auto bypass = copy();
+        bypass.bypassed = true;
+        const auto second = copy(), output = copy();
+        auto third = copy();
+        {
+            PluginHost host;
+            juce::String error;
+            auto source = host.create (gain.plugin, 48000, 480, error);
+            if (! source)
+                return expect (false, error);
+            source->prepareToPlay (48000, 480);
+            source->setStateInformation (gain.state.getData(), static_cast<int> (gain.state.getSize()));
+            source->getParameters()[2]->setValueNotifyingHost (0.5f); // 2400 samples, five packets
+            source->getStateInformation (third.state);
+            source->releaseResources();
+        }
+        drafts[0].effects = { bypass, gain, second, third };
+        drafts.push_back ({ EndpointDirection::render, { speakers, "Output" }, {}, { output } });
+        // The first row uses the same VST3 module, but must not take the active instance's turn.
+        const auto stopped = copy();
+        drafts.insert (drafts.begin(), DirectDraft { EndpointDirection::capture, { secondMicrophone, "Stopped" }, {}, { stopped } });
+        drafts.front().effectsOn = false;
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        const CaptureSetup setup (registry.places, dll ("one"));
+        for (const auto* id : { firstMicrophone, secondMicrophone, speakers })
+            expect (setup.change (id, true).kind == Kind::done);
+        const auto prefix = "Local\\VstcTest-" + juce::Uuid().toString() + "-";
+        Stream voice (prefix, firstMicrophone), music (prefix, speakers);
+        if (! voice.bridge || ! music.bridge)
+            return expect (false);
+        AppController controller ({ { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"),
+                                    juce::File (TEST_APP_PATH), 60.0, registry.places, prefix });
+        expect (DirectDrafts::save (controller.paths().directDrafts(), drafts, false).wasOk());
+        auto& routes = controller.directRoutes();
+        juce::StringArray order;
+        const auto twice = processedLevel * processedLevel / 0.25f;
+        const auto full = twice * processedLevel / 0.25f;
+        routes.onRiskyStage = [&] (const char* stage, const EffectInstance* effect)
+        {
+            if (! stage || ! effect || ! order.addIfNotAlreadyThere (effect->record.id))
+                return;
+            const auto joined = effect->record.id == bypass.id;
+            if (! joined && effect->record.id != third.id)
+                return;
+
+            // Block the loader here. Only the two host threads can answer these packets.
+            const auto answered = [] (Stream& stream) { return stream.session.exchange()->state.load() == apo::Exchange::State::output; };
+            const auto deadline = GetTickCount64() + 2000;
+            for (int packet = 0; packet < 10; ++packet)
+            {
+                const auto micLevel = voice.send (0.25f);
+                const auto outLevel = music.send (0.25f);
+                if (joined || packet > 0)
+                {
+                    // The bridge returns the preceding packet, so packet 6 contains the first wet samples.
+                    expectWithinAbsoluteError (micLevel, joined && packet >= 6 ? full : twice, 0.0001f);
+                    expectWithinAbsoluteError (outLevel, processedLevel, 0.0001f);
+                    if (joined && packet == 6)
+                        expectWithinAbsoluteError (voice.samples[119], (twice + full) * 0.5f, 0.0001f);
+                }
+                while (! answered (voice) || ! answered (music))
+                {
+                    if (GetTickCount64() >= deadline)
+                        return expect (false, "the running chains stopped answering during plugin loading");
+                    juce::Thread::sleep (1);
+                }
+            }
+        };
+        controller.launch();
+        expect (test::pumpUntil ([&] { return order.size() == 6; }, 5000));
+        expect (order == juce::StringArray { gain.id, output.id, second.id, third.id, stopped.id, bypass.id });
+        expect (voice.gives (full) && music.gives (processedLevel));
+        routes.onRiskyStage = nullptr;
+    }
+
     void verifyBackground (const juce::File& savedGain)
     {
         beginTest ("The same background VST processes a stream across interface exit, reconnect and bypass");
@@ -1316,7 +1410,20 @@ private:
                     "the stopped cable editor must not remain open on the same microphone");
             expect (test::pumpUntil ([&] { return route.link() == CaptureHost::Link::connected && route.chain()[0].isAvailable(); }, 5000));
             expect (route.status() == Status::ready, "Windows connected but has not sent any audio yet");
+            routes.showMeters (true);
+            expectEquals (route.outputPeak(), 0.0f);
             expect (stream.gives (processedLevel), "VST in a separate process");
+            expect (test::pumpUntil ([&] { return std::abs (route.outputPeak() - processedLevel) < 0.0001f; }, 2000),
+                    "the interface receives the peak from the engine");
+            expect (test::pumpUntil ([&] { return route.outputPeak() == 0.0f; }, 2000), "idle packets do not replay a peak");
+            routes.showMeters (false);
+            test::pumpMessages (200);
+            routes.showMeters (true);
+            stream.send (0.125f);
+            juce::Thread::sleep (180); // Miss several UI ticks while the separate engine processes one short burst.
+            expect (test::pumpUntil ([&] { return std::abs (route.outputPeak() - processedLevel * 0.5f) < 0.0001f; }, 2000),
+                    "the first peak after returning to the tab survives a delayed first paint");
+            routes.showMeters (false);
             expect (test::pumpUntil ([&] { return route.status() == Status::running && routes.summary().activePlugins == 1; }, 5000));
             expect (! route.chain()[0].isLoaded() && route.metrics().contains ("48000"));
             stream.session.exchange()->lost.fetch_add (7);

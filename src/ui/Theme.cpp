@@ -80,8 +80,8 @@ juce::Path iconOutline (Icon icon)
             break;
 
         case Icon::power:
-            path.addCentredArc (8.0f, 8.5f, 5.9f, 5.9f, 0.0f, 0.56f, juce::MathConstants<float>::twoPi - 0.56f, true);
-            line (8.0f, 1.2f, 8.0f, 8.0f);
+            path.addCentredArc (8.0f, 8.5f, 6.6f, 6.6f, 0.0f, 0.62f, juce::MathConstants<float>::twoPi - 0.62f, true);
+            line (8.0f, 0.5f, 8.0f, 7.5f);
             break;
 
         case Icon::plus:
@@ -168,7 +168,8 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         return;
     }
 
-    g.strokePath (iconOutline (icon), juce::PathStrokeType (1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), transform);
+    const auto thickness = icon == Icon::power ? 1.7f : 1.25f;
+    g.strokePath (iconOutline (icon), juce::PathStrokeType (thickness, juce::PathStrokeType::curved, juce::PathStrokeType::rounded), transform);
 }
 
 void drawControl (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour top, juce::Colour bottom, juce::Colour outline)

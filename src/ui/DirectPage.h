@@ -17,6 +17,7 @@ public:
     /** "recheck" also asks Windows for the formats of the devices. */
     void refresh (bool recheck = false);
     void updateMetrics();
+    void updateMeters (double seconds);
     void importEqualizer();
     DirectRoute* selectedRoute() const;
     void chooseProfile (const juce::String& id);

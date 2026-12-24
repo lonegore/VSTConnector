@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.4.1 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.4.2 LANGUAGES C CXX)
 set(VSTC_RELEASE "${PROJECT_VERSION}")
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -186,7 +186,7 @@ install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
 install(FILES README.md README.ru.md ASIO.md LICENSE DESTINATION . COMPONENT app)
 install(FILES docs/ARCHITECTURE.md docs/TESTING.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
 install(FILES docs/icon.png docs/download-en.png docs/download-ru.png DESTINATION docs COMPONENT app)
-set(screenshots "docs/screenshots/0.4.0")
+set(screenshots "docs/screenshots/0.4.2")
 foreach(lang IN ITEMS en ru)
     foreach(page IN ITEMS main direct asio asio-mix settings import folders)
         install(FILES "${screenshots}/${page}-${lang}.png" DESTINATION "${screenshots}" COMPONENT app)

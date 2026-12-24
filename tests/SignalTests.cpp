@@ -149,6 +149,7 @@ public:
         testBypass();
         testListening();
         testEditing();
+        testProgressiveChain();
         testCaptureHost();
         testBufferSizes();
     }
@@ -508,6 +509,42 @@ private:
         quiet.process (buffer);
         expectLessThan (buffer.getSample (0, 0), 0.05f);
         expectEquals (buffer.getSample (0, 479), 1.0f);
+    }
+
+    void testProgressiveChain()
+    {
+        beginTest ("Startup appends across packet boundaries without rerunning the preceding effects");
+        CountingProcessor first, delayed;
+        first.gain = 2.0f;
+        delayed.gain = 0.5f;
+        delayed.setLatencySamples (175);
+        EffectChain chain;
+        chain.prepare (128);
+        chain.setEffects ({ &first }, 2);
+        juce::AudioBuffer<float> block (2, 128);
+        const auto process = [&]
+        {
+            for (int channel = 0; channel < 2; ++channel)
+                std::fill_n (block.getWritePointer (channel), 128, channel == 0 ? 0.25f : -0.25f);
+            chain.process (block);
+        };
+        process();
+        expectEquals (block.getSample (0, 0), 0.5f);
+        expect (chain.append (delayed, 240));
+        expect (! chain.append (first, 240), "the audio thread's storage cannot grow");
+        for (int packet = 0; packet < 4; ++packet)
+        {
+            process();
+            for (int i = 0; i < 128; ++i)
+            {
+                const auto wet = juce::jlimit (0.0f, 1.0f, (packet * 128 + i + 1 - 175) / 240.0f);
+                const auto expected = 0.5f - wet * 0.25f;
+                expectWithinAbsoluteError (block.getSample (0, i), expected, 1.0e-6f);
+                expectWithinAbsoluteError (block.getSample (1, i), -expected, 1.0e-6f);
+            }
+        }
+        expectEquals (first.calls.load(), 5);
+        expectEquals (delayed.calls.load(), 4);
     }
 
     void testCaptureHost()

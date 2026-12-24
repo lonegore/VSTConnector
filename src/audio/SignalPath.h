@@ -46,6 +46,9 @@ public:
     /** Only while a safe ScopedEdit exists. */
     EffectChain& chainForEditing() noexcept { return chain; }
 
+    /** Message thread. Publish one prepared startup slot without pausing the running prefix. */
+    bool append (juce::AudioProcessor& processor, int fadeFrames) { return chain.append (processor, fadeFrames); }
+
     int invalidBlocks() const noexcept { return chain.invalidBlocks(); }
     void resetInvalidBlocks() noexcept { chain.resetInvalidBlocks(); }
 

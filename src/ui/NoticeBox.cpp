@@ -4,6 +4,7 @@
 
 NoticeBox::NoticeBox (AppController& appController, AppController::Page target) : controller (appController), page (target)
 {
+    setAlpha (0.0f);
     addAndMakeVisible (actionButton);
     addAndMakeVisible (closeButton);
     actionButton.onClick = [this]
@@ -60,18 +61,13 @@ bool NoticeBox::animate (double share)
     setAlpha (static_cast<float> (percent / 100.0));
     if (! moving && ! showing)
         setVisible (false);
-    if (auto* parent = getParentComponent())
-        parent->resized();
     return moving;
 }
 
-void NoticeBox::placeAtBottom (juce::Rectangle<int>& area)
+void NoticeBox::placeAtBottom (juce::Rectangle<int> area)
 {
-    if (! isVisible())
-        return;
-    const auto fraction = percent / 100.0;
-    setBounds (area.removeFromBottom (juce::roundToInt (heightFor (area.getWidth()) * fraction)));
-    area.removeFromBottom (juce::roundToInt (6 * fraction));
+    if (isVisible() && ! area.isEmpty())
+        setBounds (area.removeFromBottom (heightFor (area.getWidth())));
 }
 
 int NoticeBox::heightFor (int width) const

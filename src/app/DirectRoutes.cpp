@@ -376,6 +376,21 @@ int DirectRoute::lostPackets() const noexcept
     return owner.background && ! owner.background->isEngine() ? remote.lost : host.lostPackets();
 }
 
+float DirectRoute::outputPeak() noexcept
+{
+    if (isActive())
+        return host.takePeak();
+    // Let the display decay if the engine stops sending status during a slow plugin call.
+    return remote.link == CaptureHost::Link::connected && juce::Time::getMillisecondCounter() - remote.peakTime < 150
+         ? remote.peak : 0.0f;
+}
+
+void DirectRoutes::showMeters (bool visible)
+{
+    if (background)
+        background->showMeters (visible);
+}
+
 DirectRoute::Statistics DirectRoute::statistics() const
 {
     if (effectsStopped())
@@ -703,7 +718,7 @@ void DirectRoutes::refresh()
             route->host.setEffectsStopped (route->effectsStopped());
             if (! route->isActive())
             {
-                route->host.setHeld (true);
+                route->host.beginStartup();
                 route->host.start (id);
                 scheduleLoading();
             }
@@ -727,10 +742,27 @@ void DirectRoutes::changed()
 
 // --- Loading -----------------------------------------------------------------------------------
 
+juce::String DirectRoutes::loadingEffect() const
+{
+    juce::String pending;
+    for (const auto& route : routes)
+    {
+        if (route->remote.preparing)
+            return route->remoteLoading;
+        if (pending.isEmpty())
+            pending = route->loadingEffect();
+    }
+    return pending;
+}
+
 void DirectRoutes::scheduleLoading()
 {
     ++loadingTicket;
-    juce::Timer::callAfterDelay (loadingPauseMs, loadingStep());
+    // The engine has no main window to repaint. Yield between instances without a fixed pause.
+    if (background && background->isEngine())
+        juce::MessageManager::callAsync (loadingStep());
+    else
+        juce::Timer::callAfterDelay (loadingPauseMs, loadingStep());
 }
 
 std::function<void()> DirectRoutes::loadingStep()
@@ -742,28 +774,33 @@ std::function<void()> DirectRoutes::loadingStep()
     };
 }
 
-/** False when there is nothing left to do. A chain is heard once every effect has been tried. */
+/** Take one plugin per device per round. Keep JUCE instantiation on the message thread. */
 bool DirectRoutes::loadNext()
 {
-    for (const auto& route : routes)
+    size_t selected = routes.size();
+    int priority = -1;
+    for (size_t step = 0; step < routes.size(); ++step)
     {
+        const auto index = (nextRoute + step) % routes.size();
+        const auto& route = routes[index];
         if (! route->isActive())
+            continue;
+
+        if (const auto* next = route->rack.nextToLoad())
         {
-            if (route->rack.discardSpare())
-                return true;
+            const auto audible = ! route->effectsStopped() && ! route->rack.isAllBypassed() && ! next->record.bypassed;
+            // Finish a primed factory even if a switch changed while its worker was running.
+            const auto primed = controller.readyFactoryPath.isNotEmpty() && next->record.id == controller.factoryId;
+            const int rank = primed ? 2 : audible ? 1 : 0;
+            if (rank > priority)
+            {
+                selected = index;
+                priority = rank;
+            }
             continue;
         }
 
-        if (auto* next = route->rack.nextToLoad())
-        {
-            if (! route->rack.nextIsSpare() && ! controller.prepareFactory (*next, loadingStep()))
-                return false;
-            route->rack.loadNext();
-            changed();
-            return true;
-        }
-
-        if (route->host.isHeld())
+        if (route->host.isHeld() || route->host.isStartingChain())
         {
             route->host.setHeld (false);
             juce::StringArray names;
@@ -773,12 +810,23 @@ bool DirectRoutes::loadNext()
                 controller.report (directPage, route->choice.label + ": " + tr (Text::effectsNotLoaded, { names.joinIntoString (", ") }));
             changed();
         }
-
-        if (route->rack.discardSpare())
-            return true;
     }
 
-    return false;
+    if (selected == routes.size())
+    {
+        for (const auto& route : routes)
+            if (route->rack.discardSpare())
+                return true;
+        return false;
+    }
+
+    auto& rack = routes[selected]->rack;
+    if (! rack.nextIsSpare() && ! controller.prepareFactory (*rack.nextToLoad(), loadingStep()))
+        return false;
+    nextRoute = selected + 1;
+    rack.loadNext();
+    changed();
+    return true;
 }
 
 // --- File --------------------------------------------------------------------------------------

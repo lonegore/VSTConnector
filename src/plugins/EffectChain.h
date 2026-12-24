@@ -16,12 +16,15 @@ public:
     void prepare (int maxBlockFrames);
 
     /** The plugins must already be prepared for the current rate and block size. */
-    void setEffects (std::vector<juce::AudioProcessor*> newEffects);
+    void setEffects (std::vector<juce::AudioProcessor*> newEffects, size_t slots = 0, int fadeFrames = 0);
+
+    /** Message thread, during startup. Only the unpublished tail may change while process() runs. */
+    bool append (juce::AudioProcessor& processor, int fadeFrames);
 
     /** Audio thread. The buffer holds two channels and at most maxBlockFrames frames. */
     void process (juce::AudioBuffer<float>& stereo) noexcept;
 
-    bool isEmpty() const noexcept { return effects.empty(); }
+    bool isEmpty() const noexcept { return published.load() == 0; }
 
     /** Blocks silenced because a plugin produced infinities or NaNs. */
     int invalidBlocks() const noexcept { return invalidBlockCount.load (std::memory_order_relaxed); }
@@ -30,16 +33,17 @@ public:
 private:
     struct Effect
     {
-        juce::AudioProcessor* processor;
-        int mainInputs;
-        int mainOutputs;
-        int bufferChannels;
+        juce::AudioProcessor* processor = nullptr;
+        int mainInputs = 0, mainOutputs = 0;
+        juce::AudioBuffer<float> wideBuffer;
+        int warmup = 0, fadeFrames = 0, faded = 0;
     };
 
-    void runEffect (const Effect& effect, juce::AudioBuffer<float>& stereo) noexcept;
+    void runEffect (Effect& effect, juce::AudioBuffer<float>& stereo) noexcept;
 
     std::vector<Effect> effects;
-    juce::AudioBuffer<float> wideBuffer; // for plugins that need more or fewer than two channels
+    std::atomic<size_t> published { 0 };
+    juce::AudioBuffer<float> before; // output of the preceding effects during a startup transition
     juce::MidiBuffer noMidi;
     int blockCapacity = 0;
     std::atomic<int> invalidBlockCount { 0 };

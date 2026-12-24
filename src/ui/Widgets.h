@@ -93,7 +93,7 @@ private:
     theme::Icon icon;
 };
 
-/** An icon without a frame, for example the menu dots or the window buttons. */
+/** A compact icon button, framed for the per-device power switch. */
 class IconButton : public juce::Button
 {
 public:
@@ -118,7 +118,10 @@ private:
 class LevelMeter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    LevelMeter();
+    enum class Layout { standard, deviceHeader };
+    explicit LevelMeter (Layout layout = Layout::standard);
+    static constexpr int deviceLabelWidth = 65;
+    static constexpr int deviceBarHeight = 3, deviceBarSpace = 2 + deviceBarHeight;
 
     /** The highest sample since the last call. Call at a steady rate. */
     void setPeak (float peak, double secondsSinceLastCall);
@@ -127,17 +130,20 @@ public:
     float heldPeakDb() const noexcept { return peakDb; }
     const juce::String& valueText() const noexcept { return shownText; }
 
+    bool hitTest (int x, int y) override { return layout != Layout::deviceHeader || (x < deviceLabelWidth && y < getHeight() - deviceBarSpace); }
     void paint (juce::Graphics& g) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    juce::String getTooltip() override;
 
     static constexpr float silence = -90.0f;
 
 private:
     static constexpr float lowestSegment = -60.0f;
+    const Layout layout;
 
     juce::Rectangle<int> barArea() const;
-    int litSegments (float db) const;
+    float litSegments (float db) const;
     void updateText();
 
     float peakDb = silence; // held, then falling
@@ -145,7 +151,8 @@ private:
     float shownDb = silence;
     double holdSeconds = 0.0;
     double secondsSinceText = 0.0;
-    int shownSegments = 0, peakSegment = 0;
+    float shownSegments = 0.0f;
+    int peakSegment = 0;
     juce::String shownText;
     bool hasClipped = false;
 };

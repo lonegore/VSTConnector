@@ -355,11 +355,10 @@ void ChainPanel::resized()
     countLabel.setBounds (info);
     area.removeFromTop (9); // the separator is painted at the bottom of this gap
 
-    footer = area.removeFromBottom (noticeBox ? 46 : 0);
-
     if (noticeBox)
-        noticeBox->placeAtBottom (area);
+        noticeBox->placeAtBottom (area.withTrimmedBottom (theme::gap));
 
+    footer = area.removeFromBottom (noticeBox ? 46 : 0);
     list->setBounds (area);
     repaint (area.getX(), area.getY() - 1, area.getWidth(), 1);
     emptyLabel.setBounds (area.withHeight (juce::jmin (area.getHeight(), 120)).reduced (40, 0));
@@ -375,7 +374,8 @@ void ChainPanel::paint (juce::Graphics& g)
     if (footer.isEmpty())
         return;
 
-    auto row = footer;
+    // Keep descenders above the bottom inset of the notification overlay.
+    auto row = footer.withTrimmedBottom (6);
     const auto output = tr (Text::chainOutput);
     const auto font = theme::font();
     g.setFont (font);

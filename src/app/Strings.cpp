@@ -42,6 +42,7 @@ constexpr std::array table {
     Entry { Text::chooseDevice, "Выберите устройство", "Choose a device" },
     Entry { Text::deviceMissing, "%1 (отключено)", "%1 (disconnected)" },
     Entry { Text::clipping, "Перегрузка. Щёлкните, чтобы сбросить.", "Clipping. Click to reset." },
+    Entry { Text::devicePeak, "Уровень после обработки и заглушения (dB). Светлая отметка показывает пик", "Level after processing and mute (dB). The bright marker shows the peak" },
     Entry { Text::rateUnknown, "Частота задаётся в параметрах звука Windows", "The rate is set in the Windows sound settings" },
     Entry { Text::openSoundSettings, "Параметры звука Windows…", "Windows sound settings…" },
     Entry { Text::hertz, "%1 Гц", "%1 Hz" },

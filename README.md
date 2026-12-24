@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.1/VST-Connector-0.4.1-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -16,7 +16,7 @@ volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental
 directly to individual microphones and playback devices. [**ASIO**](#guitar-through-asio)
 lets you play guitar through your interface and share the processed sound with your voice.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.4.0/main-en.png)
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.4.2/main-en.png)
 
 *Example devices and effects. Install your own 64-bit plugins and virtual audio cable separately.*
 
@@ -46,7 +46,7 @@ interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz 
 if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
 **Send to microphone** off. You won't need APO or a virtual cable.
 
-![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.4.0/asio-en.png)
+![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.4.2/asio-en.png)
 
 ### Share guitar and voice in Discord or OBS
 
@@ -54,7 +54,7 @@ if available. Add your amp and cabinet plugins, then press **Start**. For headph
 2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
 3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
 
-![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.4.0/asio-mix-en.png)
+![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.4.2/asio-mix-en.png)
 
 The guitar goes through its VST chain to your headphones. The background APO engine receives
 a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
@@ -89,11 +89,11 @@ The original file stays untouched. Importing does not start audio.
 <details>
 <summary>View the import preview, plugin folders and startup settings</summary>
 
-![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.4.0/import-en.png)
+![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.4.2/import-en.png)
 
-![Plugin folders and scan report](docs/screenshots/0.4.0/folders-en.png)
+![Plugin folders and scan report](docs/screenshots/0.4.2/folders-en.png)
 
-![Startup options, audio channels, language and updates](docs/screenshots/0.4.0/settings-en.png)
+![Startup options, audio channels, language and updates](docs/screenshots/0.4.2/settings-en.png)
 
 </details>
 
@@ -151,14 +151,18 @@ All three tabs share the **Profiles…** menu. On **Cable-free APO**, select a d
 for a new name to keep the cable settings intact. **Import from Light Host** adds a profile to the library.
 Choose **None** in the device row or the top profile list to keep the group's plugins and settings
 without a named profile. The original profile stays in the library.
-Use **⏻** in a device header to pass audio through that input or output without effects.
+Use the **power button** in a device header to pass audio through that input or output without effects.
 This choice survives a restart and stays independent for each device, even with a shared chain.
-To move an installed APO, turn off **⏻** in its row, select a free device of the same kind and confirm
+To move an installed APO, switch off processing in its row, select a free device of the same kind and confirm
 **Move APO**. The chain keeps its settings and stays off. Both devices may briefly disconnect.
 
-While plugins load at startup, each APO input and output passes audio without effects until its own chain is ready.
+At startup, APO inputs and outputs take turns loading one plugin at a time. Audio passes through unchanged until the first effect is ready.
+Loaded effects keep processing in chain order as the next ones load. Bypassed plugins load last.
+Each new effect fades in over 5 ms after its reported latency. Volume can change as effects take over.
 Apps can hear your voice and background noise before noise suppression starts. **Mute** still works.
-Each device fades into processing over 5 ms. Volume can change as effects take over.
+
+Each installed APO device shows a smoothed level in dB and a meter below its name, even with the chain collapsed. The bright marker holds the peak.
+The meter follows the signal after effects, guitar mixing and mute. Click a red reading to clear the clipping warning.
 
 **Stop** next to **Mute** pauses effects on all APO devices until **Start** or a full exit.
 **Start** respects each device's switch and plugin bypass settings. Mute still works when stopped.
@@ -173,7 +177,7 @@ Import adds disabled routes and leaves the original file alone. Check the settin
 An occupied effects slot can prevent activation. To undo, disable the new routes and remove them.
 Chains are stored in `%APPDATA%\VST Connector\apo-drafts.json`, separate from profiles.
 
-![Microphone chain and a collapsed output group with test devices](docs/screenshots/0.4.0/direct-en.png)
+![Microphone level, per-device power switch and a collapsed output group](docs/screenshots/0.4.2/direct-en.png)
 
 ## Running in the background
 

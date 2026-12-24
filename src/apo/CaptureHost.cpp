@@ -1,6 +1,7 @@
 #include "apo/HostBridge.h"
 #include "apo/CaptureSession.h"
 #include "apo/CaptureHost.h"
+#include "audio/OutputFeed.h" // raisePeak
 
 #include <aclapi.h>
 #include <avrt.h>
@@ -89,6 +90,7 @@ bool CaptureHost::stop()
 
     cancelPendingUpdate();
     guitar.close();
+    outputPeak = 0;
     prepared = 0;
     return true;
 }
@@ -178,6 +180,7 @@ void CaptureHost::run()
     const auto selectStream = [&] (Connection* stream)
     {
         active = stream;
+        outputPeak = 0;
         connected = stream != nullptr;
         load = 0;
         lost = lastFrames = 0;
@@ -295,7 +298,8 @@ void CaptureHost::answer (Connection& connection) noexcept
     level.setTargetValue (isMuted ? 0.0f : 1.0f);
     trackQuiet (packet.getMagnitude (0, frames), frames / static_cast<double> (connection.format.sampleRate));
 
-    const auto ready = prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && ! held.load();
+    const auto stage = loading.load();
+    const auto ready = prepared.load() == connection.session && frames <= static_cast<int> (connection.format.maxFrames) && stage != Loading::held;
     const auto fadeFrames = static_cast<int> (connection.format.sampleRate * SignalPath::fadeSeconds);
     const bool stopped = effectsStopped.load();
     if (stopped || (! ready && connection.waitingForChain))
@@ -332,8 +336,10 @@ void CaptureHost::answer (Connection& connection) noexcept
         signalPath.idle();
     }
 
-    guitar.mix (packet, ready && ! stopped && ! isMuted, connection.format.channels == 1);
+    guitar.mix (packet, ready && stage == Loading::ready && ! stopped && ! isMuted, connection.format.channels == 1);
     level.applyGain (packet, frames);
+    const auto peak = connection.format.channels == 1 ? packet.getMagnitude (0, 0, frames) : packet.getMagnitude (0, frames);
+    raisePeak (outputPeak, peak);
     apo::reply (exchange, block, frames);
     // Count only new losses: resetting the host must leave the Windows stream untouched.
     const auto total = exchange.lost.load (std::memory_order_relaxed);

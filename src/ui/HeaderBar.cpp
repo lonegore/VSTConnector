@@ -95,9 +95,8 @@ void HeaderBar::refresh (const DirectPage* direct, bool asio)
     auto loading = controller.preparingPlugin();
     if (loading.isEmpty())
         loading = controller.loadingEffect();
-    for (const auto& route : controller.directRoutes().all())
-        if (loading.isEmpty())
-            loading = route->loadingEffect();
+    if (loading.isEmpty())
+        loading = controller.directRoutes().loadingEffect();
     const auto asioStatus = controller.asioRoute().status();
     if (asio)
         loading = controller.asioRoute().loadingEffect();

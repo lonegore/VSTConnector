@@ -9,8 +9,8 @@
 
 /** The live chain: loads and owns the plugins and hands the active ones to the audio engine.
 
-    Message thread only. Every change of the running chain goes through ChainRunner::editChain(),
-    so a plugin is never destroyed, prepared or asked for its state while it processes audio.
+    Message thread only. Startup can append a new processor. Changes affecting a live processor
+    go through ChainRunner::editChain() so it is never modified while processing audio.
 */
 class EffectRack
 {
@@ -113,7 +113,7 @@ private:
 
     /** Runs the edit while the audio thread is paused, then passes on the new chain. */
     template <typename Edit>
-    bool change (Edit&& edit);
+    bool change (Edit&& edit, int fadeFrames = 0);
 
     ChainRunner& engine;
     PluginHost host;

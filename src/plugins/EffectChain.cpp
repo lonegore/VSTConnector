@@ -24,53 +24,98 @@ bool isFinite (const juce::AudioBuffer<float>& buffer) noexcept
 void EffectChain::prepare (int maxBlockFrames)
 {
     blockCapacity = maxBlockFrames;
-    wideBuffer.setSize (juce::jmax (2, wideBuffer.getNumChannels()), blockCapacity);
+    before.setSize (2, blockCapacity);
+    for (auto& effect : effects)
+        if (const auto channels = effect.wideBuffer.getNumChannels())
+            effect.wideBuffer.setSize (channels, blockCapacity);
     noMidi.ensureSize (256);
 }
 
-void EffectChain::setEffects (std::vector<juce::AudioProcessor*> newEffects)
+void EffectChain::setEffects (std::vector<juce::AudioProcessor*> newEffects, size_t slots, int fadeFrames)
 {
-    effects.clear();
-    effects.reserve (newEffects.size());
-    auto widest = 2;
-
+    published.store (0, std::memory_order_relaxed);
+    effects.resize (juce::jmax (slots, newEffects.size()));
     for (auto* processor : newEffects)
-    {
-        const auto channels = juce::jmax (processor->getTotalNumInputChannels(), processor->getTotalNumOutputChannels());
-        effects.push_back ({ processor, processor->getMainBusNumInputChannels(), processor->getMainBusNumOutputChannels(),
-                             channels });
-        widest = juce::jmax (widest, channels);
-    }
+        append (*processor, fadeFrames);
+}
 
-    wideBuffer.setSize (widest, blockCapacity);
+bool EffectChain::append (juce::AudioProcessor& processor, int fadeFrames)
+{
+    const auto index = published.load (std::memory_order_relaxed);
+    if (index >= effects.size())
+        return false;
+
+    auto& effect = effects[index];
+    effect.processor = &processor;
+    effect.mainInputs = processor.getMainBusNumInputChannels();
+    effect.mainOutputs = processor.getMainBusNumOutputChannels();
+    const auto channels = juce::jmax (processor.getTotalNumInputChannels(), processor.getTotalNumOutputChannels());
+    const auto stereo = channels == 2 && effect.mainInputs == 2 && effect.mainOutputs == 2;
+    effect.wideBuffer.setSize (stereo ? 0 : channels, stereo ? 0 : blockCapacity);
+    effect.warmup = fadeFrames > 0 ? juce::jmax (0, processor.getLatencySamples()) : 0;
+    effect.fadeFrames = fadeFrames;
+    effect.faded = 0;
+
+    published.store (index + 1, std::memory_order_release);
+    return true;
 }
 
 void EffectChain::process (juce::AudioBuffer<float>& stereo) noexcept
 {
-    for (const auto& effect : effects)
+    const auto count = published.load (std::memory_order_acquire);
+    for (size_t i = 0; i < count; ++i)
     {
+        auto& effect = effects[i];
+        const auto joining = effect.faded < effect.fadeFrames;
+        if (joining)
+            for (int channel = 0; channel < 2; ++channel)
+                before.copyFrom (channel, 0, stereo, channel, 0, stereo.getNumSamples());
+
         runEffect (effect, stereo);
 
         if (! isFinite (stereo))
         {
             stereo.clear();
             invalidBlockCount.fetch_add (1, std::memory_order_relaxed);
+            continue;
+        }
+
+        if (joining)
+        {
+            // Until the new processor's delay line fills, keep hearing the preceding chain.
+            const auto warm = juce::jmin (effect.warmup, stereo.getNumSamples());
+            const auto fade = juce::jmin (stereo.getNumSamples() - warm, effect.fadeFrames - effect.faded);
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                const auto* previous = before.getReadPointer (channel);
+                auto* out = stereo.getWritePointer (channel);
+                std::copy_n (previous, warm, out);
+                for (int frame = 0; frame < fade; ++frame)
+                {
+                    const auto mix = static_cast<float> (effect.faded + frame + 1) / effect.fadeFrames;
+                    const auto pos = warm + frame;
+                    out[pos] = std::lerp (previous[pos], out[pos], mix);
+                }
+            }
+            effect.warmup -= warm;
+            effect.faded += fade;
         }
     }
 }
 
-void EffectChain::runEffect (const Effect& effect, juce::AudioBuffer<float>& stereo) noexcept
+void EffectChain::runEffect (Effect& effect, juce::AudioBuffer<float>& stereo) noexcept
 {
     noMidi.clear();
 
-    if (effect.bufferChannels == 2 && effect.mainInputs == 2 && effect.mainOutputs == 2)
+    auto& wideBuffer = effect.wideBuffer;
+    if (wideBuffer.getNumChannels() == 0)
     {
         effect.processor->processBlock (stereo, noMidi);
         return;
     }
 
     const auto frames = stereo.getNumSamples();
-    juce::AudioBuffer<float> view (wideBuffer.getArrayOfWritePointers(), effect.bufferChannels, frames);
+    juce::AudioBuffer<float> view (wideBuffer.getArrayOfWritePointers(), wideBuffer.getNumChannels(), frames);
     view.clear();
 
     // A mono plugin takes the left channel. Summing would change the level of a centred voice.

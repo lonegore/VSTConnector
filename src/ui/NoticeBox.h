@@ -11,7 +11,7 @@ public:
     std::function<void (int serial)> onRecoverAudio;
 
     void refresh();
-    void placeAtBottom (juce::Rectangle<int>& area);
+    void placeAtBottom (juce::Rectangle<int> area);
     void resized() override;
     void paint (juce::Graphics& g) override;
 

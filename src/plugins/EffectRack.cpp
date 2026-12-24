@@ -13,12 +13,12 @@ EffectRack::~EffectRack()
 }
 
 template <typename Edit>
-bool EffectRack::change (Edit&& edit)
+bool EffectRack::change (Edit&& edit, int fadeFrames)
 {
-    return engine.editChain ([this, &edit] (EffectChain& chain)
+    return engine.editChain ([this, &edit, fadeFrames] (EffectChain& chain)
     {
         edit();
-        chain.setEffects (activeProcessors());
+        chain.setEffects (activeProcessors(), engine.isStartingChain() ? effects.size() : 0, fadeFrames);
     });
 }
 
@@ -108,9 +108,18 @@ bool EffectRack::discardSpare()
 
 EffectInstance* EffectRack::nextToLoad() const
 {
-    const auto next = std::find_if (effects.begin(), effects.end(), [] (const auto& effect)
-                                    { return ! effect->isLoaded() && effect->problem.isEmpty() && ! effect->record.suspended && ! effect->record.unloaded; });
-    return next == effects.end() ? nullptr : next->get();
+    const bool activeFirst = engine.isStartingChain() && ! allBypassed;
+    EffectInstance* deferred = nullptr;
+    for (const auto& effect : effects)
+    {
+        if (effect->isLoaded() || effect->problem.isNotEmpty() || effect->record.suspended || effect->record.unloaded)
+            continue;
+        if (! activeFirst || ! effect->record.bypassed)
+            return effect.get();
+        if (! deferred)
+            deferred = effect.get();
+    }
+    return deferred;
 }
 
 void EffectRack::loadNext()
@@ -181,7 +190,18 @@ void EffectRack::load (EffectInstance& effect)
         if (! prepared)
             effect.processor()->releaseResources();
 
-        if (! change ([] {}))
+        // A later stream will prepare and publish the whole loaded prefix. If it is already
+        // running, append only at the end: an insertion before a live effect is a normal edit.
+        const auto starting = engine.isStartingChain();
+        bool connected = allBypassed || effect.record.bypassed || (starting && ! prepared);
+        if (! connected && starting)
+        {
+            const auto last = std::find_if (effects.rbegin(), effects.rend(), [] (const auto& item)
+                { return item->isLoaded() && ! item->record.bypassed; });
+            connected = last != effects.rend() && last->get() == &effect
+                     && engine.append (*effect.processor(), static_cast<int> (sampleRateHz * SignalPath::fadeSeconds));
+        }
+        if (! connected && ! change ([] {}))
         {
             effect.unload();
             effect.problem = tr (Text::pluginStuck);
@@ -366,7 +386,7 @@ void EffectRack::prepare (double newSampleRateHz, int newBlockFrames)
         for (const auto& effect : effects)
             if (effect->isLoaded())
                 effect->processor()->prepareToPlay (sampleRateHz, blockFrames);
-    });
+    }, engine.isStartingChain() ? static_cast<int> (sampleRateHz * SignalPath::fadeSeconds) : 0);
 }
 
 void EffectRack::release()

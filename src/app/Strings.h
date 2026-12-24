@@ -15,7 +15,7 @@ enum class Text
     profile, profilesButton, settings, noProfile, unsavedChanges,
     // Devices
     audioDevices, input, output, sampleRate, bufferSize, samplesAndMs, start, stop, mute, unmute, chooseDevice,
-    deviceMissing, clipping, rateUnknown, openSoundSettings, hertz,
+    deviceMissing, clipping, devicePeak, rateUnknown, openSoundSettings, hertz,
     // Monitoring
     monitoring, listen, stopListening, monitorLevel, monitorHint, monitorInputHint,
     // Chain

@@ -331,6 +331,7 @@ private:
                 controller.directRoutes().all().back()->chooseDevice (*phones);
             view.refresh();
             juce::Array<DropDown*> profiles;
+            juce::Array<LevelMeter*> meters;
             juce::Array<IconButton*> folds, remove, retry, power;
             const auto collect = [&] (auto& self, juce::Component& parent) -> void
             {
@@ -338,6 +339,8 @@ private:
                 {
                     if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::profile))
                         profiles.add (box);
+                    if (auto* meter = dynamic_cast<LevelMeter*> (child))
+                        meters.add (meter);
                     if (auto* button = dynamic_cast<IconButton*> (child))
                     {
                         if (button->getTitle() == tr (Text::foldGroup))
@@ -356,7 +359,8 @@ private:
             expect (retry.size() == 2 && retry[0]->isEnabled() && retry[1]->isEnabled(), "Both devices are connected");
             expect (power.size() == 2 && ! power[0]->isEnabled() && ! power[1]->isEnabled());
             expect (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2);
-            if (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2)
+            expect (meters.size() == 2 && ! meters[0]->isVisible() && ! meters[1]->isVisible());
+            if (profiles.size() == 2 && folds.size() == 2 && remove.size() == 2 && meters.size() == 2)
             {
                 if (headerProfile)
                 {
@@ -426,6 +430,15 @@ private:
                         details = label->getText();
                 expect (details.startsWith (formatRate (48000)), "Device details start with the format, without repeating the header: " + details);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight + MonitorPanel::height + theme::gap);
+                expect (meters[0]->isVisible() && ! meters[1]->isVisible() && meters[0]->getTooltip() == tr (Text::devicePeak));
+                for (int i = 0; i < 50; ++i)
+                    meters[0]->setPeak (0.25f, 0.02);
+                expect (meters[0]->valueText().endsWith ("12.0 dB"));
+                for (auto* child : profiles[0]->getParentComponent()->getChildren())
+                    if (auto* box = dynamic_cast<DeviceBox*> (child))
+                        expect (meters[0]->getBottom() - LevelMeter::deviceBarHeight == box->getBottom() + 2
+                                && meters[0]->getX() + LevelMeter::deviceLabelWidth == box->getX()
+                                && meters[0]->getRight() == box->getRight(), "The bar sits below the selector and matches its width");
                 snapshot (view, "direct-" + code);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight);
                 verifyAsio (controller, view, code);
@@ -447,8 +460,17 @@ private:
                 if (power.size() == 2)
                 {
                     expect (power[0]->isEnabled() && power[0]->getToggleState() && ! power[1]->isEnabled());
+                    const auto face = power[0]->createComponentSnapshot (power[0]->getLocalBounds());
+                    expect (face.getPixelAt (0, 0) == theme::border
+                            && face.getPixelAt (2, 2).getBrightness() > face.getPixelAt (2, face.getHeight() - 3).getBrightness(),
+                            "Device power uses a bordered, shaded button even without hover");
                     folds[0]->onClick();
                     expect (power[0]->isVisible() && ! mic.isExpanded());
+                    view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+                    expect (meters[0]->isVisible() && meters[0]->getBottom() < meters[0]->getParentHeight()
+                            && meters[0]->getRight() < profiles[0]->getX());
+                    snapshot (view, "direct-meter-folded-" + code);
+                    view.setSize (MainView::preferredWidth, MainView::preferredHeight);
                     power[0]->onClick();
                     view.refresh();
                     expect (! mic.areEffectsOn() && ! power[0]->getToggleState() && mic.isEnabled() && ! routes.isChangingSetup());
@@ -539,6 +561,7 @@ private:
                 test::pumpMessages (220);
                 snapshot (page, "devices-open");
                 verifyDeviceWheel (page, *first, *viewport);
+                verifyNoticeOverlay (controller, page, *first, *viewport);
                 fold->onClick();
                 expect (! viewport->getVerticalScrollBar().isVisible() && first->getWidth() == width && row->getWidth() == width);
                 snapshot (page, "devices-closing");
@@ -632,6 +655,45 @@ private:
         page.setSize (page.getWidth(), height);
     }
 
+    void verifyNoticeOverlay (AppController& controller, DirectPage& page, juce::Component& group, juce::Viewport& devices)
+    {
+        beginTest ("A notice overlays scrolled devices without resizing either viewport");
+        auto& panel = *devices.getParentComponent();
+        NoticeBox* notice = nullptr;
+        for (auto* child : panel.getChildren())
+            if (auto* box = dynamic_cast<NoticeBox*> (child))
+                notice = box;
+        juce::ListBox* list = nullptr;
+        findChainList (group, list);
+        if (! notice || ! list)
+            return expect (false, "missing notice or plugin list");
+
+        auto& plugins = *list->getViewport();
+        devices.setViewPosition (0, 20);
+        plugins.setViewPosition (0, 30);
+        const auto outer = devices.getViewArea(), inner = plugins.getViewArea();
+        const auto height = devices.getViewedComponent()->getHeight();
+        expect (outer.getY() > 0 && inner.getY() > 0);
+        const auto unchanged = [&]
+        {
+            return devices.getViewArea() == outer && plugins.getViewArea() == inner
+                && devices.getViewedComponent()->getHeight() == height;
+        };
+        controller.report (AppController::Page::direct, tr (Text::loadingEffect, { "Test Gain" }));
+        page.refresh();
+        expect (test::pumpUntil ([&] { return notice->getAlpha() == 1.0f || ! unchanged(); }, 1500));
+        expect (unchanged() && notice->isVisible() && devices.getBounds().contains (notice->getBounds()));
+        expect (panel.getComponentAt (notice->getBounds().getCentre()) == notice, "above the rows");
+        expect (notice->getRight() <= devices.getX() + devices.getViewWidth(), "scrollbar remains accessible");
+        snapshot (page, "devices-notice");
+        controller.dismissNotice (AppController::Page::direct);
+        page.refresh();
+        expect (test::pumpUntil ([&] { return ! notice->isVisible() || ! unchanged(); }, 1500));
+        expect (unchanged() && ! notice->isVisible());
+        plugins.setViewPosition (0, 0);
+        devices.setViewPosition (0, 0);
+    }
+
     void verifyNotices (AppController& controller, MainView& view)
     {
         beginTest ("A cable start conflict stays on the cable page, even when APO reports its own warning");
@@ -651,10 +713,20 @@ private:
         if (! cable || ! direct || ! asio)
             return;
 
+        const auto chainBounds = [] (const NoticeBox& notice)
+        {
+            juce::ListBox* list = nullptr;
+            findChainList (*notice.getParentComponent(), list);
+            return list ? list->getBounds() : juce::Rectangle<int>();
+        };
         view.showDirectPage (false);
+        const auto beforeCable = chainBounds (*cable);
         controller.start();
         view.refresh();
         expect (cable->isVisible() && cable->getTooltip() == tr (Text::captureTwice));
+        expect (! beforeCable.isEmpty() && chainBounds (*cable) == beforeCable);
+        expectEquals (cable->getParentHeight() - cable->getBottom(), theme::gap);
+        snapshot (view, "cable-notice");
         view.showDirectPage (true);
         expect (! direct->isVisible());
         controller.report (AppController::Page::direct, tr (Text::captureDuplicate));
@@ -665,9 +737,13 @@ private:
         expect (! direct->isVisible() && cable->isVisible() && cable->getTooltip() == tr (Text::captureTwice));
         view.showPage (AppController::Page::asio);
         expect (! asio->isVisible());
+        const auto beforeAsio = chainBounds (*asio);
         controller.report (AppController::Page::asio, tr (Text::asioChanged));
         view.refresh();
         expect (asio->getTooltip() == tr (Text::asioChanged) && cable->getTooltip() == tr (Text::captureTwice));
+        expect (! beforeAsio.isEmpty() && chainBounds (*asio) == beforeAsio);
+        expectEquals (asio->getParentHeight() - asio->getBottom(), theme::gap);
+        snapshot (view, "asio-notice");
         controller.dismissNotice (AppController::Page::asio);
         view.showDirectPage (true);
         controller.dismissNotice();
@@ -1684,6 +1760,28 @@ private:
 
         meter.setPeak (1.0f, step);
         expect (meter.getTooltip().isNotEmpty(), "clipping is reported at once");
+
+        LevelMeter compact (LevelMeter::Layout::deviceHeader);
+        for (int i = 0; i < 49; ++i)
+            compact.setPeak (gain (-20.0f), 0.02);
+        expect (compact.valueText().endsWith ("20.0 dB"));
+        for (int i = 0; i < 7; ++i)
+            compact.setPeak (gain (-60.0f), 0.02);
+        expectWithinAbsoluteError (compact.levelDb(), -24.76f, 0.05f);
+        expect (compact.valueText().endsWith ("24.8 dB"), "The number follows the falling bar instead of jumping to the next peak");
+        compact.setPeak (1.0f, 0.02);
+        expect (compact.levelDb() < -15.0f && compact.heldPeakDb() == 0.0f && compact.getTooltip() == tr (Text::clipping),
+                "The bar rises gradually while clipping and the peak marker respond immediately");
+        const auto left = LevelMeter::deviceLabelWidth;
+        for (const int width : { 112, 193, 258, 351 })
+        {
+            compact.setSize (left + width, 20);
+            expect (compact.hitTest (left - 1, 8) && ! compact.hitTest (left, 8), "Keep the device selector clickable");
+            const auto image = compact.createComponentSnapshot (compact.getLocalBounds());
+            const auto lit = [&] (int x, int y) { return image.getPixelAt (left + x, y).getAlpha() != 0; };
+            expect (! lit (0, 15) && ! lit (0, 16) && lit (0, 17) && lit (width - 1, 19),
+                    "Two clear pixels above a full-width three-pixel meter");
+        }
     }
 
     static void findChainList (juce::Component& parent, juce::ListBox*& result)

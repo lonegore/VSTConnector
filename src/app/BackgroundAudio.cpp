@@ -4,10 +4,13 @@
 namespace
 {
 // The mapping disappears with the last process. Commands only refer to the current user's saved effects.
+// Use the spare byte before flush. Older clients expect continuous status updates.
+enum class Delivery : unsigned char { legacy, continuous, requested, pending };
 struct Control
 {
     DWORD engine, client;
     bool refresh, muted, closeEditors, stop, statesChanged, resetDropouts, effectsStopped;
+    Delivery delivery;
     unsigned flush, completed;
     bool saved;
     char editor[128], retry[128], error[2048];
@@ -39,6 +42,7 @@ juce::String suffix (const juce::File& folder)
 }
 
 constexpr auto intervalMs = 50;
+constexpr auto statusIntervalMs = 150;
 constexpr auto directPage = AppController::Page::direct;
 }
 
@@ -88,6 +92,7 @@ BackgroundAudio::BackgroundAudio (DirectRoutes& owner)
     else
     {
         data.client = GetCurrentProcessId();
+        data.delivery = Delivery::legacy;
         data.editor[0] = data.retry[0] = 0;
         data.muted = app.appSettings().muted;
     }
@@ -159,7 +164,21 @@ void BackgroundAudio::refresh()
     }
     requested = true;
     if (! isTimerRunning())
-        startTimer (150);
+        startTimer (meters ? intervalMs : statusIntervalMs);
+}
+
+void BackgroundAudio::showMeters (bool visible)
+{
+    meters = visible;
+    if (meters && ! engine && channel->data)
+    {
+        // Request the first peak now; a short burst can end before the first UI timer tick.
+        const Lock lock (channel->mutex.get(), 5);
+        if (lock && channel->data->delivery == Delivery::continuous)
+            channel->data->delivery = Delivery::requested;
+    }
+    if (isTimerRunning() && ! engine)
+        startTimer (meters ? intervalMs : statusIntervalMs);
 }
 
 void BackgroundAudio::updateControls (bool resetDropouts)
@@ -267,7 +286,7 @@ void BackgroundAudio::timerCallback()
 void BackgroundAudio::runEngine()
 {
     auto& data = *channel->data;
-    bool refreshRequested, close, stop, muted, reset, effectsStopped;
+    bool refreshRequested, close, stop, muted, reset, effectsStopped, pending;
     unsigned ticket;
     juce::String editor, retry;
     DWORD client;
@@ -276,6 +295,7 @@ void BackgroundAudio::runEngine()
         if (! lock)
             return;
         client = data.client;
+        pending = data.delivery == Delivery::pending;
         refreshRequested = std::exchange (data.refresh, false);
         reset = std::exchange (data.resetDropouts, false);
         close = std::exchange (data.closeEditors, false);
@@ -351,8 +371,12 @@ void BackgroundAudio::runEngine()
             data.stop = false;
         }
     }
-    if (client)
+    // Keep accumulating short peaks until the interface has read the preceding interval.
+    if (client && ! pending)
         publish();
+    else if (! client)
+        for (auto& route : routes.routes)
+            route->host.takePeak();
     const auto interval = client ? intervalMs : 500;
     if (getTimerInterval() != interval)
         startTimer (interval);
@@ -534,6 +558,10 @@ void BackgroundAudio::reload()
 
 void BackgroundAudio::publish()
 {
+    // Leave the accumulated peaks untouched if the UI is still reading the channel.
+    const Lock lock (channel->mutex.get(), 0);
+    if (! lock)
+        return;
     juce::var list (juce::Array<juce::var> {});
     for (const auto& route : routes.routes)
     {
@@ -551,9 +579,13 @@ void BackgroundAudio::publish()
         values.setProperty ("latency", stats.latency);
         values.setProperty ("active", stats.active);
         values.setProperty ("load", stats.load);
+        values.setProperty ("peak", route->host.takePeak());
         values.setProperty ("rate", route->sampleRate);
         values.setProperty ("maximum", route->maximumFrames);
-        values.setProperty ("loading", route->loadingEffect());
+        const auto preparing = app.factoryTask && route->rack.indexOf (app.factoryId) >= 0;
+        if (preparing)
+            values.setProperty ("preparing", true);
+        values.setProperty ("loading", preparing ? app.preparingPlugin() : route->loadingEffect());
         juce::var effects (juce::Array<juce::var> {});
         for (const auto& effect : route->rack.effects)
             effects.append (juce::Array<juce::var> { effect->record.id, effect->isLoaded(), effect->problem, static_cast<int> (effect->stateTransfer) });
@@ -561,15 +593,13 @@ void BackgroundAudio::publish()
         list.append (row);
     }
     const auto text = juce::JSON::toString (list, true);
-    const Lock lock (channel->mutex.get(), 0);
-    if (lock)
+    text.copyToUTF8 (channel->data->status, sizeof (Control::status));
+    auto& delivery = channel->data->delivery;
+    delivery = delivery == Delivery::requested ? Delivery::pending : Delivery::continuous;
+    if (const auto& notice = app.notice (directPage); notice && notice->isError && notice->action == AppController::NoticeAction::none)
     {
-        text.copyToUTF8 (channel->data->status, sizeof (Control::status));
-        if (const auto& notice = app.notice (directPage); notice && notice->isError && notice->action == AppController::NoticeAction::none)
-        {
-            notice->text.copyToUTF8 (channel->data->error, sizeof (Control::error));
-            app.dismissNotice (directPage);
-        }
+        notice->text.copyToUTF8 (channel->data->error, sizeof (Control::error));
+        app.dismissNotice (directPage);
     }
 }
 
@@ -587,6 +617,11 @@ void BackgroundAudio::receive()
             app.report (directPage, juce::String::fromUTF8 (channel->data->error, sizeof (Control::error)));
             channel->data->error[0] = 0;
         }
+        auto& delivery = channel->data->delivery;
+        if (meters && delivery == Delivery::requested)
+            return;
+        if (delivery != Delivery::legacy)
+            delivery = meters ? Delivery::requested : Delivery::continuous;
         text = juce::String::fromUTF8 (channel->data->status, sizeof (Control::status));
     }
     const auto list = juce::JSON::parse (text);
@@ -602,11 +637,14 @@ void BackgroundAudio::receive()
             auto& stats = route->remote;
             const auto link = static_cast<CaptureHost::Link> (static_cast<int> (row["link"]));
             const auto loading = row["loading"].toString();
+            const bool preparing = row["preparing"];
             const int frames = row["frames"];
             if (stats.frames > 0 && stats.link == CaptureHost::Link::connected && link == CaptureHost::Link::waiting)
                 disconnected.add (route->choice.id);
             changed |= stats.link != link || route->remoteLoading != loading || (stats.frames == 0) != (frames == 0);
-            stats = { link, frames, row["lost"], row["latency"], row["active"], row["load"] };
+            changed |= stats.preparing != preparing;
+            stats = { link, frames, row["lost"], row["latency"], row["active"], row["load"], preparing,
+                      row["peak"], juce::Time::getMillisecondCounter() };
             route->sampleRate = row["rate"];
             route->maximumFrames = row["maximum"];
             route->remoteLoading = loading;

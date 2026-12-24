@@ -58,7 +58,7 @@ each display interval; a separate marker holds peaks for 400 ms.
 
 **Loading a chain.** Some VST3 factories take seconds on first use. `Vst3Factory.cpp` shares the pinned
 JUCE module's private DLL cache. The message thread acquires the module and retains it across the worker
-call until JUCE creates the instance. Both tabs use the same queue and recheck the current chain on
+call until JUCE creates the instance. The loaders in each process share this worker and recheck the current chain on
 completion, so switching profiles or removing a device cannot load a stale position. Module initialization,
 instance creation, state restoration and VST2 loading still run on the message thread and may briefly stall it.
 If the stream is already prepared, `EffectRack` reactivates each enabled VST3 after restoring its saved
@@ -107,12 +107,18 @@ owns the live `EffectRack`, its plugin editors and the `CaptureHost` for each en
 Audio travels directly between the engine and the APO. Reopening the interface leaves the active instances
 in place. Both processes serialize writes to `apo-drafts.json` with a mutex and keep an atomic backup.
 The engine merges edited plugin state by effect ID into the latest chains, preserving structural edits
-from the interface. Plugins are loaded for enabled devices only, one at a time. Each stream passes
-dry audio until its first chain is ready. Microphone mute applies during loading, and the ASIO guitar
-joins the mix only after processing starts. The safe start after a crash covers these chains too. A chain copied from a
+from the interface. Enabled devices take turns loading one plugin each, prioritizing active effects
+over bypassed or stopped ones. Microphone mute applies throughout. ASIO guitar joins the mix after
+the microphone chain finishes loading. The safe start after a crash covers these chains too. A chain copied from a
 profile gets IDs of its own, so leaving out the suspect concerns that chain only. Mute needs no plugin: it also works while none may be loaded.
 The master stop is session-wide. Each device also saves its own power switch in the draft, independently
 of linked chains. Either switch can make the host pass dry audio while it keeps handling microphone mute.
+
+**Progressive startup.** Each APO stream starts dry. The message thread reserves slots in `EffectChain`
+when preparing the stream and publishes each new tail slot with a release store after restoring its state.
+The host reads the count once per packet. It processes the ready prefix once, keeps its output while
+the new effect fills its reported latency, then crossfades to that effect over 5 ms. No callback allocates
+transition buffers or waits for the loader. Reordering or replacing live processors still requires `ScopedEdit`.
 
 **Monitoring.** Listen opens the selected microphone in shared mode in the interface process.
 `MonitorInput` forwards the signal Windows delivers after the APO to the existing headphone

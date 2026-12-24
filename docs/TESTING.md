@@ -16,7 +16,7 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | State | Profiles, backup, newer versions, failed writes, settings, interrupted runs, texts |
 | App | Chain, latency, profiles and taking over plugins, independent copies for devices, repeated saving of locked files, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
 | Capture | Capture and playback on isolated registry keys, simultaneous streams, overlapping microphone sessions, conflict names, confirmed Equalizer APO replacement and restoration, updates, refusals, safe start, mute, status and tray menu |
-| Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection |
+| Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection, notice overlays preserving list sizes and scroll positions |
 | Process | The real program: eight startup combinations, second start, closing to the tray, end of session, killed process, replacement and restart of a disposable executable |
 
 Set `VSTC_SNAPSHOTS` to a folder to keep the pictures the Ui group renders. The documentation
@@ -40,7 +40,13 @@ cable effects only load on Start.
 
 `Capture` holds the message thread during startup and checks dry playback, dry capture and a microphone
 muted before its first packet. It checks mute changes during loading, independent starts and silence
-while replacing an already running chain.
+while replacing an already running chain. A separate test blocks the third microphone VST3 during
+startup and checks that the first two effects and the output device keep processing. Bypassed
+plugins load last. `Signal` checks both channels sample by sample across a plugin's reported
+latency and 5 ms fade, including transitions that span several packets.
+The per-device meters are checked after effects and mute, including a peak and return to silence across the engine process boundary.
+UI tests check the gap below the device selector, the smoothed dB readout and immediate peak and clip indications.
+`Ui` checks the compact header on a collapsed device at minimum window size in both languages.
 It moves a powered-off test chain between two simulated devices, verifies the processed level after
 powering it back on and checks rollback with an occupied destination and a write-denied source.
 It also unloads a bypassed plugin in the background engine, reconnects the interface and checks

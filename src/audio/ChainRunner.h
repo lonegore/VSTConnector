@@ -11,6 +11,10 @@ public:
     /** An audio thread exists that may be using the chain. */
     virtual bool isProcessing() const noexcept = 0;
 
+    /** Only APO startup can extend a live chain in order. Other edits require the handshake below. */
+    virtual bool isStartingChain() const noexcept { return false; }
+    bool append (juce::AudioProcessor& processor, int fadeFrames) { return signalPath.append (processor, fadeFrames); }
+
     /** Message thread. Runs the edit while the audio thread does not touch the chain. False if a
         plugin is stuck in its callback; nothing has changed then. */
     template <typename Edit>

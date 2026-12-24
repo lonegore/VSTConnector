@@ -53,6 +53,7 @@ public:
     CaptureHost::Link link() const noexcept;
     const juce::String& mixToken() const { return isActive() ? host.mixToken() : remoteMix; }
     int lostPackets() const noexcept;
+    float outputPeak() noexcept;
     juce::String metrics() const;
 
     /** Another chain comes first for the same device. */
@@ -95,6 +96,9 @@ private:
         CaptureHost::Link link {};
         int frames = 0, lost = 0, latency = 0, active = 0;
         double load = 0;
+        bool preparing = false;
+        float peak = 0;
+        juce::uint32 peakTime = 0;
     };
     Statistics statistics() const;
     Statistics remote;
@@ -118,6 +122,7 @@ public:
     bool hasDevices() const;
     bool canToggleEffects() const { return ! paused && ! changingSetup && hasDevices(); }
     bool areEffectsStopped() const noexcept { return effectsStopped; }
+    juce::String loadingEffect() const;
     void setEffectsStopped (bool stopped);
     bool stopBackground();
     bool uses (const juce::String& id) const;
@@ -132,6 +137,7 @@ public:
     };
     Summary summary() const;
     void resetDropouts();
+    void showMeters (bool visible);
 
     /** The one that needs the most attention. */
     AppController::Status status() const;
@@ -213,6 +219,7 @@ private:
     bool dirty = false, paused = true, effectsStopped = false;
     juce::String lastSaveError;
     int loadingTicket = 0;
+    size_t nextRoute = 0;
     juce::uint32 lastCaptureMs = 0, lastWriteMs = 0;
 
     bool changingSetup = false;

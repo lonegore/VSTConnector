@@ -10,6 +10,7 @@ namespace
 {
 
 constexpr int meterRateHz = 25;
+constexpr int deviceMeterRateHz = 50;
 constexpr int statusRateHz = 2;
 constexpr double pageTurnSeconds = 0.50;
 constexpr int tabLineHeight = 2;
@@ -154,6 +155,7 @@ MainView::MainView (AppController& appController)
 
 MainView::~MainView()
 {
+    controller.directRoutes().showMeters (false);
     controller.removeChangeListener (this);
     removeMouseListener (this);
 }
@@ -257,6 +259,7 @@ void MainView::refresh()
 
 void MainView::setShowing (bool isShowing)
 {
+    controller.directRoutes().showMeters (isShowing && directTab.getToggleState());
     if (! isShowing)
     {
         stopTimer();
@@ -272,28 +275,28 @@ void MainView::setShowing (bool isShowing)
     controller.asioRoute().outputPeak();
     lastMeterTime = juce::Time::getMillisecondCounterHiRes();
     ticks = 0;
-    startTimerHz (directTab.getToggleState() ? statusRateHz : meterRateHz);
+    startTimerHz (directTab.getToggleState() ? deviceMeterRateHz : meterRateHz);
 }
 
 void MainView::timerCallback()
 {
-    if (directTab.getToggleState())
-    {
-        directPage.updateMetrics();
-        statusBar.refresh (true);
-        return;
-    }
-
     const auto now = juce::Time::getMillisecondCounterHiRes();
     const auto seconds = (now - lastMeterTime) * 0.001;
-    if (asioTab.getToggleState())
+    const auto direct = directTab.getToggleState();
+    if (direct)
+        directPage.updateMeters (seconds);
+    else if (asioTab.getToggleState())
         asioPanel.updateMeters (seconds);
     else
         audioPanel.updateMeters (controller.takePeaks(), seconds);
     lastMeterTime = now;
 
-    if (++ticks % (meterRateHz / statusRateHz) == 0)
-        statusBar.refresh (false, asioTab.getToggleState());
+    if (++ticks % ((direct ? deviceMeterRateHz : meterRateHz) / statusRateHz) == 0)
+    {
+        if (direct)
+            directPage.updateMetrics();
+        statusBar.refresh (direct, asioTab.getToggleState());
+    }
 }
 
 void MainView::openSheet (std::unique_ptr<Sheet> newSheet)
