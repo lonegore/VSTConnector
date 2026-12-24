@@ -464,9 +464,11 @@ private:
                     expect (face.getPixelAt (0, 0) == theme::border
                             && face.getPixelAt (2, 2).getBrightness() > face.getPixelAt (2, face.getHeight() - 3).getBrightness(),
                             "Device power uses a bordered, shaded button even without hover");
+                    expectEquals (power[0]->getX() - folds[0]->getRight(), 8);
                     folds[0]->onClick();
                     expect (power[0]->isVisible() && ! mic.isExpanded());
                     view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+                    expectEquals (power[0]->getX() - folds[0]->getRight(), 8);
                     expect (meters[0]->isVisible() && meters[0]->getBottom() < meters[0]->getParentHeight()
                             && meters[0]->getRight() < profiles[0]->getX());
                     snapshot (view, "direct-meter-folded-" + code);

@@ -304,6 +304,7 @@ public:
         line.translate (0, -1); // Leave a gap between the selector and the meter without growing the row.
         line.removeFromLeft (18);
         fold.setBounds (line.removeFromLeft (30));
+        line.removeFromLeft (8);
         power.setBounds (line.removeFromLeft (30));
         line.removeFromLeft (LevelMeter::deviceLabelWidth);
         remove.setBounds (line.removeFromRight (30));
