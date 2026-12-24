@@ -20,12 +20,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test
         shell: powershell
-        run: .\build.ps1 -Preset ${{ matrix.preset }} -Test
+        run: .\cmake\build.ps1 -Preset ${{ matrix.preset }} -Test
       - name: Package
         id: package
         if: matrix.preset == 'release'
         shell: powershell
-        run: .\build.ps1 -Preset release -Package
+        run: .\cmake\build.ps1 -Preset release -Package
       - uses: actions/upload-artifact@v4
         if: matrix.preset == 'release'
         with:

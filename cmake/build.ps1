@@ -2,7 +2,7 @@
 .SYNOPSIS
     Configures, builds, tests and packages VST Connector with the newest installed Visual Studio.
 .EXAMPLE
-    .\build.ps1 -Preset release -Test
+    .\cmake\build.ps1 -Preset release -Test
 #>
 param(
     [ValidateSet('release', 'debug')] [string] $Preset = 'release',
@@ -28,7 +28,7 @@ if (-not $env:VSCMD_VER) {
                 "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja;$env:PATH"
 }
 
-Push-Location -LiteralPath $PSScriptRoot
+Push-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 try {
     if ($CMakeArgs.Count -gt 0 -or -not (Test-Path -LiteralPath "build/$Preset/build.ninja")) {
         cmake --preset $Preset @CMakeArgs

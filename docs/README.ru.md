@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/icon.png" width="24" height="24" alt=""> VST Connector</h1>
+<h1 align="center"><img src="assets/icon.png" width="24" height="24" alt=""> VST Connector</h1>
 
 <h2 align="center">Эффекты для микрофона, гитары и наушников в реальном времени</h2>
 
@@ -6,17 +6,17 @@
 <p align="center">Убери шум микрофона для <strong>Discord или OBS</strong>, настрой звучание наушников и сохрани настройки в профилях.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="docs/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="assets/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="LICENSE">Лицензия</a></p>
+<p align="center"><a href="../README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="../LICENSE">Лицензия</a></p>
 
 В режиме **«Через кабель»** можно передавать обработанный голос в другие приложения и отдельно
 регулировать громкость прослушивания. На совместимых компьютерах режим
 [**«Без кабеля APO»**](#без-кабеля-apo-экспериментально) позволяет назначить свою цепочку каждому микрофону и устройству воспроизведения.
 На вкладке [**ASIO**](#гитара-через-asio) можно играть на гитаре через звуковую карту и передавать её звук вместе с голосом.
 
-![USB-микрофон, виртуальный кабель, цепочка эффектов для голоса и каталог плагинов по производителям](docs/screenshots/0.4.2/main-ru.png)
+![USB-микрофон, виртуальный кабель, цепочка эффектов для голоса и каталог плагинов по производителям](screenshots/0.4.2/main-ru.png)
 
 *Устройства и эффекты на снимках приведены для примера. Виртуальный кабель и 64-битные плагины устанавливаются отдельно.*
 
@@ -46,7 +46,7 @@
 поддерживает такой режим. Добавь симулятор усилителя и кабинет, затем нажми **Запустить**.
 Для игры в наушниках оставь **Вывод в микрофон** выключенным. APO и виртуальный кабель для этого не нужны.
 
-![Драйвер ASIO, монофонический вход, выходы наушников, индикаторы и эффекты](docs/screenshots/0.4.2/asio-ru.png)
+![Драйвер ASIO, монофонический вход, выходы наушников, индикаторы и эффекты](screenshots/0.4.2/asio-ru.png)
 
 ### Как передать гитару и голос в Discord или OBS
 
@@ -54,7 +54,7 @@
 2. Останови ASIO, выбери этот микрофон в поле **Вывод в микрофон** и снова нажми **Запустить**.
 3. В Discord или OBS выбери тот же микрофон. Настрой баланс ползунком **Громкость гитары**.
 
-![Настройка вывода в Studio USB Microphone с уровнем гитары −6 дБ](docs/screenshots/0.4.2/asio-mix-ru.png)
+![Настройка вывода в Studio USB Microphone с уровнем гитары −6 дБ](screenshots/0.4.2/asio-mix-ru.png)
 
 После гитарных VST сигнал идёт в наушники. Его копия поступает в фоновый процесс APO, который
 согласует частоту дискретизации и добавляет гитару к голосу **после эффектов микрофона**.
@@ -89,11 +89,11 @@
 <details>
 <summary>Посмотреть окна импорта, папок плагинов и настроек</summary>
 
-![Предпросмотр импорта из Light Host с версиями и настройками плагинов](docs/screenshots/0.4.2/import-ru.png)
+![Предпросмотр импорта из Light Host с версиями и настройками плагинов](screenshots/0.4.2/import-ru.png)
 
-![Папки плагинов и отчёт о сканировании](docs/screenshots/0.4.2/folders-ru.png)
+![Папки плагинов и отчёт о сканировании](screenshots/0.4.2/folders-ru.png)
 
-![Автозапуск, выбор каналов, язык и обновления](docs/screenshots/0.4.2/settings-ru.png)
+![Автозапуск, выбор каналов, язык и обновления](screenshots/0.4.2/settings-ru.png)
 
 </details>
 
@@ -180,7 +180,7 @@ Equalizer APO, отключает общую защиту Protected Audio DG (`D
 Для отмены выключи и удали добавленные цепочки.
 Цепочки хранятся в `%APPDATA%\VST Connector\apo-drafts.json` отдельно от профилей.
 
-![Уровень микрофона, кнопка питания устройства и свёрнутая группа выхода](docs/screenshots/0.4.2/direct-ru.png)
+![Уровень микрофона, кнопка питания устройства и свёрнутая группа выхода](screenshots/0.4.2/direct-ru.png)
 
 ## Работа в трее
 
@@ -233,4 +233,4 @@ Equalizer APO, отключает общую защиту Protected Audio DG (`D
 Поддерживаются 64-битные аудиоэффекты, общий режим WASAPI и ASIO. При обработке плагины работают
 внутри хоста, поэтому сбой одного из них может закрыть программу.
 
-[Сборка](README.md#building) · [Тесты и ограничения](docs/TESTING.md) · [Сторонние компоненты](docs/THIRD_PARTY.md) · [AGPL-3.0-only](LICENSE)
+[Сборка](../README.md#building) · [Тесты и ограничения](TESTING.md) · [Сторонние компоненты](THIRD_PARTY.md) · [AGPL-3.0-only](../LICENSE)

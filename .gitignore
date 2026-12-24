@@ -19,9 +19,9 @@ apo-drafts.json*
 
 # Pictures of the interface may show private device names.
 *.png
-!/docs/icon.png
-!/docs/download-en.png
-!/docs/download-ru.png
+!/docs/assets/icon.png
+!/docs/assets/download-en.png
+!/docs/assets/download-ru.png
 !/docs/screenshots/*/main-en.png
 !/docs/screenshots/*/main-ru.png
 !/docs/screenshots/*/direct-en.png

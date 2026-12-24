@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/icon.png" width="24" height="24" alt=""> VST Connector</h1>
+<h1 align="center"><img src="docs/assets/icon.png" width="24" height="24" alt=""> VST Connector</h1>
 
 <h2 align="center">Real-time effects for your microphone, guitar and headphones</h2>
 
@@ -6,10 +6,10 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="docs/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
-<p align="center"><a href="README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
+<p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
 
 Use **Virtual cable** to send your processed microphone to other apps and monitor it at a separate
 volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
@@ -62,7 +62,7 @@ This keeps your voice gate from cutting off guitar notes. The slider changes onl
 
 **Every app using this microphone through APO receives the mix.** Mute ASIO to keep speaking
 without sharing the guitar. Muting the microphone silences both signals for those apps.
-See the [ASIO guide](ASIO.md#guitar-through-asio) for levels, latency and diagnostics.
+See the [ASIO guide](docs/ASIO.md#guitar-through-asio) for levels, latency and diagnostics.
 
 ## Working with effects
 
@@ -222,8 +222,8 @@ workload. CMake downloads JUCE once and verifies its hash. The
 path of the project may contain spaces but only Latin letters; that is a limit of JUCE's build tool.
 
 ```powershell
-.\build.ps1 -Preset release -Test      # configure, build, run all tests
-.\build.ps1 -Preset release -Package   # portable zip in build\release
+.\cmake\build.ps1 -Preset release -Test      # configure, build, run all tests
+.\cmake\build.ps1 -Preset release -Package   # portable zip in build\release
 ```
 
 The same steps in a *x64 Native Tools* prompt:

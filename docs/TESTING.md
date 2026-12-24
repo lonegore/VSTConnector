@@ -2,7 +2,7 @@
 
 ## Automatic tests
 
-`.\build.ps1 -Preset release -Test` runs ten groups. They use synthetic signals, temporary folders,
+`.\cmake\build.ps1 -Preset release -Test` runs ten groups. They use synthetic signals, temporary folders,
 their own VST2 and VST3 test effects and devices that do not exist. No audio device is opened, the
 real startup folder is not touched. A single group: `ctest --preset release -R Signal`.
 
@@ -24,7 +24,7 @@ uses the `main`, `direct`, `settings`, `folders` and `import` pictures in Englis
 The test supplies three connected devices, a simulated APO session and distinct effect names.
 It does not read the user's device names, plugin folders or profiles.
 
-`.\build.ps1 -Preset release -Test -Package` also checks the ZIP against the list of expected
+`.\cmake\build.ps1 -Preset release -Test -Package` also checks the ZIP against the list of expected
 files and rejects empty, duplicate, missing or additional files. CI uploads only that archive.
 
 For an optional live GitHub check, set `VSTC_TEST_RELEASE` (version without `v`),
@@ -269,7 +269,7 @@ by extra VST2 files to scan for this run. Use absolute paths. `check-input <endp
 - Cable-free devices need a computer where Windows accepts unsigned audio components. RAW mode and
   unsupported formats bypass processing and microphone mute.
 - ASIO requires one x64 driver for both the instrument input and headphone output. The automated tests
-  simulate the driver; check latency and channel routing on the actual interface using [ASIO.md](../ASIO.md).
+  simulate the driver; check latency and channel routing on the actual interface using [ASIO.md](ASIO.md).
 - WASAPI uses shared mode. The host supports 64-bit effects only; instruments are unsupported.
 - Effects see mono or stereo. Side-chain inputs receive silence.
 - Changing the chain interrupts the sound for a few milliseconds, or for as long as a plugin needs.
