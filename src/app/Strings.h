@@ -62,7 +62,7 @@ enum class Text
     importKeyConflict, importFileChanging, importNotSettings, importTooLarge, importNoEffects, importChoose,
     importKeepMissing, importDone, importNeedsCatalog,
     // Safe start
-    safeStartTitle, safeStartText, safeStartTextEffect, safeStartWithout, safeStartDisable, safeStartNormal,
+    safeStartTitle, safeStartTextEffect, safeStartWithout, safeStartDisable, safeStartNormal,
     safeStartNotice, retryEffect,
     // Questions and problems
     incompleteChainText, startAnyway, chooseInputFirst, chooseOutputFirst, chooseMonitorFirst,

@@ -694,12 +694,16 @@ private:
         output.setHeld (false);
         expect (test::pumpUntil ([&] { return music.send (0.25f) == 0.25f && output.processedPackets() > 2; }, 2000));
         expect (voice.gives (0.25f) && input.processedPackets() == 0 && input.packetFrames() == 0);
+        // A late reply also sounds silent. Consume the actual mute ramp before testing sustained silence.
+        const auto answered = [&] { return voice.session.exchange()->state.load() == apo::Exchange::State::output; };
+        expect (test::pumpUntil (answered, 2000));
         input.setMuted (true);
-        expect (voice.gives (0.0f) && voice.isSilentFor (1.2));
+        voice.send (0.25f);
+        expect (test::pumpUntil (answered, 2000) && voice.session.exchange()->muted);
+        expect (voice.send (0.25f) == 0.0f && voice.isSilentFor (1.2), "capture stays silent after the mute ramp");
         input.setMuted (false);
         expect (voice.gives (0.25f));
         // Wait for each reply so a late test callback cannot skip the one crossfade packet.
-        const auto answered = [&] { return voice.session.exchange()->state.load() == apo::Exchange::State::output; };
         expect (test::pumpUntil (answered, 2000));
         input.setHeld (false);
         voice.send (0.25f);
@@ -1510,7 +1514,16 @@ private:
             expect (quit && ! options.paths.engineSession().existsAsFile());
             expect (startup.isEnabled() && stream.gives (0.25f));
         }
-        beginTest ("An interrupted engine waits for safe start; mute and resuming still work");
+        beginTest ("The interface starts APO automatically with stale markers for both processes");
+        expect (options.paths.session().replaceWithText (R"({"stage":"running"})"));
+        expect (options.paths.engineSession().replaceWithText (R"({"stage":"running"})"));
+        {
+            AppController app (options);
+            app.launch();
+            expect (! app.safeStartOffer() && stream.gives (processedLevel));
+            expect (app.directRoutes().stopBackground());
+        }
+        beginTest ("A plugin interrupted in this logon waits for safe start; mute and resuming still work");
         SessionGuard (options.paths.engineSession()).enter ("loading", "test", "Test Gain");
         {
             AppController app (options);
@@ -1534,12 +1547,18 @@ private:
             test::pumpMessages (700);
             expect (! options.paths.engineSession().existsAsFile() && stream.gives (0.25f));
         }
-        beginTest ("Login starts the engine alone");
+        beginTest ("Login starts the engine alone even after a plugin was interrupted in another logon");
+        expect (options.paths.engineSession().replaceWithText (
+            R"({"logon":"older","stage":"loading","effectId":"test","effectName":"Test Gain"})"));
         expect (options.startupFolder.getChildFile ("VST Connector APO.lnk").startAsProcess());
         expect (stream.gives (processedLevel));
         {
+            SessionGuard loading (options.paths.engineSession());
+            loading.enter ("loading", "test", "Test Gain");
             AppController app (options);
             app.launch();
+            expect (! app.safeStartOffer(), "a live engine may still be loading a plugin when the interface opens");
+            loading.settled();
             auto& routes = app.directRoutes();
             routes.all().front()->setEffectsOn (false);
             expect (stream.gives (0.25f));

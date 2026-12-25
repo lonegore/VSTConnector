@@ -106,8 +106,7 @@ AppController::~AppController()
 
     if (! hasStopped || (factoryThread.joinable() && WaitForSingleObject (factoryThread.native_handle(), factoryExitTimeoutMs) != WAIT_OBJECT_0))
     {
-        // A worker is caught inside a plugin and cannot be joined. The session stays
-        // marked as interrupted, so the next start offers to leave plugins out.
+        // A worker is caught inside a plugin. Keep any pending plugin marker.
         log.write ("A plugin does not return; ending the process");
         TerminateProcess (GetCurrentProcess(), 1);
     }
@@ -119,7 +118,7 @@ AppController::~AppController()
     asio.reset();
     direct.reset();
     rack.setRecords ({});
-    guard.finishedCleanly();
+    guard.settled();
     log.write ("Exit");
 }
 
@@ -135,15 +134,18 @@ void AppController::launch()
     direct->open (true);
 
     auto interruption = guard.previousInterruption();
-    if (options.role == Role::interfaceOnly && ! direct->background->running())
+    if (options.role == Role::interfaceOnly)
     {
-        if (direct->hasEnabled())
+        // Windows may launch both shortcuts together. Check the engine after reading its marker
+        // so an in-progress plugin load cannot be mistaken for an interrupted one.
+        const auto previous = SessionGuard (options.paths.engineSession()).previousInterruption();
+        if (previous && ! direct->background->running())
         {
-            if (const auto previous = SessionGuard (options.paths.engineSession()).previousInterruption())
+            if (direct->hasEnabled())
                 interruption = previous;
+            else
+                options.paths.engineSession().deleteFile();
         }
-        else
-            options.paths.engineSession().deleteFile();
     }
 
     if (interruption && (rack.size() > 0 || direct->hasEnabled() || (asio && asio->chain().size() > 0)))

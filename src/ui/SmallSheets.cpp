@@ -140,12 +140,10 @@ void SafeStartSheet::refresh()
     if (! offer.has_value())
         return;
 
-    const auto hasSuspect = offer->effectName.isNotEmpty();
     setHeading (tr (Text::safeStartTitle));
-    label.setText (hasSuspect ? tr (Text::safeStartTextEffect, { offer->effectName }) : tr (Text::safeStartText), juce::dontSendNotification);
+    label.setText (tr (Text::safeStartTextEffect, { offer->effectName }), juce::dontSendNotification);
     withoutButton.setButtonText (tr (Text::safeStartWithout));
     disableButton.setButtonText (tr (Text::safeStartDisable));
-    disableButton.setVisible (hasSuspect);
     normalButton.setButtonText (tr (Text::safeStartNormal));
     resized();
 }

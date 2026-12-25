@@ -294,7 +294,7 @@ private:
 
     void verifyKilledProgram()
     {
-        beginTest ("A killed program starts without its plugins the next time");
+        beginTest ("Windows autostart resumes processing after the settled process is killed");
         const test::TemporaryFolder folder;
         PluginHost host;
         juce::OwnedArray<juce::PluginDescription> found;
@@ -316,10 +316,13 @@ private:
             juce::Thread::sleep (700);
             app.kill();
         }
+        const auto waiting = "Waiting for the chain and the devices";
+        expect (logIn (folder.path).contains (waiting));
         expect (! logIn (folder.path).contains ("interrupted"));
         {
-            const RunningApp app (folder.path, "");
-            expect (test::pumpUntil ([&] { return logIn (folder.path).contains ("The previous run was interrupted"); }, 5000));
+            const RunningApp app (folder.path, StartupEntry::argument);
+            expect (test::pumpUntil ([&] { return logIn (folder.path).fromFirstOccurrenceOf (waiting, false, false).contains (waiting); }, 5000));
+            expect (! logIn (folder.path).contains ("The previous run was interrupted"));
             expect (app.isRunning() && app.endSession());
         }
         Profile after;

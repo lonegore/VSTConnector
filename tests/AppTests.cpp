@@ -384,7 +384,7 @@ private:
 
     void verifySafeStart()
     {
-        beginTest ("After an interrupted run nothing is loaded until the user decides");
+        beginTest ("An old running marker does not pause the last profile");
         const test::TemporaryFolder folder;
         juce::String suspect;
         {
@@ -395,9 +395,13 @@ private:
             suspect = app.id (1);
         }
         const auto marker = folder.path.getChildFile ("data").getChildFile ("session.json");
-        const auto text = "{\"stage\": \"loading\", \"effectId\": \"" + suspect + "\", \"effectName\": \"Suspect\"}";
-
-        marker.replaceWithText (text);
+        expect (marker.replaceWithText (R"({"stage":"running","effectId":"","effectName":""})"));
+        {
+            App app (folder.path);
+            expect (! app->safeStartOffer() && app->chain()[0].isLoaded() && app->chain()[1].isLoaded());
+        }
+        beginTest ("A failed plugin load in this Windows logon still offers safe start");
+        SessionGuard (marker).enter ("loading", suspect, "Suspect");
         {
             App app (folder.path);
             expect (app->safeStartOffer().has_value() && app->safeStartOffer()->effectName == "Suspect");
@@ -410,7 +414,7 @@ private:
             test::pumpMessages (500);
             expect (app->chain()[0].isLoaded() && app->chain()[1].isLoaded());
         }
-        marker.replaceWithText (text);
+        SessionGuard (marker).enter ("loading", suspect, "Suspect");
         {
             App app (folder.path);
             app->resolveSafeStart (Choice::withoutSuspect);
@@ -456,8 +460,7 @@ private:
         }
 
         beginTest ("Leaving out an effect after a crash concerns one chain and is on the disk at once");
-        folder.path.getChildFile ("data").getChildFile ("session.json")
-            .replaceWithText ("{\"stage\": \"loading\", \"effectId\": \"" + first + "\", \"effectName\": \"Suspect\"}");
+        SessionGuard (folder.path.getChildFile ("data").getChildFile ("session.json")).enter ("loading", first, "Suspect");
         App app (folder.path);
         expect (app->safeStartOffer().has_value());
         app->resolveSafeStart (Choice::withoutSuspect);

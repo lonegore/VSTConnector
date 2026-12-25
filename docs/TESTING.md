@@ -92,6 +92,11 @@ restart Windows Audio. For release builds, relink the same APO twice and compare
 `Capture` simulates a failed driver restart and clicks **Restart device** with identically named input and output
 endpoints. Only the original endpoint may switch. Re-enabling is retried and an already disabled endpoint stays off.
 
+`State` checks incomplete markers, legacy `running` entries, a previous Windows logon and a marker
+older than the current boot. `Process` terminates a settled test instance and checks that `--autostart`
+resumes waiting for the configured devices. `Capture` tests both the interface and the standalone APO
+shortcut with leftover markers, and verifies that a pending plugin load in this session still offers recovery.
+
 `Capture` also launches the real `--apo-engine` with a temporary startup shortcut, an isolated device
 registry and a synthetic audio stream. It checks VST3 output across interface exit and reconnect,
 live edits, mute, full exit, safe start, shortcut launch and removal of the final device.
@@ -262,8 +267,8 @@ by extra VST2 files to scan for this run. Use absolute paths. `check-input <endp
 ## Known limitations
 
 - Cable and ASIO plugins share the interface process. A crash there stops both streams.
-  Cable-free plugins run in the separate APO engine. If a plugin crashes either process,
-  the next interface start then offers safe start.
+  Cable-free plugins run in the separate APO engine. Safe start applies to interruptions while
+  loading a plugin or opening its editor during the current Windows sign-in.
   One that hangs forever cannot be stopped; exit the program.
 - In cable mode, input and output must be set to the same sample rate in Windows. The headphones may differ.
 - Cable-free devices need a computer where Windows accepts unsigned audio components. RAW mode and

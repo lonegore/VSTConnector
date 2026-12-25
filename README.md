@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.3/VST-Connector-0.4.3-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -191,6 +191,10 @@ the APO engine until you reopen the app or sign in again. Uninstalling the APO f
 
 **Settings → Startup** controls the interface and cable mode. All three options are off by default.
 Monitoring stays off on launch.
+
+After a Windows restart, enabled APO devices load their plugins automatically at sign-in.
+If the app closes while loading a plugin or opening its editor, reopening it during the same
+Windows session lets you skip that plugin.
 
 Drag panels by their titles. Each tab remembers its own layout. Right-click a title to restore
 that tab's default layout. On **Cable-free APO**, drag the dotted handle to the left of a device

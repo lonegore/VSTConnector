@@ -163,7 +163,7 @@ JUCE_MAIN_FUNCTION
     {
         const auto folder = testFolder();
         const auto paths = folder == juce::File() ? AppPaths::forCurrentUser() : AppPaths { folder.getChildFile ("data") };
-        if (paths.engineSession().existsAsFile())
+        if (SessionGuard (paths.engineSession()).previousInterruption())
             return 0;
     }
     juce::JUCEApplicationBase::createInstance = &juce_CreateApplication;

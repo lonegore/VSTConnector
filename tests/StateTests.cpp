@@ -210,7 +210,7 @@ private:
 
     void verifySessionGuard()
     {
-        beginTest ("An interrupted run is noticed, a clean one is not");
+        beginTest ("Only unfinished plugin work in this Windows logon offers recovery");
         const test::TemporaryFolder folder;
         const auto marker = folder.path.getChildFile ("session.json");
         {
@@ -225,10 +225,22 @@ private:
         }
         {
             SessionGuard guard (marker);
-            expect (guard.previousInterruption().has_value() && guard.previousInterruption()->effectId.isEmpty());
-            guard.finishedCleanly();
+            expect (! guard.previousInterruption() && ! marker.existsAsFile());
+            guard.enter ("editor", "id-7", "Effect");
+            expect (SessionGuard (marker).previousInterruption().has_value());
+            auto previous = juce::JSON::parse (marker);
+            previous.getDynamicObject()->setProperty ("logon", "another-logon");
+            expect (marker.replaceWithText (juce::JSON::toString (previous)));
+            expect (! SessionGuard (marker).previousInterruption());
+            guard.enter ("loading", "id-7", "Effect");
+            expect (marker.setLastModificationTime (juce::Time (1000)));
+            expect (! SessionGuard (marker).previousInterruption());
         }
-        expect (! SessionGuard (marker).previousInterruption().has_value());
+        for (const auto* stale : { R"({"stage":"running"})", R"({"stage":"loading","effectId":"id-7","effectName":"Effect"})", "{" })
+        {
+            expect (marker.replaceWithText (stale));
+            expect (! SessionGuard (marker).previousInterruption());
+        }
     }
 
     void verifyTexts()

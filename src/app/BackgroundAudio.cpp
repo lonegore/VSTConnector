@@ -154,13 +154,15 @@ void BackgroundAudio::refresh()
         return;
     }
 
-    if (! requested && ! running())
+    if (! requested)
     {
-        if (app.paths().engineSession().existsAsFile())
-            return failed();
-        if (! startup.start())
-            return failed();
-        requestedAt = juce::Time::getMillisecondCounter();
+        const SessionGuard guard (app.paths().engineSession());
+        if (! running())
+        {
+            if (guard.previousInterruption() || ! startup.start())
+                return failed();
+            requestedAt = juce::Time::getMillisecondCounter();
+        }
     }
     requested = true;
     if (! isTimerRunning())

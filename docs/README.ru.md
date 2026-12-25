@@ -6,7 +6,7 @@
 <p align="center">Убери шум микрофона для <strong>Discord или OBS</strong>, настрой звучание наушников и сохрани настройки в профилях.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.2/VST-Connector-0.4.2-x64.zip"><img src="assets/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.3/VST-Connector-0.4.3-x64.zip"><img src="assets/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="../README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="../LICENSE">Лицензия</a></p>
@@ -201,6 +201,10 @@ Equalizer APO, отключает общую защиту Protected Audio DG (`D
 - **Запускать вместе с Windows** и **Запускать свёрнутым в трей** — программа ждёт в трее команды.
 - Добавь **Автоматически запускать обработку** — последняя проверенная цепочка включится сама, когда
   микрофон и кабель будут готовы. Состояние «Заглушить» сохраняется, прослушивание остаётся выключенным.
+
+После перезагрузки ПК плагины на устройствах с APO загружаются автоматически при входе в Windows.
+Если программа аварийно закрылась во время загрузки плагина или открытия его редактора, при повторном
+запуске в том же сеансе Windows можно пропустить этот плагин.
 
 Перетаскивай панели за заголовок. У каждой вкладки своя раскладка. Правый щелчок по заголовку
 возвращает исходное расположение панелей на этой вкладке. На вкладке **Без кабеля APO** потяни

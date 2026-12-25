@@ -83,8 +83,10 @@ muted or stopped, after closing an editor and before switching profiles or exiti
 A plugin that the next profile uses too is therefore taken over and only receives its new state.
 The others are destroyed one by one afterwards.
 
-**Failures.** Loading a plugin or opening an editor is recorded in `session.json` first. If the process
-dies, the next start loads no plugin until the user has chosen, and names the suspect. Files are
+**Failures.** `session.json` records the plugin and Windows logon ID while loading a plugin or opening
+its editor. Completing the operation removes the marker. Only a pending operation for a named plugin
+from the current logon and boot offers safe start. An ordinary shutdown can interrupt the process
+without blocking the next sign-in. Settings and profile files are
 replaced atomically and keep one backup. A file that another program holds is tried again within a tenth of a
 second, then every two seconds; the user is told once and the notice goes away when the file is written.
 
@@ -99,8 +101,8 @@ build or runtime dependency on Equalizer APO.
 **Processes.** The interface owns cable processing and the list of cable-free chains. With any APO device
 enabled, the same executable runs a second instance (`--apo-engine`) in the user's session. It has no tray
 icon. It keeps processing across interface exits and starts at sign-in via `VST Connector APO.lnk`.
-Disabling the last device stops it and removes this shortcut. A separate `apo-session.json` marker prevents
-unattended retries after a plugin crash. The next interface launch offers safe start.
+Disabling the last device stops it and removes this shortcut. The engine and the interface both check
+`apo-session.json` using the same rules as `session.json` before starting background processing.
 
 **Control.** `BackgroundAudio` exchanges commands and status through a session-local mapping. The engine
 owns the live `EffectRack`, its plugin editors and the `CaptureHost` for each enabled `DirectRoute`.
