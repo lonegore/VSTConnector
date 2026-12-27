@@ -69,7 +69,7 @@
           <figcaption>Mix VST2 and VST3 plugins in one chain. Send the result to Discord or OBS through a virtual audio cable.</figcaption>
         </figure>
         <figure hidden>
-          <figcaption>Give each microphone and playback device its own effects. Cable-free APO is experimental and requires compatible drivers.</figcaption>
+          <figcaption>Give each microphone and playback device its own effects. Cable-free APO requires compatible audio drivers.</figcaption>
         </figure>
         <figure hidden>
           <figcaption>Play through your own amp plugins with an ASIO interface. Listen on headphones or mix the guitar into an APO microphone.</figcaption>
@@ -126,7 +126,7 @@
           <i></i>
           <button><svg aria-hidden="true"><use href="assets/icons.svg#cable"/></svg>Discord / OBS</button>
         </div>
-        <a class="guide" href="https://github.com/lonegore/VSTConnector#cable-free-apo-experimental">Set up without a cable <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
+        <a class="guide" href="https://github.com/lonegore/VSTConnector#cable-free-apo">Set up without a cable <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
       </div>
       <ol>
         <li><strong>Connect the microphone</strong>Extract the ZIP and open <b>VST Connector.exe</b>. Select your mic as input and the playback end of the cable as output.</li>
@@ -137,7 +137,7 @@
     <section class="wrap split" id="faq">
       <h2>Frequently asked questions</h2>
       <div>
-        <details><summary>Can I use it without a virtual cable?</summary><p>Yes, on compatible devices. The experimental APO mode applies effects to your Windows microphone. Select that same microphone in Discord or OBS.</p></details>
+        <details><summary>Can I use it without a virtual cable?</summary><p>Yes, if your audio driver supports APO. Enable APO processing for your microphone in VST Connector, then select the same microphone in Discord or OBS.</p></details>
         <details><summary>Which plugins work?</summary><p>Use 64-bit VST2 or VST3 audio effects. Add their folders and click Scan. Voice speed works without any plugins.</p></details>
         <details><summary>Why does my voice sound delayed?</summary><p>Devices, buffers and plugins all add latency. Try a smaller buffer if the sound stays clean. Voice speed also queues speech, especially when speeding up. Double-click the speed slider to return to 1×.</p></details>
         <details><summary>Why can I hear myself twice?</summary><p>Keep monitoring on in just one place. Check Listen in VST Connector, audio monitoring in OBS and direct monitoring on your interface. Use headphones.</p></details>

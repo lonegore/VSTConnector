@@ -70,7 +70,7 @@
           <figcaption>Собери цепочку из плагинов VST2 и VST3 и передай обработанный голос в Discord или OBS через виртуальный аудиокабель.</figcaption>
         </figure>
         <figure hidden>
-          <figcaption>Настрой отдельные эффекты для каждого микрофона и устройства воспроизведения. Режим APO экспериментальный, нужны совместимые драйверы.</figcaption>
+          <figcaption>Настрой отдельные эффекты для каждого микрофона и устройства воспроизведения. Для работы без кабеля нужны совместимые аудиодрайверы.</figcaption>
         </figure>
         <figure hidden>
           <figcaption>Подключи гитару через ASIO и играй через виртуальный усилитель. Слушай в наушниках или подмешивай гитару к голосу через APO.</figcaption>
@@ -127,7 +127,7 @@
           <i></i>
           <button><svg aria-hidden="true"><use href="../assets/icons.svg#cable"/></svg>Discord / OBS</button>
         </div>
-        <a class="guide" href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md#без-кабеля-apo-экспериментально">Настроить без кабеля <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a>
+        <a class="guide" href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md#без-кабеля-apo">Настроить без кабеля <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a>
       </div>
       <ol>
         <li><strong>Подключи микрофон</strong>Распакуй ZIP и открой <b>VST Connector.exe</b>. На входе выбери микрофон, на выходе — устройство воспроизведения виртуального кабеля.</li>
@@ -138,7 +138,7 @@
     <section class="wrap split" id="faq">
       <h2>Частые вопросы</h2>
       <div>
-        <details><summary>Можно обойтись без виртуального кабеля?</summary><p>Да, если устройство совместимо с экспериментальным режимом APO. Включи обработку для микрофона в Windows и выбери тот же микрофон в Discord или OBS.</p></details>
+        <details><summary>Можно обойтись без виртуального кабеля?</summary><p>Да, если аудиодрайвер поддерживает APO. Включи обработку микрофона на вкладке «Без кабеля APO» в VST Connector, затем выбери тот же микрофон в Discord или OBS.</p></details>
         <details><summary>Какие плагины подходят?</summary><p>Подойдут 64-битные аудиоэффекты VST2 и VST3. Добавь папки с ними и нажми «Сканировать». Для изменения скорости голоса плагины не нужны.</p></details>
         <details><summary>Почему голос звучит с задержкой?</summary><p>Задержку добавляют устройства, буферы и плагины. Попробуй уменьшить буфер, если звук остаётся чистым. При изменении скорости программа ещё и накапливает речь, особенно при ускорении. Двойной щелчок по ползунку вернёт 1×.</p></details>
         <details><summary>Почему я слышу себя дважды?</summary><p>Оставь прослушивание только в одном месте. Проверь кнопку «Прослушать» в VST Connector, мониторинг в OBS и прямой мониторинг на звуковой карте. Используй наушники.</p></details>

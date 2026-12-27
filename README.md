@@ -12,7 +12,7 @@
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://lonegore.github.io/VSTConnector/">Website &amp; voice demo</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
 
 - **Virtual cable:** Send your voice through a virtual audio cable to Discord or OBS. Set the headphone monitoring volume separately.
-- [**Cable-free APO**](#cable-free-apo-experimental): On compatible systems, give each microphone and playback device its own chain of effects.
+- [**Cable-free APO**](#cable-free-apo): On compatible systems, give each microphone and playback device its own chain of effects.
 - [**ASIO guitar input**](#guitar-through-asio): Play through a virtual amp and mix the guitar with your voice.
 - [**Voice speed**](#voice-speed): Slow down or speed up speech from 0.75× to 1.25×. Slower speech sounds lower, and faster speech sounds higher.
 
@@ -97,7 +97,7 @@ The original file stays untouched. Importing does not start audio.
 
 </details>
 
-## Cable-free APO (experimental)
+## Cable-free APO
 
 This tab processes microphones, headphones and other playback devices. Select your normal microphone
 in Discord or OBS: its sound comes through your chain without a virtual cable.
