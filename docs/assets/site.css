@@ -1,0 +1,140 @@
+:root {
+  color-scheme: dark;
+  --lime: #b2d53f;
+  --line: #303030;
+  --muted: #b7b7b7;
+  background: #0c0c0c;
+  color: #f3f3f3;
+  font: 16px/1.55 "Segoe UI", Arial, sans-serif;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, figure, h1, h2, p, ol { margin: 0 }
+a, button { color: inherit; text-decoration: none }
+button, input { font: inherit }
+button { background: none; border: 0; cursor: pointer }
+svg {
+  width: 20px; height: 20px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round;
+}
+a:hover, button:hover, .languages span { color: var(--lime) }
+:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px }
+.wrap { width: min(1120px, 92%); margin-inline: auto }
+.bar, .brand, nav, .links, .github, .actions, .actions a, .modes, .modes button, footer {
+  display: flex; align-items: center;
+}
+header { border-bottom: 1px solid #252525 }
+.bar { min-height: 74px; justify-content: space-between }
+.brand { gap: 10px; font-size: 19px; font-weight: 650; letter-spacing: -.5px }
+.brand img { border-radius: 6px }
+nav, .links { gap: 32px; color: #ccc; font-size: 15px; font-weight: 500 }
+.languages { word-spacing: 3px; font-size: 13px; font-weight: 650 }
+.github { gap: 8px; color: #eee }
+.hero { position: relative; isolation: isolate; text-align: center; padding: 66px 4% 48px }
+canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.version {
+  display: inline-flex; gap: 8px; align-items: center;
+  font-size: 13px; color: #ccc; font-weight: 500;
+  border: 1px solid #373737; background: #181818;
+  border-radius: 20px; padding: 4px 13px;
+}
+.version span, .guide, em, output { color: var(--lime); font-style: normal }
+h1 { margin: 14px 0 16px; font-size: clamp(42px, 7.6vw, 106px); letter-spacing: -.059em; line-height: 1.06 }
+.hero p {
+  max-width: 630px; margin: auto;
+  font-size: clamp(17px, 1.55vw, 21px); color: #c3c3c3; line-height: 1.52;
+  text-wrap: balance;
+}
+.actions { margin: 30px 0 12px; justify-content: center; gap: 12px }
+.actions a, .player button, ::file-selector-button {
+  border-radius: 7px; color: #eee; border: 1px solid #414141;
+  background: linear-gradient(#252525,#1b1b1b); font-weight: 600;
+}
+.actions a { min-height: 52px; padding: 0 24px; gap: 11px; justify-content: center }
+.actions .download { background: var(--lime); color: #101304; border-color: var(--lime) }
+.actions a:hover, .player button:hover, ::file-selector-button:hover { filter: brightness(1.14) }
+small { font-size: 13px; color: #a7a7a7 }
+section { scroll-margin-top: 20px }
+.modes { justify-content: center; gap: 8px; margin-bottom: 18px }
+.modes button {
+  justify-content: center; gap: 9px;
+  color: #bfbfbf; border-radius: 6px; border: 1px solid transparent;
+  padding: 10px 17px; font-weight: 600; font-size: 15px;
+}
+.modes button:hover { color: white; background: #1b1b1b }
+.modes button[aria-pressed=true] { border-color: #536128; background: #202511; color: var(--lime) }
+figure a { display: block; cursor: zoom-in }
+figure img {
+  display: block; width: 100%; height: auto;
+  border: 1px solid #424242; border-radius: 10px;
+  box-shadow: 0 14px 60px #0009, 0 0 80px #b2d53f0a;
+}
+figcaption { max-width: 720px; margin: 23px auto 60px; text-align: center; color: var(--muted); text-wrap: balance }
+.split {
+  display: grid; grid-template-columns: 1fr 1.15fr; align-items: center;
+  gap: 8%; padding-block: 70px; border-top: 1px solid var(--line);
+}
+h2 { font-size: clamp(32px, 3.2vw, 46px); line-height: 1.08; letter-spacing: -.04em; text-wrap: balance }
+.split p, ol { margin-top: 18px; color: var(--muted); line-height: 1.65 }
+.guide { display: inline-flex; align-items: center; gap: 6px; margin-top: 20px }
+.guide:hover { text-decoration: underline }
+.player { min-width: 0; padding: 26px; border: 1px solid #363636; border-radius: 10px; background: #171717 }
+audio, input { width: 100%; display: block; margin: 0; cursor: pointer; accent-color: var(--lime) }
+audio { margin-block: 16px }
+label { display: flex; align-items: center; justify-content: space-between; font-weight: 600 }
+output { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums }
+[type=range] { height: 32px }
+[type=file] { color: var(--muted); font-size: 14px }
+.player button, ::file-selector-button { font: inherit; padding: 8px 14px; cursor: pointer }
+::file-selector-button { margin-right: 12px }
+.player button { margin-top: 12px; font-size: 14px }
+.player [role=alert] { color: #ffb295 }
+ol { padding: 0; margin: 0; list-style: none; counter-reset: step }
+li { position: relative; padding-left: 52px; counter-increment: step }
+li + li { margin-top: 25px }
+li::before {
+  content: counter(step); position: absolute; top: 0; left: 0;
+  width: 34px; line-height: 34px; text-align: center;
+  color: var(--lime); background: #222617; border-radius: 50%; font-weight: 700;
+}
+strong { display: block; color: white; margin-bottom: 4px; font-size: 18px }
+footer { border-top: 1px solid var(--line); padding-block: 26px; gap: 24px; flex-wrap: wrap; font-size: 14px; color: var(--muted) }
+footer span { font-weight: 700; margin-right: auto }
+@media (max-width: 910px) {
+  .github span { display: none }
+  .bar { min-height: 62px; flex-wrap: wrap }
+  nav { gap: 16px; font-size: 14px }
+  .hero { padding-block: 52px 36px }
+  .hero p { max-width: 540px }
+  .modes { gap: 4px }
+  .modes button { padding: 10px; font-size: 14px }
+  .split { gap: 5%; padding-block: 45px }
+}
+@media (max-width: 720px) {
+  .bar { padding-top: 12px }
+  nav { order: 1; width: 100%; justify-content: space-evenly; gap: 4px; font-size: clamp(12px, 3.35vw, 14px) }
+  nav a { padding-block: 12px }
+  .links { gap: 18px }
+  .brand { font-size: 17px; gap: 6px }
+  .brand img { width: 30px; height: 30px }
+  h1 { font-size: 11.6vw }
+  .hero { padding-block: 30px 28px }
+  .hero p { font-size: 16px; max-width: 420px }
+  .actions { margin-top: 23px }
+  .actions a { padding-inline: 16px; min-height: 48px; font-size: 15px }
+  .modes { display: grid; grid-template-columns: 1fr 1fr; margin: 0 auto 13px; max-width: 420px }
+  .modes button { padding: 10px 0; gap: 6px; font-size: clamp(12px, 3.6vw, 15px) }
+  .modes svg { width: 17px }
+  figcaption { margin: 16px auto 34px; font-size: 15px }
+  .split { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: 36px }
+  .split p { margin-top: 12px }
+  .player { padding: 16px }
+  li { padding-left: 44px }
+  footer { gap: 16px; font-size: 13px }
+  footer span { width: 100% }
+}
+@media (max-width: 495px) {
+  .actions { flex-direction: column; gap: 9px }
+  .actions a { width: min(295px,100%) }
+}

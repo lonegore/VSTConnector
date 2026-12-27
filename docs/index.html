@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VST Connector — Free VST host for Windows, Discord and OBS</title>
+  <meta name="description" content="Use VST2 and VST3 effects on your microphone or system audio in real time. Change voice speed and pitch, play guitar through ASIO and share your sound in Discord or OBS.">
+  <link rel="canonical" href="https://lonegore.github.io/VSTConnector/">
+  <link rel="alternate" hreflang="en" href="https://lonegore.github.io/VSTConnector/">
+  <link rel="alternate" hreflang="ru" href="https://lonegore.github.io/VSTConnector/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://lonegore.github.io/VSTConnector/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="VST Connector — Free VST host for Windows">
+  <meta property="og:description" content="Real-time effects for your microphone, guitar and system audio. Try the voice speed demo in your browser.">
+  <meta property="og:url" content="https://lonegore.github.io/VSTConnector/">
+  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-en.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/site.css">
+  <script defer src="assets/site.js"></script>
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
+     "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
+     "applicationCategory":"MultimediaApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
+     "downloadUrl":"https://github.com/lonegore/VSTConnector/releases/latest","inLanguage":["en","ru"]}
+  </script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="assets/icon.png" width="36" height="36" alt="">VST Connector</a>
+      <nav><a href="#features">Features</a><a href="#demo" hidden>Voice demo</a><a href="#start">Quick start</a></nav>
+      <div class="links">
+        <div class="languages"><span>EN</span> / <a href="ru/" lang="ru" hreflang="ru" aria-label="Русский">RU</a></div>
+        <a class="github" href="https://github.com/lonegore/VSTConnector" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="assets/icons.svg#github"/></svg><span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="hero">
+      <canvas aria-hidden="true"></canvas>
+      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.5.0</span> · Free &amp; open source</a>
+      <h1>VST <em>Connector</em></h1>
+      <p>A real-time VST host for Windows. Add effects to your mic, play guitar and change your voice in Discord or OBS.</p>
+      <div class="actions">
+        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip">
+          <svg aria-hidden="true"><use href="assets/icons.svg#windows"/></svg>Download for Windows
+        </a>
+        <a href="https://github.com/lonegore/VSTConnector#readme"><svg aria-hidden="true"><use href="assets/icons.svg#book"/></svg>User guide</a>
+      </div>
+      <small>Windows 10 / 11 · x64 · Portable ZIP</small>
+    </div>
+    <section class="wrap" id="features" aria-label="Features">
+      <div class="modes" role="group" aria-label="Choose a screenshot" hidden>
+        <button aria-pressed="true"><svg aria-hidden="true"><use href="assets/icons.svg#cable"/></svg>Virtual cable</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#mic"/></svg>Cable-free APO</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#guitar"/></svg>ASIO guitar</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#voice"/></svg>Voice speed</button>
+      </div>
+      <div aria-live="polite">
+        <figure>
+          <a href="screenshots/0.5.0/main-en.png"><img src="screenshots/0.5.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></a>
+          <figcaption>Mix VST2 and VST3 plugins in one chain. Send the result to Discord or OBS through a virtual audio cable.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="screenshots/0.5.0/direct-en.png"><img loading="lazy" src="screenshots/0.5.0/direct-en.png" width="1180" height="869" alt="Separate APO effects for recording and playback devices"></a>
+          <figcaption>Give each microphone and playback device its own effects. Cable-free APO is experimental and requires compatible drivers.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="screenshots/0.5.0/asio-en.png"><img loading="lazy" src="screenshots/0.5.0/asio-en.png" width="1180" height="698" alt="ASIO guitar input with amp plugins and headphone monitoring"></a>
+          <figcaption>Play through your own amp plugins with an ASIO interface. Listen on headphones or mix the guitar into an APO microphone.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="screenshots/0.5.0/voice-en.png"><img loading="lazy" src="screenshots/0.5.0/voice-en.png" width="1180" height="698" alt="Voice speed, sensitivity and delay controls"></a>
+          <figcaption>Slow down or speed up your voice without plugins. Watch the delay as you speak and clear queued speech in one click.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="wrap split" id="demo" hidden>
+      <div>
+        <h2>Try voice speed</h2>
+        <p>Pick a short recording and move the slider while it plays. Slower speech sounds lower, faster speech sounds higher.</p>
+        <p>This browser preview changes speed and pitch together. Your file stays on this device.</p>
+      </div>
+      <div class="player">
+        <input type="file" accept="audio/*" aria-label="Choose a local audio file">
+        <audio controls aria-label="Play your recording"></audio>
+        <label for="speed">Voice speed <output for="speed">1.00×</output></label>
+        <input type="range" id="speed" min="75" max="125" value="100">
+        <button type="button">Reset to 1×</button>
+        <p role="alert" hidden>Can't play this file. Try an MP3 or WAV recording.</p>
+      </div>
+    </section>
+    <section class="wrap split" id="start">
+      <div>
+        <h2>Quick start</h2>
+        <p>For Discord or OBS, install a virtual audio cable and your own 64-bit VST plugins separately.</p>
+        <a class="guide" href="https://github.com/lonegore/VSTConnector#cable-free-apo-experimental">Set up without a cable <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
+      </div>
+      <ol>
+        <li><strong>Connect the microphone</strong>Extract the ZIP and open <b>VST Connector.exe</b>. Select your mic as input and the playback end of the cable as output.</li>
+        <li><strong>Add your effects</strong>Click <b>Scan</b>, add plugins with <b>+</b> and press <b>Start</b>. Use headphones to monitor your voice.</li>
+        <li><strong>Choose the cable in Discord or OBS</strong>Set the recording end of the same cable as your voice input in Discord or as an audio input source in OBS.</li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap"><span>VST Connector</span><a href="https://github.com/lonegore/VSTConnector/releases">Releases</a><a href="https://github.com/lonegore/VSTConnector/issues">Issues</a><a href="https://github.com/lonegore/VSTConnector/blob/main/LICENSE">AGPL-3.0</a></footer>
+</body>
+</html>

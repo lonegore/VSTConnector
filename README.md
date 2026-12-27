@@ -9,7 +9,7 @@
   <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
-<p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
+<p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://lonegore.github.io/VSTConnector/">Website &amp; voice demo</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
 
 - **Virtual cable:** Send your voice through a virtual audio cable to Discord or OBS. Set the headphone monitoring volume separately.
 - [**Cable-free APO**](#cable-free-apo-experimental): On compatible systems, give each microphone and playback device its own chain of effects.

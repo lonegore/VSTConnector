@@ -9,7 +9,7 @@
   <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip"><img src="assets/download-ru.png" width="298" alt="Скачать VST Connector для Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
-<p align="center"><a href="../README.md">English</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="../LICENSE">Лицензия</a></p>
+<p align="center"><a href="../README.md">English</a> · <a href="https://lonegore.github.io/VSTConnector/ru/">Сайт и демо голоса</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a> · <a href="../LICENSE">Лицензия</a></p>
 
 - **«Через кабель»** — передавай обработанный голос в Discord или OBS через виртуальный аудиокабель. Громкость прослушивания в наушниках регулируется отдельно.
 - [**«Без кабеля APO»**](#без-кабеля-apo-экспериментально) — на совместимых компьютерах можно настроить свою цепочку эффектов для каждого микрофона и устройства воспроизведения.

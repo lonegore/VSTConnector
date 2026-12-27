@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VST Connector — бесплатный VST-хост для Windows, Discord и OBS</title>
+  <meta name="description" content="Обработка микрофона и системного звука в реальном времени с VST2 и VST3. Изменяй голос в Discord и OBS, подключай гитару через ASIO. Скачать для Windows 10 и 11.">
+  <link rel="canonical" href="https://lonegore.github.io/VSTConnector/ru/">
+  <link rel="alternate" hreflang="en" href="https://lonegore.github.io/VSTConnector/">
+  <link rel="alternate" hreflang="ru" href="https://lonegore.github.io/VSTConnector/ru/">
+  <link rel="alternate" hreflang="x-default" href="https://lonegore.github.io/VSTConnector/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:title" content="VST Connector — бесплатный VST-хост для Windows">
+  <meta property="og:description" content="Эффекты для микрофона, гитары и системного звука в реальном времени. Попробуй изменить голос прямо в браузере.">
+  <meta property="og:url" content="https://lonegore.github.io/VSTConnector/ru/">
+  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-ru.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../assets/icon.png">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script defer src="../assets/site.js"></script>
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
+     "url":"https://lonegore.github.io/VSTConnector/ru/","operatingSystem":"Windows 10, Windows 11",
+     "applicationCategory":"MultimediaApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
+     "downloadUrl":"https://github.com/lonegore/VSTConnector/releases/latest","inLanguage":["en","ru"]}
+  </script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img src="../assets/icon.png" width="36" height="36" alt="">VST Connector</a>
+      <nav><a href="#features">Возможности</a><a href="#demo" hidden>Демо голоса</a><a href="#start">Быстрый старт</a></nav>
+      <div class="links">
+        <div class="languages"><a href="../" lang="en" hreflang="en" aria-label="English">EN</a> / <span>RU</span></div>
+        <a class="github" href="https://github.com/lonegore/VSTConnector" aria-label="GitHub">
+          <svg aria-hidden="true"><use href="../assets/icons.svg#github"/></svg><span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="hero">
+      <canvas aria-hidden="true"></canvas>
+      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.5.0</span> · Бесплатно · Открытый код</a>
+      <h1>VST <em>Connector</em></h1>
+      <p>VST-хост для Windows. Добавляй эффекты на микрофон, играй на гитаре и меняй голос в Discord и OBS в реальном времени.</p>
+      <div class="actions">
+        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip">
+          <svg aria-hidden="true"><use href="../assets/icons.svg#windows"/></svg>Скачать для Windows
+        </a>
+        <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md"><svg aria-hidden="true"><use href="../assets/icons.svg#book"/></svg>Инструкция</a>
+      </div>
+      <small>Windows 10 / 11 · x64 · ZIP без установки</small>
+    </div>
+    <section class="wrap" id="features" aria-label="Возможности">
+      <div class="modes" role="group" aria-label="Выбери скриншот" hidden>
+        <button aria-pressed="true"><svg aria-hidden="true"><use href="../assets/icons.svg#cable"/></svg>Через кабель</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#mic"/></svg>Без кабеля APO</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#guitar"/></svg>Гитара ASIO</button>
+        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#voice"/></svg>Скорость голоса</button>
+      </div>
+      <div aria-live="polite">
+        <figure>
+          <a href="../screenshots/0.5.0/main-ru.png"><img src="../screenshots/0.5.0/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></a>
+          <figcaption>Собери цепочку из плагинов VST2 и VST3 и передай обработанный голос в Discord или OBS через виртуальный аудиокабель.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="../screenshots/0.5.0/direct-ru.png"><img loading="lazy" src="../screenshots/0.5.0/direct-ru.png" width="1180" height="869" alt="Отдельные эффекты APO для микрофона и наушников"></a>
+          <figcaption>Настрой отдельные эффекты для каждого микрофона и устройства воспроизведения. Режим APO экспериментальный, нужны совместимые драйверы.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="../screenshots/0.5.0/asio-ru.png"><img loading="lazy" src="../screenshots/0.5.0/asio-ru.png" width="1180" height="698" alt="Гитарный вход ASIO, плагины усилителя и прослушивание в наушниках"></a>
+          <figcaption>Подключи гитару через ASIO и играй через виртуальный усилитель. Слушай в наушниках или подмешивай гитару к голосу через APO.</figcaption>
+        </figure>
+        <figure hidden>
+          <a href="../screenshots/0.5.0/voice-ru.png"><img loading="lazy" src="../screenshots/0.5.0/voice-ru.png" width="1180" height="698" alt="Скорость голоса, чувствительность и предел отставания"></a>
+          <figcaption>Замедляй и ускоряй речь без плагинов. Следи за отставанием и при необходимости сбрасывай очередь одним нажатием.</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section class="wrap split" id="demo" hidden>
+      <div>
+        <h2>Попробуй изменить голос</h2>
+        <p>Выбери короткую запись и двигай ползунок во время воспроизведения. При замедлении голос звучит ниже, при ускорении — выше.</p>
+        <p>В этом демо браузер меняет скорость и высоту звука вместе. Файл остаётся на твоём устройстве.</p>
+      </div>
+      <div class="player">
+        <input type="file" accept="audio/*" aria-label="Выбрать аудиофайл с устройства">
+        <audio controls aria-label="Прослушать запись"></audio>
+        <label for="speed">Скорость голоса <output for="speed">1,00×</output></label>
+        <input type="range" id="speed" min="75" max="125" value="100">
+        <button type="button">Сбросить до 1×</button>
+        <p role="alert" hidden>Не удалось воспроизвести файл. Попробуй запись в MP3 или WAV.</p>
+      </div>
+    </section>
+    <section class="wrap split" id="start">
+      <div>
+        <h2>Быстрый старт</h2>
+        <p>Для работы через кабель в Discord или OBS отдельно установи виртуальный аудиокабель и нужные 64-битные VST-плагины.</p>
+        <a class="guide" href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md#без-кабеля-apo-экспериментально">Настроить без кабеля <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a>
+      </div>
+      <ol>
+        <li><strong>Подключи микрофон</strong>Распакуй ZIP и открой <b>VST Connector.exe</b>. На входе выбери микрофон, на выходе — устройство воспроизведения виртуального кабеля.</li>
+        <li><strong>Добавь эффекты</strong>Нажми <b>Сканировать</b>, добавь плагины кнопкой <b>+</b> и нажми <b>Запустить</b>. Для прослушивания используй наушники.</li>
+        <li><strong>Выбери кабель в Discord или OBS</strong>Укажи устройство записи того же кабеля в настройках ввода Discord или добавь его как источник входного аудиопотока в OBS.</li>
+      </ol>
+    </section>
+  </main>
+  <footer class="wrap"><span>VST Connector</span><a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a><a href="https://github.com/lonegore/VSTConnector/issues">Сообщить об ошибке</a><a href="https://github.com/lonegore/VSTConnector/blob/main/LICENSE">AGPL-3.0</a></footer>
+</body>
+</html>
