@@ -2,13 +2,15 @@
 const preview = document.querySelector('.preview');
 const app = preview.querySelector('.vc');
 const dialog = preview.querySelector('dialog');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const ru = document.documentElement.lang === 'ru';
 const t = (en, russian) => ru ? russian : en;
 const number = (value, digits = 1) => value.toFixed(digits).replace('.', t('.', ','));
 const ms = t('ms', 'мс'), seconds = t('s', 'с'), hz = t('Hz', 'Гц');
 const tabs = [t('Virtual cable', 'Через кабель'), t('Cable-free APO', 'Без кабеля APO'), 'ASIO', t('Voice speed', 'Скорость голоса')];
 const inputs = ['Studio USB Microphone', 'Headset Microphone', 'Line In'];
-const outputs = ['Line 1 (Virtual Audio Cable)', 'Studio Headphones', 'USB Speakers'];
+const outputs = ['Line 1 (Virtual Audio Cable)', 'Studio Headphones', 'USB Speakers',
+  'Discord (Virtual Audio Cable)', 'Browser (Virtual Audio Cable)'];
 const profileLabel = t('Profile', 'Профиль');
 const start = t('Start', 'Запустить'), stop = t('Stop', 'Остановить');
 const settings = t('Settings', 'Настройки'), profiles = t('Profiles…', 'Профили…');
@@ -52,7 +54,7 @@ function reset() {
     query: '', expanded: new Set(i === 2 ? [] : ['Northwind'])
   }));
   pages[0].rack = rack();
-  Object.assign(pages[1], { devices: [device(false), device(true, 1)], selected: 0 });
+  Object.assign(pages[1], { devices: [device(false), device(true, 1), device(true, 3), device(true, 4)], selected: 0 });
   pages[2].rack = rack(2);
   pages[2].fields.buffer = 1;
   pages[3].sources = [
@@ -67,7 +69,8 @@ function reset() {
 }
 const active = () => pages[page];
 const currentRack = () => page === 1 ? active().devices[active().selected] : active().rack;
-const chain = () => currentRack().chains[currentRack().profile];
+const chain = (r = currentRack()) => r.chains[r.profile];
+const effectList = () => app.querySelector(page === 1 ? '.device.selected .fx-list' : '.fx-list');
 const voice = () => pages[3].sources[pages[3].fields.source];
 const running = () => page === 3 ? voice().run : active().run;
 const rates = [44100, 48000, 96000];
@@ -102,14 +105,17 @@ function range(id, label, value, min, max, resetValue, lock = false) {
         aria-label="${label || t('Monitor volume', 'Громкость мониторинга')}" aria-valuetext="${readout(id, value)}" ${disabled(lock)}>
     </span><span class="reading">${readout(id, value)}</span></label>`;
 }
-function meter(on = running() && !muted) {
-  return `<div class="meter ${on ? 'live' : ''}"><i></i>${on ? '−12.0' : '−∞'} dBFS</div>`;
+function meter(unit = 'dBFS') {
+  const on = running() && !muted;
+  return `<div class="meter ${on ? 'live' : ''}"><i></i>${on ? '−12.0' : '−∞'} ${unit}</div>`;
 }
 const icons = {
   minimize: 'M3.5 8h9',
   maximize: 'M3.5 3.5h9v9h-9z',
   restore: 'M3 5.5h7.5V13H3zM5.5 5.5V3H13v7.5h-2.5',
   close: 'M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4',
+  fold: 'M6 4l4 4-4 4',
+  devicePower: 'M8 .5v7M11.835 3.13a6.6 6.6 0 1 1-7.67 0',
   settings: 'M2 5h4m4 0h8M2 10h10m4 0h2M2 15h4m4 0h8M6 3h4v4H6zM12 8h4v4h-4zM6 13h4v4H6z',
   mute: 'M2 2l16 16M7 4a3 3 0 0 1 6 1v5M7 7v3a3 3 0 0 0 4 3M4 9a6 6 0 0 0 10 5M16 9v2M10 15v3m-3 0h6',
   listen: 'M3 13v-3a7 7 0 0 1 14 0v3M3 11h3v6H3zM14 11h3v6h-3z',
@@ -169,9 +175,8 @@ function signal() {
     <progress max="${v.speed > 100 ? 2 : v.limit}" value="${v.delay}"></progress></div>`;
 }
 
-function effects() {
-  const r = currentRack();
-  const list = chain();
+function effects(r = currentRack()) {
+  const list = chain(r);
   const count = r.bypass ? 0 : list.filter(fx => fx.on).length;
   return `<div class="chain-head">${t(`Active: ${count} of ${list.length}`, `Активно: ${count} из ${list.length}`)}
     ${check('bypass', t('Bypass all', 'Обойти все'), r.bypass)}</div>
@@ -191,10 +196,12 @@ function pluginList() {
   return Object.entries(catalog).map(([maker, list]) => {
     const matches = list.filter(name => `${maker} ${name} ${format(name)}`.toLowerCase().includes(query));
     if (!matches.length) return '';
-    const open = query || active().expanded.has(maker);
-    return button('maker', `${maker}<span>${matches.length}</span>`, '', `data-maker="${maker}" aria-expanded="${!!open}"`)
-      + (open ? matches.map(name => button('add', `${name}<small>${format(name)}</small><em>+</em>`,
-        `${t('Add', 'Добавить')} ${name}`, `data-plugin="${name}" draggable="true" ${disabled(!currentRack())}`)).join('') : '');
+    const open = !!query || active().expanded.has(maker);
+    return button('maker', `${icon('fold', 16)}${maker}<span>${matches.length}</span>`, '',
+      `data-maker="${maker}" aria-expanded="${open}" aria-disabled="${!!query}"`)
+      + `<div class="fold-body" ${open ? '' : 'inert'}><div>${matches.map(name =>
+        button('add', `${name}<small>${format(name)}</small><em>+</em>`, `${t('Add', 'Добавить')} ${name}`,
+          `data-plugin="${name}" draggable="true" ${disabled(!currentRack())}`)).join('')}</div></div>`;
   }).join('') || `<p>${t('No matching plugins', 'Плагины не найдены')}</p>`;
 }
 function pluginPanel() {
@@ -203,22 +210,55 @@ function pluginPanel() {
     <div class="plugin-list scroll">${pluginList()}</div>`
     + pair(button('folders', icon('folder') + `${folders} (2)`), button('scan', icon('scan') + t('Scan', 'Сканировать')));
 }
-function profileSelect() {
-  return select('profile', profileLabel, Object.keys(presets), currentRack().profile);
+function profileSelect(r = currentRack()) {
+  return select('profile', profileLabel, Object.keys(presets), r.profile);
 }
+const foldLabel = folded => folded ? t('Show effects', 'Показать эффекты') : t('Hide effects', 'Скрыть эффекты');
 function apo() {
   const selected = currentRack();
   return active().devices.map((d, i) => `
     <div class="device ${d === selected ? 'selected' : ''}" data-device="${i}">
       <div class="device-head">
-        ${button('fold', d !== selected || d.folded ? '›' : '⌄', t('Show effects', 'Показать эффекты'), `aria-expanded="${d === selected && !d.folded}"`)}
-        ${button('power', icon('power'), 'APO', pressed(d.enabled))}
-        ${select('endpoint', d.out ? output : input, d.out ? outputs : inputs, d.index)}
-        ${d === selected ? profileSelect() : button('choose', Object.keys(presets)[d.profile], profileLabel)}
-        ${button('delete-device', '×', remove)}
+        ${button('move-device', '', t('Drag device or use Alt + arrows', 'Перетащи устройство или нажми Alt + стрелки'), disabled(active().devices.length < 2))}
+        ${button('fold', icon('fold', 16), foldLabel(d.folded), `aria-expanded="${!d.folded}"`)}
+        ${button('power', icon('devicePower', 16), 'APO', pressed(d.enabled))}
+        <div class="endpoint">${select('endpoint', d.out ? output : input, d.out ? outputs : inputs, d.index)}
+          ${d.enabled ? meter('dB') : ''}</div>
+        ${profileSelect(d)}
+        ${button('delete-device', icon('close', 16), remove)}
       </div>
-      ${d === selected && !d.folded ? `<div class="apo-info">48 000 ${hz} · ${t('Channels', 'Каналы')}: 2 · 480 (${number(10)} ${ms})</div>${effects()}` : ''}
+      <div class="fold-body" ${d.folded ? 'inert' : ''}><div>
+        <div class="apo-info">48 000 ${hz} · ${t('Channels', 'Каналы')}: 2 · 480 (${number(10)} ${ms})</div>${effects(d)}
+      </div></div>
     </div>`).join('') || `<p>${t('Add an input or output above.', 'Добавь вход или выход кнопкой сверху.')}</p>`;
+}
+function selectDevice(target) {
+  const row = target.closest('.device');
+  if (!row || row.classList.contains('selected')) return;
+  app.querySelector('.device.selected')?.classList.remove('selected');
+  row.classList.add('selected');
+  active().selected = +row.dataset.device;
+  app.querySelector('.profiles select').selectedIndex = currentRack().profile;
+}
+app.addEventListener('focusin', event => selectDevice(event.target));
+function toggleDevice(btn) {
+  const d = currentRack(), row = btn.closest('.device');
+  d.folded = !d.folded;
+  row.querySelector('.fold-body').inert = d.folded;
+  btn.setAttribute('aria-expanded', !d.folded);
+  btn.setAttribute('aria-label', btn.title = foldLabel(d.folded));
+  if (!d.folded) revealDevice(row);
+}
+function revealDevice(row) {
+  const list = row.parentElement, start = list.scrollTop, top = row.offsetTop;
+  const time = performance.now();
+  cancelAnimationFrame(list.reveal);
+  function scroll(now) {
+    const remaining = reducedMotion.matches ? 0 : Math.min(1, Math.max(0, 1 - (now - time) / 150));
+    list.scrollTop = top + (start - top) * remaining ** 3;
+    if (remaining && list.isConnected) list.reveal = requestAnimationFrame(scroll);
+  }
+  scroll(time);
 }
 function panel(id) {
   const panels = {
@@ -249,7 +289,6 @@ function status() {
 }
 function render(direction = 0) {
   settlePanels?.();
-  cancelAnimationFrame(slideFrame);
   drag = null;
   const s = active();
   const scrolls = [...app.querySelectorAll('.column, .scroll')].map(el => el.scrollTop);
@@ -347,6 +386,7 @@ preview.addEventListener('change', ({ target }) => {
   const id = target.dataset.field;
   if (!id || target.type === 'range') return;
   const value = target.type === 'checkbox' ? target.checked : target.selectedIndex;
+  selectDevice(target);
   const s = active();
   if (dialog.open && id !== 'profile') {
     preferences[id] = value;
@@ -354,9 +394,7 @@ preview.addEventListener('change', ({ target }) => {
   }
   switch (id) {
     case 'endpoint':
-      s.selected = +target.closest('[data-device]').dataset.device;
       currentRack().index = value;
-      currentRack().folded = false;
       break;
     case 'profile': currentRack().profile = value; dialog.close(); break;
     case 'toggle': chain()[target.closest('[data-fx]').dataset.fx].on = value; break;
@@ -381,25 +419,28 @@ function openEffect(index, edit) {
 function selectRow(row) {
   app.querySelector('.fx.chosen')?.classList.remove('chosen');
   if (!row) return;
+  selectDevice(row);
   row.classList.add('chosen');
   row.querySelector('[data-action=move]').focus({ preventScroll: true });
 }
-function moveEffect(from, to) {
-  const list = app.querySelector('.fx-list');
+function reorder(list, from, to) {
+  const group = list.parentElement.classList.contains('apo');
   const row = list.children[from];
   const rows = [...list.children];
   const before = rows.map(item => item.getBoundingClientRect().top);
   if (from !== to) {
-    const effects = chain();
-    effects.splice(to, 0, ...effects.splice(from, 1));
+    const data = group ? active().devices : chain();
+    data.splice(to, 0, ...data.splice(from, 1));
     list.insertBefore(row, list.children[to + (to > from)] || null);
-    [...list.children].forEach((item, index) => item.dataset.fx = index);
+    [...list.children].forEach((item, index) => item.dataset[group ? 'device' : 'fx'] = index);
   }
   // Keep the exact on-screen positions through the reorder, then settle into the new slots.
-  const height = row.offsetHeight;
   const top = list.getBoundingClientRect().top - list.scrollTop;
-  rows.forEach((item, i) => translate(item, before[i] - top - item.dataset.fx * height));
-  selectRow(row);
+  rows.forEach((item, i) => translate(item, before[i] - top - item.offsetTop));
+  if (group) {
+    active().selected = to;
+    row.querySelector('[data-action=move-device]').focus({ preventScroll: true });
+  } else selectRow(row);
   slide(list);
 }
 // Workspace: try a separate column, every gap in a column and direct swaps.
@@ -564,6 +605,7 @@ preview.addEventListener('click', event => {
   const btn = event.target.closest('[data-action]');
   if (!btn) return;
   const action = btn.dataset.action;
+  selectDevice(btn);
   const s = active();
   const index = +btn.closest('[data-fx]')?.dataset.fx;
   const row = +btn.closest('[data-device]')?.dataset.device;
@@ -608,19 +650,21 @@ preview.addEventListener('click', event => {
     case 'folders': return show(folders, '<p>C:\\VSTPlugins</p><p>C:\\Program Files\\Common Files\\VST3</p>');
     case 'scan': return show(plugins, `<p>${t('Example plugins', 'Примеры плагинов')}: ${names.length} · VST2 / VST3</p>`);
     case 'maker': {
+      if (s.query.trim()) return;
       const maker = btn.dataset.maker;
-      if (s.query.trim()) {
-        s.query = '';
-        s.expanded.clear();
-      } else if (s.expanded.has(maker)) s.expanded.delete(maker);
+      const open = s.expanded.has(maker);
+      if (open) s.expanded.delete(maker);
       else s.expanded.add(maker);
-      break;
+      btn.setAttribute('aria-expanded', !open);
+      btn.nextElementSibling.inert = open;
+      return;
     }
     case 'add': {
       if (page === 1) currentRack().folded = false;
       chain().push(effect(btn.dataset.plugin));
       render();
-      const list = app.querySelector('.fx-list');
+      const list = effectList();
+      if (page === 1) revealDevice(list.closest('.device'));
       list.scrollTop = list.scrollHeight;
       const added = app.querySelector(`[data-plugin="${btn.dataset.plugin}"]`);
       added.querySelector('em').textContent = '✓';
@@ -632,7 +676,7 @@ preview.addEventListener('click', event => {
     case 'up':
     case 'down':
       dialog.close();
-      return moveEffect(index, index + (action === 'up' ? -1 : 1));
+      return reorder(effectList(), index, index + (action === 'up' ? -1 : 1));
     case 'remove': chain().splice(index, 1); dialog.close(); break;
     case 'duplicate': chain().splice(index, 0, { ...chain()[index] }); dialog.close(); break;
     case 'bypass-one': chain()[index].on = !chain()[index].on; dialog.close(); break;
@@ -644,18 +688,15 @@ preview.addEventListener('click', event => {
       if (free < 0) return show(devices, t('All example devices have been added.', 'Все устройства из примера уже добавлены.'));
       s.selected = s.devices.push(device(out, free)) - 1;
       currentRack().folded = false;
-      break;
+      render();
+      return revealDevice(app.querySelector('.device.selected'));
     }
     case 'delete-device':
       s.devices.splice(row, 1);
       if (s.selected >= row) s.selected = Math.max(0, s.selected - 1);
       break;
     case 'power': s.devices[row].enabled = !s.devices[row].enabled; break;
-    case 'fold':
-    case 'choose':
-      s.devices[row].folded = s.selected === row && !s.devices[row].folded;
-      s.selected = row;
-      break;
+    case 'fold': return toggleDevice(btn);
     case 'panel': {
       if (event.detail) return;
       const from = btn.parentElement.dataset.panel;
@@ -686,14 +727,24 @@ preview.addEventListener('keydown', event => {
     return;
   }
   if (event.key === 'Escape' && !dialog.open && app.classList.contains('wide')) app.querySelector('[data-action=expand]').click();
+  if (event.target.dataset.action === 'move-device' && event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+    event.preventDefault();
+    const row = event.target.closest('.device'), from = +row.dataset.device;
+    const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+    if (row.parentElement.children[to]) {
+      reorder(row.parentElement, from, to);
+      revealDevice(row);
+    }
+    return;
+  }
   if (event.target.dataset.action !== 'move') return;
   const row = event.target.closest('.fx');
   const from = +row.dataset.fx;
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     const to = from + (event.key === 'ArrowUp' ? -1 : 1);
     if (to >= 0 && to < chain().length) {
-      if (event.altKey) moveEffect(from, to);
-      const next = app.querySelector(`[data-fx="${to}"]`);
+      if (event.altKey) reorder(effectList(), from, to);
+      const next = effectList().children[to];
       selectRow(next);
       next.scrollIntoView({ block: 'nearest' });
     }
@@ -702,7 +753,7 @@ preview.addEventListener('keydown', event => {
   else if (event.key === 'Delete') {
     chain().splice(from, 1);
     render();
-    selectRow(app.querySelector(`[data-fx="${Math.min(from, chain().length - 1)}"]`));
+    selectRow(effectList().children[Math.min(from, chain().length - 1)]);
   } else return;
   event.preventDefault();
 });
@@ -735,7 +786,7 @@ preview.addEventListener('dblclick', event => {
 
 // Match ChainPanel and RowMotion: follow the grab point, open a gap at the
 // nearest row, and commit the new order only on release.
-let drag, slideFrame;
+let drag;
 function translate(row, distance) {
   row.style.transform = distance ? `translateY(${distance}px)` : '';
   row.shift = distance;
@@ -743,33 +794,43 @@ function translate(row, distance) {
 function positionRow() {
   const { item, list, grab, y } = drag;
   const height = item.offsetHeight;
-  const max = Math.min(list.clientHeight, height * list.children.length) - height;
+  const last = list.lastElementChild;
+  const max = Math.min(list.clientHeight, last.offsetTop + last.offsetHeight) - height;
   drag.pointer = y - list.getBoundingClientRect().top;
   const top = Math.max(0, Math.min(max, drag.pointer - grab)) + list.scrollTop;
-  drag.to = Math.min(list.children.length - 1, Math.round(top / height));
-  translate(item, top - item.dataset.fx * height);
+  // An expanded device and its effects move as one variable-height row.
+  let slot = 0;
+  drag.to = 0;
+  for (const other of list.children) {
+    if (other === item) continue;
+    if (top < slot + other.offsetHeight * .5) break;
+    slot += other.offsetHeight;
+    drag.to++;
+  }
+  translate(item, top - item.offsetTop);
 }
 function slide(list) {
-  cancelAnimationFrame(slideFrame);
+  cancelAnimationFrame(list.slideFrame);
   let last = performance.now();
   const rows = [...list.children];
-  const height = rows[0].offsetHeight;
   function frame(now) {
+    if (!list.isConnected) return;
     const dt = Math.max(0, Math.min(.05, (now - last) / 1000));
     last = now;
     const moving = drag?.list === list && drag.moved;
     if (moving) {
       const edge = Math.min(0, drag.pointer - 32) + Math.max(0, drag.pointer - list.clientHeight + 32);
-      if (edge) list.scrollTop += Math.max(-1, Math.min(1, edge / 32)) * 12 * height * dt;
+      if (edge) list.scrollTop += Math.max(-1, Math.min(1, edge / 32)) * 12 * 43 * dt;
       positionRow();
     }
     let pending = moving;
-    const share = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-dt / .065);
+    const share = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / .065);
+    const height = moving ? drag.item.offsetHeight : 0;
     rows.forEach((row, i) => {
       if (moving && row === drag.item) return;
       let target = 0;
       if (moving) {
-        const from = +drag.item.dataset.fx;
+        const from = drag.from;
         if (i > from && i <= drag.to) target = -height;
         if (i < from && i >= drag.to) target = height;
       }
@@ -781,22 +842,29 @@ function slide(list) {
         pending = true;
       }
     });
-    if (pending) slideFrame = requestAnimationFrame(frame);
+    if (pending) list.slideFrame = requestAnimationFrame(frame);
   }
-  slideFrame = requestAnimationFrame(frame);
+  list.slideFrame = requestAnimationFrame(frame);
 }
 preview.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !event.isPrimary) return;
   settlePanels?.();
+  selectDevice(event.target);
   const panel = event.target.closest('[data-action=panel]');
-  const row = event.target.closest('.fx');
+  const grip = event.target.closest('[data-action=move-device]');
+  const row = grip ? grip.closest('.device') : event.target.closest('.fx');
   if (!row && !event.target.closest('button, input, select, dialog')) selectRow(null);
-  if (!panel && (!row || event.target.closest('input, button:not([data-action=move])'))) return;
-  if (row) selectRow(row);
+  if (!panel && !grip && (!row || event.target.closest('input, button:not([data-action=move])'))) return;
+  if (grip) {
+    cancelAnimationFrame(row.parentElement.reveal);
+    row.parentElement.getAnimations({ subtree: true }).filter(a => a.transitionProperty === 'grid-template-rows').forEach(a => a.finish());
+    grip.focus({ preventScroll: true });
+  } else if (row) selectRow(row);
   if (panel) panel.focus({ preventScroll: true, focusVisible: false });
-  const handle = panel || row;
+  const handle = panel || grip || row;
   drag = { item: panel ? panel.parentElement : row, list: row?.parentElement, id: event.pointerId,
-    grab: event.clientY - handle.getBoundingClientRect().top, x: event.clientX, y: event.clientY };
+    from: +(row?.dataset.device ?? row?.dataset.fx),
+    grab: event.clientY - (row || handle).getBoundingClientRect().top, x: event.clientX, y: event.clientY };
   handle.setPointerCapture(event.pointerId);
 });
 preview.addEventListener('pointermove', event => {
@@ -820,13 +888,12 @@ preview.addEventListener('pointermove', event => {
 function finishDrag(event) {
   if (event.target?.type === 'range') event.target.parentElement.classList.remove('dragging');
   if (!drag || (event.pointerId != null && drag.id !== event.pointerId)) return;
-  const { item, list, panels, moved, to } = drag;
+  const { item, list, panels, moved, to, from } = drag;
   drag = null;
   if (!moved) return;
   if (list) {
     item.classList.remove('lifted');
-    const from = +item.dataset.fx;
-    moveEffect(from, event.type === 'pointerup' ? to : from);
+    reorder(list, from, event.type === 'pointerup' ? to : from);
     return;
   }
   panels.finish(event.type === 'pointerup');
@@ -853,9 +920,10 @@ app.addEventListener('dragend', () => {
   clearInsertion();
 });
 function insertion(event) {
-  if (!plugin || !event.target.closest('.fx-list')) return;
+  const list = event.target.closest('.fx-list');
+  if (!plugin || !list) return;
   event.preventDefault();
-  const rows = [...app.querySelectorAll('.fx')];
+  const rows = [...list.querySelectorAll('.fx')];
   const next = rows.find(row => event.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2);
   if (event.type === 'dragover') {
     clearInsertion();
@@ -864,10 +932,11 @@ function insertion(event) {
     return;
   }
   const index = next ? +next.dataset.fx : rows.length;
+  selectDevice(list);
   chain().splice(index, 0, effect(plugin));
   plugin = null;
   render();
-  selectRow(app.querySelector(`[data-fx="${index}"]`));
+  selectRow(effectList().children[index]);
 }
 app.addEventListener('dragover', insertion);
 app.addEventListener('dragleave', clearInsertion);

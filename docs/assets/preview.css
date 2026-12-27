@@ -175,13 +175,16 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .find { border: var(--edge); background: #101010; padding: 6px 9px; color: var(--quiet) }
 .vc .find input { border: none; padding: 0; background: transparent; min-width: 0; cursor: text; color: #ddd }
 .vc .find input::placeholder { color: var(--quiet) }
+.vc .plugin-list { overflow-anchor: none }
 .vc .plugin-list button {
-  justify-content: flex-start; width: 100%; min-height: 35px; border-bottom: 1px solid #252525; color: #d4d4d4; text-align: left;
+  display: flex; justify-content: flex-start; width: 100%; min-height: 35px; border-bottom: 1px solid #252525; color: #d4d4d4; text-align: left;
 }
 .vc .plugin-list button span, .vc .plugin-list small { margin-left: auto }
-.vc .plugin-list [data-maker]::before { content: "›"; width: 13px; color: var(--quiet); font-size: 17px; text-align: center }
-.vc .plugin-list [aria-expanded=true]::before { transform: rotate(90deg); color: var(--lime) }
-.vc .plugin-list [data-plugin] { padding-left: 19px; cursor: grab }
+.vc .plugin-list [data-maker] { gap: 7px }
+.vc .plugin-list [data-maker][aria-disabled=true] { cursor: default }
+.vc [data-maker] svg { width: 13px; height: 13px; color: var(--quiet) }
+.vc [data-maker][aria-expanded=true] svg { color: var(--lime) }
+.vc .plugin-list [data-plugin] { padding-left: 20px; cursor: grab }
 .vc .plugin-list [data-plugin] em { cursor: pointer }
 .vc .plugin-list em { font-size: 19px; padding-right: 4px }
 .vc .plugin-list [data-plugin]:hover { background: #222618 }
@@ -191,12 +194,42 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .apo-tools [data-action=run] { margin-left: auto }
 .vc .apo { min-height: 446px }
 .vc .mode-1 .catalog { height: 615px }
-.vc .device-head { padding: 5px; border-bottom: 1px solid #252525 }
-.vc .device-head .field { flex: 1; gap: 6px }
-.vc .selected .device-head { box-shadow: inset 2px 0 var(--lime); background: #21241a }
-.vc .device-head button { min-width: 28px }
-.vc .apo-info { color: var(--lime); margin: 13px 0; font-size: 13px }
-.vc .apo .fx-list { max-height: 215px }
+.vc .apo > .scroll { position: relative; overflow-anchor: none; isolation: isolate }
+.vc .device { position: relative; background: var(--surface) }
+.vc .device.lifted { z-index: 1; box-shadow: 0 2px 8px #000b }
+.vc .device-head { min-height: 43px; gap: 0; border-bottom: 1px solid #252525 }
+.vc .device-head .field { flex: 1; gap: 8px }
+.vc .device-head select { min-height: 31px }
+.vc .selected .device-head { box-shadow: inset 2px 0 var(--lime); background: #20231a }
+.vc .device-head button { width: 30px; flex: none; padding: 0 }
+.vc .device-head button[data-action=move-device] {
+  width: 24px; height: 42px; border: 0; background: transparent; cursor: grab; touch-action: none;
+}
+.vc [data-action=move-device]::before {
+  content: ""; width: 8px; height: 16px; background: radial-gradient(circle, #aaa 1px, transparent 1.2px) 0 0 / 4px 4px;
+}
+.vc .lifted [data-action=move-device] { cursor: grabbing }
+.vc [aria-expanded=true] svg { transform: rotate(90deg) }
+.vc .device-head [data-action=power] { margin-left: 8px; color: #888 }
+.vc .endpoint { --label-width: 65px; position: relative; flex: 1.65; min-width: 0; margin-right: 8px }
+.vc .endpoint :is(.field, .meter) {
+  display: grid; grid-template-columns: var(--label-width) minmax(0, 1fr); gap: 0; text-align: center;
+}
+.vc .endpoint:has(.meter) .field { line-height: 16px; align-items: start; color: #d4d4d4 }
+.vc .endpoint .meter {
+  position: absolute; inset: auto 0 0; margin: 0; font-size: 11px; line-height: 15px; pointer-events: none;
+}
+.vc .endpoint .meter i { grid-area: 1 / 2; max-width: none; height: 3px; align-self: end; transform: translateY(5px) }
+.vc .fold-body { display: grid; grid-template-rows: 1fr }
+.vc .fold-body[inert] { grid-template-rows: 0fr }
+.vc .fold-body > div { min-height: 0; overflow: hidden }
+.vc .device .fold-body > div { padding-inline: 16px }
+@media (prefers-reduced-motion: no-preference) {
+  .vc .fold-body { transition: grid-template-rows .15s cubic-bezier(.33,1,.67,1) }
+  .vc [aria-expanded] svg { transition: transform .15s ease-out, color .15s ease-out }
+}
+.vc .apo-info { color: var(--lime); padding: 10px 0; font-size: 13px }
+.vc .apo .fx-list { max-height: 172px; margin-bottom: 6px }
 .vc .apo .chain-foot { display: none }
 .vc .status { padding: 11px 14px; border-top: 1px solid #252525; color: var(--quiet); font-size: 13px; flex-wrap: wrap }
 .vc .status span:first-child { color: #ddd }
@@ -254,8 +287,12 @@ body:has(.vc.wide) { overflow: hidden }
   .vc .asio { gap: 6px }
 }
 @container (max-width: 560px) {
-  .vc .device-head { flex-wrap: wrap }
-  .vc .device-head .field:first-of-type { flex-basis: calc(100% - 84px) }
+  .vc .device-head { flex-wrap: wrap; padding-bottom: 5px; row-gap: 4px }
+  .vc .device-head .endpoint { --label-width: 53px; flex-basis: calc(100% - 100px) }
+  .vc .endpoint .field { font-size: 12px }
+  .vc .endpoint .meter { font-size: 10px }
+  .vc .device-head > .field { margin-left: 10px }
+  .vc .device .fold-body > div { padding-inline: 3px }
   .vc .voice .pair { flex-wrap: wrap }
   .vc .voice .pair > * { flex: 1 1 125px }
   .vc .voice .pair button { flex-basis: 110px }
@@ -266,5 +303,4 @@ body:has(.vc.wide) { overflow: hidden }
   .vc .fx button[data-action=editor] { padding-inline: 5px }
   .vc .catalog .pair button { padding-inline: 2px; gap: 3px; font-size: 13px }
   .vc .audio .pair button, .vc .asio .pair button { padding-inline: 2px }
-  .vc .plugin-list [data-plugin] { padding-left: 10px }
 }
