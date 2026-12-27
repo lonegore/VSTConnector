@@ -2,8 +2,8 @@
 
 <h2 align="center">Real-time effects for your microphone, guitar and headphones</h2>
 
-<p align="center">VST Connector is a free Windows app for processing audio with <strong>VST2 and VST3</strong> plugins.</p>
-<p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
+<p align="center">VST Connector is a free <strong>VST host for Windows 10 and 11</strong>. Use VST2 and VST3 plugins to process your microphone or system audio.</p>
+<p align="center">Reduce background noise with a plugin or use the built-in voice changer to adjust your speed and pitch together in <strong>Discord or OBS</strong>.</p>
 
 <p align="center">
   <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
@@ -11,11 +11,10 @@
 
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
 
-Use **Virtual cable** to send your processed microphone to other apps and monitor it at a separate
-volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
-directly to individual microphones and playback devices. [**ASIO**](#guitar-through-asio)
-lets you play guitar through your interface and share the processed sound with your voice.
-[**Voice speed**](#voice-speed) changes the speed and pitch of your voice together, from 0.75× to 1.25×.
+- **Virtual cable:** Send your voice through a virtual audio cable to Discord or OBS. Set the headphone monitoring volume separately.
+- [**Cable-free APO**](#cable-free-apo-experimental): On compatible systems, give each microphone and playback device its own chain of effects.
+- [**ASIO guitar input**](#guitar-through-asio): Play through a virtual amp and mix the guitar with your voice.
+- [**Voice speed**](#voice-speed): Slow down or speed up speech from 0.75× to 1.25×. Slower speech sounds lower, and faster speech sounds higher.
 
 ![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.5.0/main-en.png)
 
