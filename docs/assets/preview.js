@@ -106,6 +106,10 @@ function meter(on = running() && !muted) {
   return `<div class="meter ${on ? 'live' : ''}"><i></i>${on ? '−12.0' : '−∞'} dBFS</div>`;
 }
 const icons = {
+  minimize: 'M3.5 8h9',
+  maximize: 'M3.5 3.5h9v9h-9z',
+  restore: 'M3 5.5h7.5V13H3zM5.5 5.5V3H13v7.5h-2.5',
+  close: 'M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4',
   settings: 'M2 5h4m4 0h8M2 10h10m4 0h2M2 15h4m4 0h8M6 3h4v4H6zM12 8h4v4h-4zM6 13h4v4H6z',
   mute: 'M2 2l16 16M7 4a3 3 0 0 1 6 1v5M7 7v3a3 3 0 0 0 4 3M4 9a6 6 0 0 0 10 5M16 9v2M10 15v3m-3 0h6',
   listen: 'M3 13v-3a7 7 0 0 1 14 0v3M3 11h3v6H3zM14 11h3v6h-3z',
@@ -114,7 +118,7 @@ const icons = {
   scan: 'M3 8a7 7 0 0 1 13-2l1-3m0 0v5h-5M17 12a7 7 0 0 1-13 2l-1 3m0 0v-5h5',
   search: 'M11 11l6 6M13 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0'
 };
-const icon = id => `<svg aria-hidden="true" viewBox="0 0 20 20"><path d="${icons[id]}"/></svg>`;
+const icon = (id, size = 20) => `<svg aria-hidden="true" viewBox="0 0 ${size} ${size}"><path d="${icons[id]}"/></svg>`;
 const mute = () => button('mute', icon('mute') + (muted ? t('Unmute', 'Включить звук') : t('Mute', 'Заглушить')), '', pressed(muted));
 const run = () => button('run', running() ? stop : start);
 const pair = (a, b) => `<div class="pair">${a}${b}</div>`;
@@ -256,14 +260,18 @@ function render(direction = 0) {
   const captions = document.querySelectorAll('.captions figure');
   captions.forEach((fig, i) => fig.hidden = i !== page);
   const language = ru ? '../#features' : 'ru/#features';
+  const collapsed = app.classList.contains('collapsed'), wide = app.classList.contains('wide');
+  const restore = t('Restore', 'Восстановить');
   app.innerHTML = `
     <div class="titlebar">
       <b>VST Connector</b><span class="state ${running() && !muted ? 'on' : ''}">${state}</span>
       ${currentRack() ? `<div class="profiles">${profileSelect()}${button('profiles', profiles)}</div>` : ''}
       ${button('settings', icon('settings') + settings)}
-      <div class="window-buttons">${app.classList.contains('collapsed')
-        ? button('collapse', '＋', t('Restore', 'Восстановить')) : button('collapse', '−', t('Minimize', 'Свернуть'))}
-      ${button('expand', '□', t('Expand or restore', 'Развернуть или восстановить'))}${button('close', '×', close)}</div>
+      <div class="window-buttons">
+        ${button('collapse', icon(collapsed ? 'restore' : 'minimize', 16), collapsed ? restore : t('Minimize', 'Свернуть'))}
+        ${button('expand', icon(wide ? 'restore' : 'maximize', 16), wide ? restore : t('Maximize', 'Развернуть'))}
+        ${button('close', icon('close', 16), close)}
+      </div>
     </div>
     <div class="tabs">${tabs.map((name, i) => button('tab', name, '', `data-tab="${i}" ${pressed(page === i)}`)).join('')}</div>
     <div class="workspace mode-${page}">
@@ -677,7 +685,7 @@ preview.addEventListener('keydown', event => {
     event.preventDefault();
     return;
   }
-  if (event.key === 'Escape' && !dialog.open) app.classList.remove('wide');
+  if (event.key === 'Escape' && !dialog.open && app.classList.contains('wide')) app.querySelector('[data-action=expand]').click();
   if (event.target.dataset.action !== 'move') return;
   const row = event.target.closest('.fx');
   const from = +row.dataset.fx;

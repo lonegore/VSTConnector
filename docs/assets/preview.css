@@ -48,13 +48,15 @@ body:has(.vc.wide) { overflow: hidden }
 .preview .check { cursor: pointer; min-height: 26px; justify-content: flex-start }
 .vc .profiles .field, .vc .device-head .field { display: flex; align-items: center; gap: 10px }
 .vc .profiles select { width: 170px }
-.vc .window-buttons { gap: 1px }
+.vc .window-buttons { flex: none; gap: 0; margin-left: 3px }
 .vc :is(.window-buttons, .tabs, .plugin-list) button,
 .vc button:is([data-action=menu], [data-action=move], [data-action=fold], [data-action=delete-device], [data-action=panel]) {
   background: transparent; padding: 0; border: 0; color: var(--quiet);
 }
-.vc .window-buttons button { width: 36px; font-size: 18px }
-.vc .window-buttons button:last-child:hover { background: #b42c32 }
+.vc .window-buttons button { width: 41px; height: 31px }
+.vc .window-buttons svg { stroke-width: 1.25 }
+.preview .vc .window-buttons button:enabled:hover { filter: none; background: #272727 }
+.preview .vc .window-buttons button:last-child:hover { background: #a83232 }
 .vc .tabs { gap: 0; border-block: 1px solid #242424; padding-inline: 16px }
 .vc .tabs button { padding: 4px 18px; min-width: 80px; position: relative }
 .vc .tabs button[aria-pressed=true] { font-weight: 800 }
