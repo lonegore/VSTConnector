@@ -29,7 +29,7 @@ body:has(.vc.wide) { overflow: hidden }
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='5'%3E%3Cpath fill='%23acacac' d='M0 0h9L4.5 5z'/%3E%3C/svg%3E") right 8px center no-repeat, linear-gradient(#232323, #191919);
 }
 .preview option { background: #222; color: #eee }
-.preview :is(.vc, dialog) button:enabled:hover, .preview select:enabled:hover { background-color: #272727; filter: brightness(1.23); color: #fff }
+.preview :is(.vc, dialog) button:enabled:hover:not([data-action=panel]), .preview select:enabled:hover { background-color: #272727; filter: brightness(1.23); color: #fff }
 .preview :is(.vc, dialog) button[aria-pressed=true], .vc .state.on { color: var(--lime) }
 .preview :is(.vc, dialog) :disabled { opacity: .48; cursor: default }
 .preview :focus-visible { outline-width: 1px; outline-offset: -1px }
@@ -62,26 +62,36 @@ body:has(.vc.wide) { overflow: hidden }
   content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--lime); transform: scaleX(0);
 }
 .vc .tabs button[aria-pressed=true]::after { transform: scaleX(1) }
-.vc .workspace {
-  display: grid; grid-template-columns: 26fr 44fr 27fr; gap: 16px; align-items: start;
-  padding: 22px 16px 16px; min-height: 555px;
+.vc .workspace { position: relative; padding: 12px 16px 16px; --height: 527px }
+.vc .mode-1 { --height: 625px }
+.vc .board { position: relative; display: flex; gap: 16px; overflow: clip }
+.vc .column { display: flex; flex-direction: column; gap: 24px; min-width: 0; padding-top: 10px }
+@container (min-width: 921px) {
+  .vc .board { height: var(--height); padding-right: 12px }
+  .vc.wide .board { height: max(var(--height), 100dvh - 174px) }
+  .vc.wide .mode-1 .board { height: max(var(--height), 100dvh - 221px) }
+  .vc .column { flex: var(--size); overflow: hidden auto; scrollbar-color: #464646 transparent; scrollbar-width: thin }
+  .vc .column > .panel { flex: none }
+  .vc .column > :is(.chain, .catalog, .apo) { flex: 1 0 230px; min-height: 0 }
+  .vc .column > .apo { flex-basis: 250px }
+  .vc .apo > .scroll { flex: 1; min-height: 0 }
 }
-.vc .mode-1 { grid-template-columns: 73fr 27fr }
-.vc .mode-2 { grid-template-columns: 28fr 43fr 27fr }
-.vc .mode-3 { grid-template-columns: 67fr 33fr }
-.vc.wide .workspace { min-height: calc(100dvh - 146px) }
-.vc .column { display: grid; gap: 24px; min-width: 0; grid-template-columns: minmax(0, 1fr) }
 .vc .panel {
   min-width: 0; padding: 20px 15px 14px; position: relative; border: var(--edge); background: var(--surface);
   display: flex; flex-direction: column; gap: 10px; container-type: inline-size;
 }
 .vc button[data-action=panel] {
-  position: absolute; left: 10px; top: -12px; min-height: 22px; padding: 0 6px;
-  background: linear-gradient(transparent 46%, var(--surface) 46%); color: #d4d4d4; font-weight: 900; cursor: grab; touch-action: none;
+  position: absolute; left: 0; top: -11px; height: 20px; min-height: 0; width: 100%; justify-content: flex-start;
+  padding-left: 10px; color: #d4d4d4; font-weight: 900; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent;
 }
-.vc button[data-action=panel]:hover { color: var(--lime); filter: none }
-.vc .moving-item { opacity: .55 }
-.vc .drop { box-shadow: inset 0 0 0 1px var(--lime); background: #222718 }
+.vc [data-action=panel] span { padding-inline: 6px; background: linear-gradient(transparent 49%, var(--surface) 49%) }
+.vc .board.probe { position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none }
+.vc .arranging .column { display: contents }
+.vc .board.arranging .panel { position: absolute; left: 0; top: 0; min-height: 0 }
+.vc .board:has(.panel.lifted), .vc .arranging .lifted [data-action=panel] { cursor: grabbing }
+.vc .board .panel.lifted { border-color: #a9cb38; z-index: 2 }
+.vc .slot { position: absolute; inset: 0 auto auto 0; background: #a9cb380f; border: 1px solid #a9cb3880; pointer-events: none }
+.vc .layout-menu { position: fixed; margin: 0; padding: 4px; background: #191919; border: var(--edge); color: #ddd; box-shadow: 0 4px 16px #0008 }
 .preview .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; color: var(--quiet); text-align: left }
 .preview .pair { align-items: stretch }
 .preview .pair > * { flex: 1; min-width: 0 }
@@ -172,7 +182,7 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .plugin-list em { font-size: 19px; padding-right: 4px }
 .vc .plugin-list [data-plugin]:hover { background: #222618 }
 .vc .scroll p { color: var(--quiet); padding-top: 16px }
-.vc .apo-tools { grid-column: 1 / -1; flex-wrap: wrap; margin-bottom: 6px }
+.vc .apo-tools { flex-wrap: wrap; margin: 10px 0 12px }
 .vc .apo-tools button { min-width: 135px }
 .vc .apo-tools [data-action=run] { margin-left: auto }
 .vc .apo { min-height: 446px }
@@ -200,25 +210,26 @@ body:has(.vc.wide) { overflow: hidden }
 .preview .dialog-foot button { min-width: 100px }
 
 @container (max-width: 1030px) {
-  .vc .workspace { gap: 12px; padding-inline: 10px }
+  .vc .workspace { padding-inline: 10px }
   .vc .panel { padding-inline: 10px }
   .vc .titlebar { gap: 7px; padding-left: 8px }
   .vc .titlebar b { margin-right: 0 }
   .vc .profiles select { width: 132px }
 }
 @container (max-width: 920px) {
-  .vc .workspace:not(.mode-3) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); row-gap: 22px }
-  .vc .workspace.mode-1 { grid-template-columns: minmax(0, 1fr) }
-  .vc .workspace:not(.mode-3) .column:last-child { grid-column: 1 / -1 }
+  .vc .board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 14px 12px; align-items: start }
+  .vc .mode-1 .board, .vc .column:only-child { grid-template-columns: minmax(0, 1fr) }
+  .vc .column:nth-child(3), .vc .column:only-child { grid-column: 1 / -1 }
   .vc .workspace .catalog { height: 360px }
   .vc .titlebar { flex-wrap: wrap }
   .vc .profiles { order: 2; width: 100%; padding-right: 4px }
   .vc .profiles .field { flex: 1 }
   .vc .profiles select { width: 100% }
-  .vc .mode-3 { grid-template-columns: 1.4fr 1fr }
+  .vc .mode-3 .board { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) }
 }
 @container (max-width: 635px) {
-  .vc .workspace, .vc .workspace:not(.mode-3) { grid-template-columns: minmax(0, 1fr); row-gap: 24px; min-height: 0; padding-inline: 6px }
+  .vc .workspace { padding-inline: 6px }
+  .vc .workspace .board { grid-template-columns: minmax(0, 1fr) }
   .vc .titlebar { padding: 8px 5px }
   .vc .titlebar b { font-size: 15px; margin-right: auto }
   .vc .titlebar .state { order: 1; font-size: 13px; width: 100% }

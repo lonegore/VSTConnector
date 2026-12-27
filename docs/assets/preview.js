@@ -225,8 +225,15 @@ function panel(id) {
   };
   const [title, content] = panels[id];
   return `<div class="panel ${id}" data-panel="${id}">
-    ${button('panel', title, t('Move panel', 'Переместить панель') + `: ${title}`)}
-    ${content()}</div>`;
+    ${button('panel', `<span>${title}</span>`, '', `aria-label="${t('Move panel', 'Переместить панель')}: ${title}"`)}
+    ${id === 'apo' ? `<div class="scroll">${content()}</div>` : content()}</div>`;
+}
+function columnsHTML(columns, draw) {
+  const widths = { audio: 296, monitor: page === 3 ? 366 : 296, catalog: 306, asio: 316, signal: 366 };
+  return columns.map(col => {
+    const size = col.every(id => widths[id]) ? `0 0 ${Math.max(...col.map(id => widths[id]))}px` : '1 1 0';
+    return `<div class="column" style="--size:${size}">${col.map(draw).join('')}</div>`;
+  }).join('');
 }
 function status() {
   const fields = active().fields;
@@ -237,10 +244,11 @@ function status() {
     `${t('Plugin latency', 'Задержка плагинов')}: ${number(0)} ${ms}`];
 }
 function render(direction = 0) {
+  settlePanels?.();
   cancelAnimationFrame(slideFrame);
   drag = null;
   const s = active();
-  const scrolls = [...app.querySelectorAll('.scroll')].map(el => el.scrollTop);
+  const scrolls = [...app.querySelectorAll('.column, .scroll')].map(el => el.scrollTop);
   const focus = document.activeElement;
   const focusIndex = [...app.querySelectorAll('button,select,input')].indexOf(focus);
   const state = !running() ? t('Stopped', 'Остановлен') : muted ? t('Muted', 'Заглушено')
@@ -261,14 +269,14 @@ function render(direction = 0) {
     <div class="workspace mode-${page}">
       ${page === 1 ? `<div class="apo-tools">${button('add-input', t('＋ Add input', '＋ Добавить вход'))}
         ${button('add-output', t('＋ Add output', '＋ Добавить выход'))}${run()}${mute()}</div>` : ''}
-      ${s.columns.map(col => `<div class="column">${col.map(panel).join('')}</div>`).join('')}
+      <div class="board">${columnsHTML(s.columns, panel)}</div>
     </div>
     <div class="status">${[...status(), `${t('Dropouts', 'Пропуски')}: 0`].map(text => `<span>${text}</span>`).join('')}
       <a href="${language}">${ru ? 'RU / EN' : 'EN / RU'}</a></div>`;
   const search = app.querySelector('[type=search]');
   if (search) search.value = s.query;
   if (!direction) {
-    app.querySelectorAll('.scroll').forEach((el, i) => el.scrollTop = scrolls[i] || 0);
+    app.querySelectorAll('.column, .scroll').forEach((el, i) => el.scrollTop = scrolls[i] || 0);
     if (focusIndex >= 0) {
       const next = app.querySelectorAll('button,select,input')[focusIndex];
       if (next?.dataset.action === focus.dataset.action && next?.dataset.field === focus.dataset.field)
@@ -386,16 +394,152 @@ function moveEffect(from, to) {
   selectRow(row);
   slide(list);
 }
-function swapPanels(from, to) {
-  if (!to || from === to) return;
-  for (const column of active().columns) {
-    for (let i = 0; i < column.length; ++i) {
-      if (column[i] === from) column[i] = to;
-      else if (column[i] === to) column[i] = from;
+// Workspace: try a separate column, every gap in a column and direct swaps.
+function* placements(columns, id, compact) {
+  const rest = columns.map(col => col.filter(name => name !== id)).filter(col => col.length);
+  if (compact) {
+    // Keep the responsive grid's row breaks on small screens.
+    const order = rest.flat();
+    for (let i = 0; i <= order.length; ++i) {
+      const next = order.toSpliced(i, 0, id);
+      yield columns.map(col => next.splice(0, col.length));
     }
+  } else {
+    if (rest.length < layouts[page].length)
+      for (let i = 0; i <= rest.length; ++i) yield rest.toSpliced(i, 0, [id]);
+    for (const col of rest)
+      for (let i = 0; i <= col.length; ++i)
+        yield rest.map(c => c === col ? c.toSpliced(i, 0, id) : c);
   }
-  render();
-  app.querySelector(`[data-panel="${from}"] button`).focus({ preventScroll: true });
+  for (const other of columns.flat())
+    if (other !== id) yield columns.map(col => col.map(name => name === id ? other : name === other ? id : name));
+}
+
+function panelRects(board) {
+  const origin = board.getBoundingClientRect();
+  return Object.fromEntries([...board.querySelectorAll('[data-panel]')].map(panel => {
+    const { left, top, width, height } = panel.getBoundingClientRect();
+    return [panel.dataset.panel, { x: left - origin.left, y: top - origin.top, width, height }];
+  }));
+}
+function place(panel, rect) {
+  panel.style.transform = `translate(${rect.x}px, ${rect.y}px)`;
+  panel.style.width = `${rect.width}px`;
+  panel.style.height = `${rect.height}px`;
+}
+
+let settlePanels;
+function startPanels({ item, x, y }) {
+  const board = item.closest('.board');
+  const id = item.dataset.panel;
+  const compact = getComputedStyle(board).display === 'grid';
+  const bounds = board.getBoundingClientRect();
+  const panels = [...board.querySelectorAll('[data-panel]')];
+  const before = active().columns;
+  const shown = panelRects(board);
+  const moving = shown[id];
+  const grabX = x - bounds.left - moving.x, grabY = y - bounds.top - moving.y;
+  const cache = new Map();
+  // Measure each possible arrangement once, using the same flex/grid rules as the live view.
+  function layout(columns, element) {
+    const key = JSON.stringify(columns);
+    if (cache.has(key)) return cache.get(key);
+    const probe = element || document.createElement('div');
+    if (!element) {
+      probe.className = 'board probe';
+      probe.style.width = `${bounds.width}px`;
+      probe.innerHTML = columnsHTML(columns, name =>
+        `<div class="panel ${name}" data-panel="${name}" style="height:${shown[name].height}px"></div>`);
+      board.after(probe);
+    }
+    const slots = panelRects(probe);
+    const neighbours = columns.find(col => col.includes(id));
+    const growing = neighbours.filter(name => ['catalog', 'chain', 'apo'].includes(name));
+    const overflow = Math.max(...[...probe.children].map(c => c.scrollHeight - c.clientHeight));
+    const penalty = compact ? 0 : (neighbours.length > 1 ? 12 : 0) + (growing.length > 1 ? 100 : 0) + Math.min(150, overflow);
+    const result = { columns, slots, penalty, height: probe.getBoundingClientRect().height };
+    if (!element) probe.remove();
+    cache.set(key, result);
+    return result;
+  }
+  const original = layout(before, board);
+  let target = original;
+  board.style.height = `${bounds.height}px`;
+  board.classList.add('arranging');
+  const slot = document.createElement('div');
+  slot.className = 'slot';
+  board.prepend(slot);
+  for (const panel of panels) place(panel, shown[panel.dataset.panel]);
+  item.classList.add('lifted');
+  function distance(candidate) {
+    const dest = candidate.slots[id];
+    return Math.hypot(moving.x - dest.x + (moving.width - dest.width) / 2,
+                      moving.y - dest.y + (moving.height - dest.height) / 2) + candidate.penalty;
+  }
+  function move(event) {
+    const rect = board.getBoundingClientRect();
+    moving.x = Math.min(rect.width, Math.max(0, event.clientX - rect.left)) - grabX;
+    moving.y = Math.min(rect.height, Math.max(0, event.clientY - rect.top)) - grabY;
+    place(item, moving);
+    let best = distance(target) - 8;
+    for (const columns of placements(target.columns, id, compact)) {
+      const candidate = layout(columns);
+      const score = distance(candidate);
+      if (score < best) {
+        best = score;
+        target = candidate;
+      }
+    }
+    board.style.height = `${target.height}px`;
+    place(slot, target.slots[id]);
+  }
+  let last = performance.now(), frameId, released = false;
+  function settle() {
+    cancelAnimationFrame(frameId);
+    settlePanels = null;
+    board.classList.remove('arranging');
+    board.style.height = '';
+    slot.remove();
+    for (const panel of panels) panel.removeAttribute('style');
+    if (target === original) return;
+    const focus = document.activeElement;
+    const next = document.createElement('div');
+    next.innerHTML = columnsHTML(target.columns, () => '');
+    target.columns.forEach((col, i) => {
+      for (const name of col) next.children[i].append(panels.find(p => p.dataset.panel === name));
+    });
+    board.replaceChildren(...next.children);
+    if (board.contains(focus)) focus.focus({ preventScroll: true });
+  }
+  function frame(now) {
+    if (!board.isConnected) return;
+    const dt = Math.max(0, Math.min(.05, (now - last) / 1000));
+    last = now;
+    const share = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 1 - Math.exp(-dt / .08);
+    let pending = false;
+    for (const panel of panels) {
+      if (panel === item && !released) continue;
+      const rect = shown[panel.dataset.panel], dest = target.slots[panel.dataset.panel];
+      for (const key of ['x', 'y', 'width', 'height']) {
+        const diff = dest[key] - rect[key];
+        rect[key] = Math.abs(diff) < .5 || share === 1 ? dest[key] : rect[key] + diff * share;
+        if (rect[key] !== dest[key]) pending = true;
+      }
+      place(panel, rect);
+    }
+    if (released && !pending) settle();
+    else frameId = requestAnimationFrame(frame);
+  }
+  frameId = requestAnimationFrame(frame);
+  function finish(commit) {
+    if (!commit) target = original;
+    active().columns = target.columns;
+    slot.remove();
+    item.classList.remove('lifted');
+    released = true;
+    settlePanels = settle;
+  }
+  return { move, finish };
 }
 preview.addEventListener('click', event => {
   const btn = event.target.closest('[data-action]');
@@ -494,13 +638,23 @@ preview.addEventListener('click', event => {
       s.selected = row;
       break;
     case 'panel': {
+      if (event.detail) return;
       const from = btn.parentElement.dataset.panel;
       dialog.dataset.panel = from;
       return show(t('Swap panels', 'Поменять панели местами'), `<div class="options">${
         [...app.querySelectorAll('[data-action=panel]')].filter(el => el !== btn)
           .map(el => button('swap', el.textContent, '', `data-to="${el.parentElement.dataset.panel}"`)).join('')}</div>`);
     }
-    case 'swap': dialog.close(); return swapPanels(dialog.dataset.panel, btn.dataset.to);
+    case 'swap': {
+      dialog.close();
+      const from = dialog.dataset.panel, to = btn.dataset.to;
+      s.columns = s.columns.map(col => col.map(name => name === from ? to : name === to ? from : name));
+      render();
+      return app.querySelector(`[data-panel="${from}"] button`).focus({ preventScroll: true });
+    }
+    case 'restore-layout':
+      s.columns = layouts[page];
+      return render();
     case 'move': return selectRow(btn.closest('.fx'));
     default: return;
   }
@@ -534,6 +688,21 @@ preview.addEventListener('keydown', event => {
   event.preventDefault();
 });
 preview.addEventListener('contextmenu', event => {
+  if (event.target.closest('[data-action=panel]')) {
+    event.preventDefault();
+    if (drag?.moved) return;
+    const menu = document.createElement('div');
+    menu.className = 'layout-menu';
+    menu.popover = 'auto';
+    menu.innerHTML = button('restore-layout', t('Restore the standard panel layout', 'Вернуть исходное расположение панелей'));
+    menu.firstChild.disabled = JSON.stringify(active().columns) === JSON.stringify(layouts[page]);
+    menu.addEventListener('toggle', () => { if (!menu.matches(':popover-open')) menu.remove(); });
+    app.append(menu);
+    menu.showPopover();
+    menu.style.left = `${Math.min(event.clientX, innerWidth - menu.offsetWidth)}px`;
+    menu.style.top = `${Math.min(event.clientY, innerHeight - menu.offsetHeight)}px`;
+    return;
+  }
   const row = event.target.closest('.fx');
   if (!row) return;
   event.preventDefault();
@@ -599,11 +768,13 @@ function slide(list) {
 }
 preview.addEventListener('pointerdown', event => {
   if (event.button !== 0 || !event.isPrimary) return;
+  settlePanels?.();
   const panel = event.target.closest('[data-action=panel]');
   const row = event.target.closest('.fx');
   if (!row && !event.target.closest('button, input, select, dialog')) selectRow(null);
   if (!panel && (!row || event.target.closest('input, button:not([data-action=move])'))) return;
   if (row) selectRow(row);
+  if (panel) panel.focus({ preventScroll: true });
   const handle = panel || row;
   drag = { item: panel ? panel.parentElement : row, list: row?.parentElement, id: event.pointerId,
     grab: event.clientY - handle.getBoundingClientRect().top, x: event.clientX, y: event.clientY };
@@ -612,7 +783,7 @@ preview.addEventListener('pointerdown', event => {
 preview.addEventListener('pointermove', event => {
   if (event.target.type === 'range' && event.buttons === 1) event.target.parentElement.classList.add('dragging');
   if (!drag || drag.id !== event.pointerId) return;
-  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 4) return;
+  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= (drag.list ? 4 : 5)) return;
   if (drag.list) {
     drag.y = event.clientY;
     positionRow();
@@ -623,16 +794,14 @@ preview.addEventListener('pointermove', event => {
     }
     return;
   }
+  if (!drag.moved) drag.panels = startPanels(drag);
   drag.moved = true;
-  drag.item.classList.add('moving-item');
-  drag.over?.classList.remove('drop');
-  drag.over = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-panel]');
-  if (drag.over !== drag.item) drag.over?.classList.add('drop');
+  drag.panels.move(event);
 });
 function finishDrag(event) {
   if (event.target?.type === 'range') event.target.parentElement.classList.remove('dragging');
   if (!drag || (event.pointerId != null && drag.id !== event.pointerId)) return;
-  const { item, list, over, moved, to } = drag;
+  const { item, list, panels, moved, to } = drag;
   drag = null;
   if (!moved) return;
   if (list) {
@@ -641,15 +810,7 @@ function finishDrag(event) {
     moveEffect(from, event.type === 'pointerup' ? to : from);
     return;
   }
-  item.classList.remove('moving-item');
-  over?.classList.remove('drop');
-  if (event.type !== 'pointerup') return;
-  const handle = item.querySelector('[data-action=panel]');
-  const suppress = e => e.stopPropagation();
-  handle.addEventListener('click', suppress, { once: true });
-  setTimeout(() => handle.removeEventListener('click', suppress), 0);
-  if (!over || over === item) return;
-  swapPanels(item.dataset.panel, over.dataset.panel);
+  panels.finish(event.type === 'pointerup');
 }
 preview.addEventListener('pointerup', finishDrag);
 preview.addEventListener('pointercancel', finishDrag);
