@@ -29,17 +29,23 @@ const catalog = {
   Zenith: ['Compressor', 'Bass EQ', 'Doubler', 'Spring']
 };
 const names = Object.values(catalog).flat();
+const outputEffects = ['Tone EQ', 'Bus Comp', 'Stereo Width', 'Studio Limiter'];
 const presets = {
   'Voice chat': names.slice(0, 9),
-  Music: ['Tone EQ', 'Bus Comp', 'Stereo Width', 'Studio Limiter'],
+  Music: outputEffects,
   Guitar: ['Noise Gate', 'Overdrive', 'Guitar Amp', 'Cabinet', 'Stereo Delay', 'Room Reverb'],
+  Discord: outputEffects,
+  Browser: outputEffects,
   [t('No profile', 'Без профиля')]: []
 };
 const effect = name => ({ name, on: name !== 'Tape Colour', mix: 100, gain: 0 });
-const rack = (profile = 0) => ({
-  profile, chains: Object.values(presets).map(list => list.map(effect)), bypass: false
+const rack = (profile = 'Voice chat') => ({
+  profile: Object.keys(presets).indexOf(profile), chains: Object.values(presets).map(list => list.map(effect)), bypass: false
 });
-const device = (out, index = 0) => ({ ...rack(+out), out, index, enabled: !out, folded: out });
+const device = (out, index = 0) => {
+  const profile = out ? ({ 3: 'Discord', 4: 'Browser' }[index] ?? 'Music') : 'Voice chat';
+  return { ...rack(profile), out, index, enabled: !out, folded: out };
+};
 const layouts = [
   [['audio', 'monitor'], ['chain'], ['catalog']],
   [['apo', 'monitor'], ['catalog']],
@@ -55,7 +61,7 @@ function reset() {
   }));
   pages[0].rack = rack();
   Object.assign(pages[1], { devices: [device(false), device(true, 1), device(true, 3), device(true, 4)], selected: 0 });
-  pages[2].rack = rack(2);
+  pages[2].rack = rack('Guitar');
   pages[2].fields.buffer = 1;
   pages[3].sources = [
     { speed: 80, limit: 2, sensitivity: 0, run: true, delay: .39 },
