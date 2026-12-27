@@ -199,11 +199,12 @@ if ('preservesPitch' in audio) {
     audio.currentTime = seek.valueAsNumber;
     updateTime();
   });
-  volume.addEventListener('input', () => {
+  function applyVolume() {
     audio.volume = volume.valueAsNumber / 100;
     paintSlider(volume);
-  });
-  paintSlider(volume);
+  }
+  volume.addEventListener('input', applyVolume);
+  applyVolume();
   speed.addEventListener('input', applySpeed);
   document.querySelectorAll('.slider input').forEach(input => {
     input.addEventListener('pointermove', event => {
