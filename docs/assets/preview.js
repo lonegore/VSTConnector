@@ -228,12 +228,12 @@ function panel(id) {
     ${button('panel', `<span>${title}</span>`, '', `aria-label="${t('Move panel', 'Переместить панель')}: ${title}"`)}
     ${id === 'apo' ? `<div class="scroll">${content()}</div>` : content()}</div>`;
 }
-function columnsHTML(columns, draw) {
+function columnSize(col) {
   const widths = { audio: 296, monitor: page === 3 ? 366 : 296, catalog: 306, asio: 316, signal: 366 };
-  return columns.map(col => {
-    const size = col.every(id => widths[id]) ? `0 0 ${Math.max(...col.map(id => widths[id]))}px` : '1 1 0';
-    return `<div class="column" style="--size:${size}">${col.map(draw).join('')}</div>`;
-  }).join('');
+  return col.every(id => widths[id]) ? `0 0 ${Math.max(...col.map(id => widths[id]))}px` : '1 1 0';
+}
+function columnsHTML(columns, draw) {
+  return columns.map(col => `<div class="column" style="--size:${columnSize(col)}">${col.map(draw).join('')}</div>`).join('');
 }
 function status() {
   const fields = active().fields;
@@ -435,6 +435,7 @@ function startPanels({ item, x, y }) {
   const compact = getComputedStyle(board).display === 'grid';
   const bounds = board.getBoundingClientRect();
   const panels = [...board.querySelectorAll('[data-panel]')];
+  const scrolls = [...board.querySelectorAll('.scroll')].map(el => [el, el.scrollTop]);
   const before = active().columns;
   const shown = panelRects(board);
   const moving = shown[id];
@@ -501,15 +502,25 @@ function startPanels({ item, x, y }) {
     board.style.height = '';
     slot.remove();
     for (const panel of panels) panel.removeAttribute('style');
-    if (target === original) return;
-    const focus = document.activeElement;
-    const next = document.createElement('div');
-    next.innerHTML = columnsHTML(target.columns, () => '');
-    target.columns.forEach((col, i) => {
-      for (const name of col) next.children[i].append(panels.find(p => p.dataset.panel === name));
-    });
-    board.replaceChildren(...next.children);
-    if (board.contains(focus)) focus.focus({ preventScroll: true });
+    if (target !== original) {
+      // Keep the controls connected. Only move panels whose slot has changed.
+      const focus = document.activeElement;
+      target.columns.forEach((names, i) => {
+        const col = board.children[i] || board.appendChild(document.createElement('div'));
+        col.className = 'column';
+        col.style.setProperty('--size', columnSize(names));
+        names.forEach((name, j) => {
+          const panel = panels.find(p => p.dataset.panel === name);
+          const at = col.children[j] || null;
+          if (at === panel) return;
+          if (col.moveBefore) col.moveBefore(panel, at);
+          else col.insertBefore(panel, at);
+        });
+      });
+      while (board.childElementCount > target.columns.length) board.lastElementChild.remove();
+      if (board.contains(focus) && document.activeElement !== focus) focus.focus({ preventScroll: true });
+    }
+    for (const [el, top] of scrolls) el.scrollTop = top;
   }
   function frame(now) {
     if (!board.isConnected) return;
@@ -774,7 +785,7 @@ preview.addEventListener('pointerdown', event => {
   if (!row && !event.target.closest('button, input, select, dialog')) selectRow(null);
   if (!panel && (!row || event.target.closest('input, button:not([data-action=move])'))) return;
   if (row) selectRow(row);
-  if (panel) panel.focus({ preventScroll: true });
+  if (panel) panel.focus({ preventScroll: true, focusVisible: false });
   const handle = panel || row;
   drag = { item: panel ? panel.parentElement : row, list: row?.parentElement, id: event.pointerId,
     grab: event.clientY - handle.getBoundingClientRect().top, x: event.clientX, y: event.clientY };

@@ -83,10 +83,12 @@ body:has(.vc.wide) { overflow: hidden }
 .vc button[data-action=panel] {
   position: absolute; left: 0; top: -11px; height: 20px; min-height: 0; width: 100%; justify-content: flex-start;
   padding-left: 10px; color: #d4d4d4; font-weight: 900; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent;
+  outline: none;
 }
+.vc [data-action=panel]:focus-visible { text-decoration: underline; text-underline-offset: 2px }
 .vc [data-action=panel] span { padding-inline: 6px; background: linear-gradient(transparent 49%, var(--surface) 49%) }
 .vc .board.probe { position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none }
-.vc .arranging .column { display: contents }
+.vc .arranging .column { overflow: visible }
 .vc .board.arranging .panel { position: absolute; left: 0; top: 0; min-height: 0 }
 .vc .board:has(.panel.lifted), .vc .arranging .lifted [data-action=panel] { cursor: grabbing }
 .vc .board .panel.lifted { border-color: #a9cb38; z-index: 2 }
