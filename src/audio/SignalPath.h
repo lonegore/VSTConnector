@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plugins/EffectChain.h"
+#include "audio/VoiceSpeed.h"
 
 #include <atomic>
 #include <functional>
@@ -18,6 +19,7 @@ public:
 
     /** While no audio thread runs, or within a safe ScopedEdit. The sound fades in afterwards. */
     void prepare (double sampleRateHz, int maxBlockFrames);
+    VoiceSpeed voice;
 
     /** Audio thread: processes two channels in place. */
     void process (juce::AudioBuffer<float>& stereo) noexcept;

@@ -95,6 +95,7 @@ public:
     void drawComboBox (juce::Graphics&, int width, int height, bool isDown, int, int, int, int, juce::ComboBox&) override;
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
     void drawLabel (juce::Graphics&, juce::Label&) override;
+    void drawProgressBar (juce::Graphics&, juce::ProgressBar&, int, int, double, const juce::String&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int width, int height, float position, float, float,
                            juce::Slider::SliderStyle, juce::Slider&) override;
     int getSliderThumbRadius (juce::Slider&) override { return 5; }

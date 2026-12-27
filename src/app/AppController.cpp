@@ -97,7 +97,8 @@ AppController::~AppController()
     const auto directHasStopped = direct->stop();
     if (asio)
         asio->stop();
-    const auto hasStopped = audio.stop() && directHasStopped;
+    const auto voiceStopped = voiceEngine.stop();
+    const auto hasStopped = audio.stop() && directHasStopped && voiceStopped;
     flushProfile();
     direct->save();
 
@@ -324,6 +325,8 @@ void AppController::start()
 void AppController::startNow()
 {
     startAfterLoading = false;
+    if (voiceEngine.isOpen() && settings.output.id == settings.voiceOutput.id)
+        return report (tr (Text::voiceOutputBusy));
     audio.refreshRoute();
     if (direct->isChangingSetup() || cableInUseByApo())
     {
@@ -384,21 +387,39 @@ void AppController::audioHasFailed (const juce::String& text)
 void AppController::setMuted (bool muted)
 {
     audio.setMuted (muted);
+    voiceEngine.setMuted (muted, muted);
     direct->applyMute();
     saveSettings();
     sendChangeMessage();
 }
 
-void AppController::setListening (bool listening, const juce::String& directInput)
+void AppController::setListening (bool listening, const juce::String& directInput, Page page)
 {
+    if (page == Page::cable && directInput.isNotEmpty())
+        page = Page::direct;
     if (! listening)
+    {
         audio.stopListening();
+        voiceEngine.stopMonitor();
+    }
+    else if (voiceEngine.isOpen() && settings.monitor.id == settings.voiceOutput.id)
+        report (page, tr (Text::sameAsOutput));
+    else if (page == Page::voice && directInput.isEmpty())
+    {
+        if (! settings.monitor.isSet())
+            return report (page, tr (Text::chooseMonitorFirst));
+        if (audio.isRunning() && settings.output.id == settings.monitor.id)
+            return report (page, tr (Text::sameAsOutput));
+        voiceEngine.setMonitorLevel (juce::Decibels::decibelsToGain (settings.monitorLevelDb, -60.0f));
+        if (const auto result = voiceEngine.startMonitor (settings.monitor.id); result.failed())
+            report (page, result.getErrorMessage());
+    }
     else if (directInput.isNotEmpty() && asio && asio->audio().isOpen() && asio->sendId() == directInput)
-        report (Page::direct, tr (Text::asioListen));
+        report (page, tr (Text::asioListen));
     else if (directInput.isNotEmpty() && ! direct->monitorInput (directInput))
-        report (Page::direct, tr (Text::monitorInputHint));
+        report (page, tr (Text::monitorInputHint));
     else if (const auto result = audio.startListening (directInput); result.failed())
-        report (directInput.isEmpty() ? Page::cable : Page::direct, result.getErrorMessage());
+        report (page, result.getErrorMessage());
 
     sendChangeMessage();
 }
@@ -407,7 +428,100 @@ void AppController::setMonitorLevel (float decibels)
 {
     // A slider sends many values; the timer writes the last one.
     audio.setMonitorLevel (decibels);
+    voiceEngine.setMonitorLevel (juce::Decibels::decibelsToGain (decibels, -60.0f));
     settingsChanged = true;
+}
+
+void AppController::saveVoiceLayout (const juce::String& source, const juce::String& arrangement)
+{
+    settings.voiceSource = source.isEmpty() ? "cable" : source;
+    settings.voicePanelArrangement = arrangement;
+    settingsChanged = true;
+}
+
+void AppController::chooseVoiceDevice (const Endpoint& device)
+{
+    if (voiceEngine.isOpen())
+        return;
+    auto& choice = device.direction == EndpointDirection::capture ? settings.voiceInput : settings.voiceOutput;
+    choice = { device.id, device.name };
+    settingsChanged = true;
+    dismissNotice (Page::voice);
+    sendChangeMessage();
+}
+
+juce::Result AppController::startVoiceCable (VoiceSpeed::Options value)
+{
+    const auto& input = settings.voiceInput.id;
+    const auto& output = settings.voiceOutput.id;
+    if (! endpointCatalog.find (input, EndpointDirection::capture) || ! endpointCatalog.find (output, EndpointDirection::render))
+        return juce::Result::fail (tr (Text::voiceStartCable));
+    if ((audio.isRunning() && settings.output.id == output) || (isListening() && settings.monitor.id == output))
+        return juce::Result::fail (tr (Text::voiceOutputBusy));
+    if (settings.voice (input).enabled)
+        return juce::Result::fail (tr (Text::voiceTwice));
+
+    AudioRoute route { input, output };
+    route.voiceOnly = true;
+    if (const auto result = voiceEngine.open (route); result.failed())
+        return result;
+    voiceEngine.setMuted (settings.muted, settings.muted);
+    voiceEngine.voiceSpeed().configure (value);
+    return voiceEngine.start();
+}
+
+void AppController::serviceVoiceCable()
+{
+    if (! voiceEngine.isOpen())
+        return;
+    if (voiceEngine.isRunning())
+    {
+        if (voiceEngine.isMonitorOpen())
+            if (const auto problem = voiceEngine.monitorFailure(); problem.failed())
+            {
+                voiceEngine.stopMonitor();
+                report (Page::voice, tr (Text::monitorGone, { problem.getErrorMessage() }));
+            }
+        if (settings.voice ({}).enabled || nowSeconds() < voiceStopAfter || voiceEngine.voiceSpeed().status().draining)
+            return;
+    }
+    else
+    {
+        settings.voices[{}].enabled = false;
+        report (Page::voice, voiceEngine.failure().getErrorMessage());
+    }
+    if (! voiceEngine.stop())
+        report (Page::voice, tr (Text::pluginStuck));
+    sendChangeMessage();
+}
+
+void AppController::setVoice (const juce::String& source, VoiceSpeed::Options value, bool reset)
+{
+    const auto previous = settings.voice (source);
+    value = VoiceSpeed::Options::unpack (value.pack());
+    if (source.isEmpty())
+    {
+        if (value.enabled && ! voiceEngine.isOpen())
+        {
+            if (const auto result = startVoiceCable (value); result.failed())
+                return report (Page::voice, result.getErrorMessage());
+            dismissNotice (Page::voice);
+        }
+        if (previous.enabled && ! value.enabled)
+            voiceStopAfter = nowSeconds() + 0.1; // Allow a capture callback to report the remaining speech.
+        voiceEngine.voiceSpeed().configure (value);
+        if (reset)
+            voiceEngine.voiceSpeed().reset();
+    }
+    else if (value.enabled && voiceEngine.isOpen() && settings.voiceInput.id == source)
+        return report (Page::voice, tr (Text::voiceTwice));
+    else if (! direct->setVoice (source, value, reset))
+        return report (Page::voice, tr (Text::engineFailed));
+
+    settings.voices[source] = value;
+    settingsChanged = true;
+    if (previous.enabled != value.enabled)
+        sendChangeMessage();
 }
 
 void AppController::chooseDevice (EndpointDirection direction, const Endpoint& endpoint)
@@ -428,6 +542,8 @@ void AppController::chooseDevice (EndpointDirection direction, const Endpoint& e
 
 void AppController::chooseMonitor (const Endpoint& endpoint)
 {
+    if (settings.monitor.id != endpoint.id)
+        voiceEngine.stopMonitor();
     audio.chooseMonitor (endpoint);
     saveSettings();
     sendChangeMessage();
@@ -501,6 +617,7 @@ void AppController::checkUnattendedStart()
 
 void AppController::timerCallback()
 {
+    serviceVoiceCable();
     const auto input = engine.monitoredInput();
     const auto problems = audio.collectProblems();
 

@@ -49,6 +49,7 @@ class MonitorPanel final : public GroupPanel
 {
 public:
     explicit MonitorPanel (AppController& controller, std::function<const Endpoint*()> directInput = {});
+    void useVoiceSource (bool useCable) { page = AppController::Page::voice; cable = useCable; }
 
     void refresh();
     void resized() override;
@@ -58,8 +59,10 @@ public:
 private:
     AppController& controller;
     std::function<const Endpoint*()> directInput;
+    bool cable = false;
+    AppController::Page page = AppController::Page::cable;
     DeviceBox deviceBox;
-    juce::Slider levelSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    TrackSlider levelSlider;
     TextLabel levelLabel { theme::secondaryText, juce::Justification::centredRight };
     PushButton listenButton { theme::Icon::headphones };
 };

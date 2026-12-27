@@ -28,7 +28,7 @@ public:
         test::Studio::run (folder.path, [&] (const test::Studio& studio, const AppController::Options& options)
         {
             prepareData (folder.path, studio);
-            verifyWindow (options);
+            verifyWindow (options, studio);
         });
         verifyDropDown();
         verifyMeter();
@@ -36,7 +36,7 @@ public:
     }
 
 private:
-    void verifyWindow (const AppController::Options& options)
+    void verifyWindow (const AppController::Options& options, const test::Studio& studio)
     {
         AppController controller (options);
         controller.launch();
@@ -45,7 +45,7 @@ private:
             MainWindow window (controller);
             auto& view = window.view();
             view.catalog().setExpanded ("Northwind", true);
-            verifyLanguages (controller, view);
+            verifyLanguages (controller, view, studio);
             verifySheets (controller, view);
             verifySizes (controller, view);
             verifyHeader (window);
@@ -179,7 +179,7 @@ private:
         }
     }
 
-    void verifyLanguages (AppController& controller, MainView& view)
+    void verifyLanguages (AppController& controller, MainView& view, const test::Studio& studio)
     {
         beginTest ("Russian and English, switched without a restart");
         view.setSize (MainView::preferredWidth, MainView::preferredHeight);
@@ -201,8 +201,168 @@ private:
             controller.addEffect (testPlugin.plugin, 9);
             view.refresh();
             expectTextsFit (view, code);
-            verifyDirectPage (controller, view, code);
+            verifyDirectPage (controller, view, code, studio);
         }
+    }
+
+    void verifyVoice (AppController& controller, MainView& view, const juce::String& code, const test::Studio& studio)
+    {
+        view.showPage (AppController::Page::voice);
+        expect (view.profileCommands().getNumItems() == 0);
+        auto* enable = findButton (view, tr (Text::voiceOn));
+        auto* panel = enable ? enable->findParentComponentOfClass<VoicePanel>() : nullptr;
+        expect (panel && panel->usesApo() && panel->selected() && enable->isEnabled());
+        if (panel && panel->selected())
+        {
+            const auto id = panel->selected()->device().id;
+            enable->onClick();
+            expect (controller.appSettings().voice (id).enabled && ! controller.appSettings().voice ("").enabled);
+            const auto speedText = formatNumber (controller.appSettings().voice (id).percent * 0.01, 2) + "×";
+            bool accentValue = false;
+            auto* controls = enable->getParentComponent();
+            const auto initial = controls->getBounds();
+            DropDown* source = nullptr;
+            DeviceBox* output = nullptr;
+            for (auto* child : controls->getChildren())
+            {
+                if (auto* label = dynamic_cast<TextLabel*> (child); label && label->getText() == speedText)
+                    accentValue = label->getFont() == theme::font (24, true) && label->findColour (juce::Label::textColourId) == theme::accent;
+                if (child->getTitle() == tr (Text::voiceSource))
+                    source = dynamic_cast<DropDown*> (child);
+                if (child->getTitle() == tr (Text::voiceCable))
+                    output = dynamic_cast<DeviceBox*> (child);
+            }
+            expect (accentValue, "Voice speed is highlighted");
+            expect (source && output && ! output->isVisible());
+            juce::ProgressBar* bar = nullptr;
+            for (auto* group : controls->getParentComponent()->getChildren())
+                for (auto* child : group->getChildren())
+                    if (auto* progress = dynamic_cast<juce::ProgressBar*> (child))
+                        bar = progress;
+            expect (bar && bar->getHeight() == 8);
+            if (bar)
+            {
+                const auto image = bar->createComponentSnapshot (bar->getLocalBounds());
+                expect (image.getPixelAt (0, 0) == image.getPixelAt (10, 0)
+                        && image.getPixelAt (0, 0).isOpaque(), "Square delay bar");
+            }
+            const auto checkColumns = [&]
+            {
+                if (! bar || ! source)
+                    return;
+                const auto* signal = bar->getParentComponent();
+                expectEquals (controls->getHeight(), initial.getHeight());
+                expectEquals (controls->getWidth(), initial.getWidth() + view.getWidth() - MainView::preferredWidth);
+                expectEquals (signal->getX() - controls->getRight(), theme::gap);
+                expectEquals (panel->getWidth() - signal->getRight(), Workspace::scrollBarSpace);
+                expectEquals (source->getRight(), controls->getWidth() - theme::gap);
+                int labelledSliders = 0;
+                for (auto* child : controls->getChildren())
+                    if (auto* slider = dynamic_cast<juce::Slider*> (child))
+                    {
+                        expect (slider->getX() == source->getX() && slider->getRight() == source->getRight()
+                                && slider->getBottom() < enable->getY(), "Full-width voice slider above the buttons");
+                        for (auto* label : controls->getChildren())
+                            if (auto* text = dynamic_cast<TextLabel*> (label); text && text->getText() == slider->getTitle())
+                            {
+                                expect (text->getBottom() == slider->getY() && text->getX() == slider->getX(),
+                                        "Voice slider caption stays above the track");
+                                ++labelledSliders;
+                            }
+                    }
+                expectEquals (labelledSliders, 3);
+                for (auto* group : controls->getParentComponent()->getChildren())
+                    if (dynamic_cast<MonitorPanel*> (group))
+                        expect (group->getRight() == signal->getRight() && group->getX() == signal->getX()
+                                && group->getBottom() == controls->getBottom() && group->getHeight() == MonitorPanel::height);
+            };
+            checkColumns();
+            controller.setVoice (id, { 80, 2, 0, true });
+            expect (studio.speak (200));
+            const auto state = panel->selected()->voiceStatus();
+            expect (state.speech && state.delayMs > 350 && state.delayMs < 430, "The selected APO is slowing a live phrase");
+            view.refresh();
+            panel->updateMeter (0.4);
+            auto* clear = findButton (*panel, tr (Text::voiceClear));
+            expect (clear && clear->isEnabled());
+            test::pumpMessages (100);
+            snapshot (view, "voice-" + code);
+            view.setSize (MainView::preferredWidth, 944);
+            expect (controls->getBounds() == initial, "Only the width follows the window");
+            checkColumns();
+            view.setSize (1098, 944);
+            checkColumns();
+            view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+            checkColumns();
+            for (auto* child : enable->getParentComponent()->getChildren())
+                if (auto* slider = dynamic_cast<juce::Slider*> (child); slider && slider->getTitle() == tr (Text::voiceSpeed))
+                    slider->setValue (125, juce::sendNotificationSync);
+            expectEquals (controller.appSettings().voice (id).percent, 125);
+            expectTextsFit (view, code);
+            snapshot (view, "voice-small-" + code);
+            if (source && output)
+            {
+                const auto original = controller.appSettings().startSignature();
+                source->setSelectedItemIndex (0, juce::sendNotificationSync);
+                view.refresh();
+                if (bar)
+                    for (auto* child : bar->getParentComponent()->getChildren())
+                        if (auto* meter = dynamic_cast<LevelMeter*> (child))
+                            expect (meter->heldPeakDb() < -80.0f, "Changing voice source clears the previous microphone level");
+                expect (controller.appSettings().voiceSource == "cable");
+                VoicePanel restored (controller);
+                restored.refresh();
+                expect (! restored.usesApo(), "Explicit cable choice survives reopening without an output");
+                expect (! panel->usesApo() && output->isVisible() && controller.appSettings().voiceInput.id == id);
+                output->setSelectedItemIndex (1, juce::sendNotificationSync);
+                expect (controller.appSettings().voiceOutput.id != controller.appSettings().output.id
+                        && controller.appSettings().startSignature() == original, "Selecting a voice output leaves the cable profile alone");
+                output->setSelectedItemIndex (0, juce::sendNotificationSync);
+                view.refresh();
+                checkColumns();
+                expectTextsFit (view, code);
+                snapshot (view, "voice-cable-" + code);
+                view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                checkColumns();
+                expectEquals (output->getRight(), controls->getWidth() - theme::gap);
+                snapshot (view, "voice-cable-wide-" + code);
+                if (auto* panels = controls->findParentComponentOfClass<Workspace>(); panels && bar)
+                {
+                    panels->setArrangement ("speed,signal|monitoring");
+                    panels->onArranged();
+                    expect (controller.appSettings().voicePanelArrangement == "speed,signal|monitoring");
+                    expectEquals (bar->getParentWidth(), controls->getWidth());
+                    expectEquals (bar->getWidth(), controls->getWidth() - 2 * theme::gap);
+                    panels->restoreStandard();
+                    checkColumns();
+                }
+                enable->onClick();
+                const auto& problem = controller.notice (AppController::Page::voice);
+                expect (problem && problem->text == tr (Text::voiceTwice) && ! controller.voiceCable().isOpen(),
+                        "A second speed change on the same input is blocked");
+                controller.dismissNotice (AppController::Page::voice);
+                source->setSelectedItemIndex (1, juce::sendNotificationSync);
+                expect (controller.appSettings().voiceSource == id);
+            }
+            const auto tray = menus::tray (controller, view, [] {}, [] {});
+            bool cleared = false;
+            for (juce::PopupMenu::MenuItemIterator item (tray); item.next();)
+                if (item.getItem().text == tr (Text::voiceSpeed) && item.getItem().subMenu)
+                    for (juce::PopupMenu::MenuItemIterator choice (*item.getItem().subMenu); choice.next();)
+                    {
+                        if (choice.getItem().text == tr (Text::voiceClear))
+                        {
+                            choice.getItem().action();
+                            cleared = true;
+                        }
+                        if (choice.getItem().text == tr (Text::voiceOff))
+                            choice.getItem().action();
+                    }
+            expect (cleared && ! controller.appSettings().voice (id).enabled, "Clear and disable from the tray");
+            controller.setVoice (id, {}, true);
+            view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+        }
+        view.showDirectPage (true);
     }
 
     void verifyAsio (AppController& controller, MainView& view, const juce::String& code)
@@ -291,7 +451,7 @@ private:
         view.showDirectPage (true);
     }
 
-    void verifyDirectPage (AppController& controller, MainView& view, const juce::String& code)
+    void verifyDirectPage (AppController& controller, MainView& view, const juce::String& code, const test::Studio& studio)
     {
         const auto input = controller.appSettings().input;
         const auto output = controller.appSettings().output;
@@ -430,7 +590,8 @@ private:
                         details = label->getText();
                 expect (details.startsWith (formatRate (48000)), "Device details start with the format, without repeating the header: " + details);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight + MonitorPanel::height + theme::gap);
-                expect (meters[0]->isVisible() && ! meters[1]->isVisible() && meters[0]->getTooltip() == tr (Text::devicePeak));
+                expect (meters[0]->isVisible() && ! meters[1]->isVisible() && meters[0]->getTooltip().contains (tr (Text::devicePeak))
+                        && meters[0]->getTooltip().contains (tr (Text::meterInputHint)));
                 for (int i = 0; i < 50; ++i)
                     meters[0]->setPeak (0.25f, 0.02);
                 expect (meters[0]->valueText().endsWith ("12.0 dB"));
@@ -441,6 +602,7 @@ private:
                                 && meters[0]->getRight() == box->getRight(), "The bar sits below the selector and matches its width");
                 snapshot (view, "direct-" + code);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight);
+                verifyVoice (controller, view, code, studio);
                 verifyAsio (controller, view, code);
                 const auto metrics = tr (Text::directMetrics, { "48000", "480", "100.3", "110.3", "29.1", "267" });
                 TextLabel label (theme::accent);
@@ -507,6 +669,58 @@ private:
         expect (profile == controller.activeProfileId() && controller.chain().size() == 10);
     }
 
+    void verifySliderMotion (juce::Component& window)
+    {
+        beginTest ("Click and reset animate only the thumb and fill; dragging follows the pointer");
+        TrackSlider slider;
+        slider.setBounds (0, 0, 310, 24);
+        slider.setRange (0, 100, 1);
+        slider.setDoubleClickReturnValue (true, 50);
+        window.addAndMakeVisible (slider);
+        int changes = 0;
+        slider.onValueChange = [&] { ++changes; };
+        const auto thumb = [&]
+        {
+            const auto image = slider.createComponentSnapshot (slider.getLocalBounds());
+            for (int x = 0; x < image.getWidth(); ++x)
+                if (image.getPixelAt (x, 6).getAlpha() >= 128)
+                    return x + 2;
+            return -1;
+        };
+        const auto event = [&] (float x)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), { x, 12.0f },
+                                      juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                      0, 0, 0, 0, &slider, &slider, now, { 275.0f, 12.0f }, now, 1, x != 275.0f };
+        };
+        expectEquals (thumb(), 5);
+        slider.mouseDown (event (275));
+        slider.mouseUp (event (275));
+        expectEquals (juce::roundToInt (slider.getValue()), 90);
+        const auto halfway = [&] (int low, int high)
+        {
+            const auto x = thumb();
+            return x > low && x < high;
+        };
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil ([&] { return halfway (5, 275); }, 1000), "click");
+        expect (test::pumpUntil ([&] { return thumb() == 275; }, 1000));
+        expectEquals (changes, 1);
+        slider.mouseDoubleClick (event (275));
+        expectEquals (juce::roundToInt (slider.getValue()), 50);
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil ([&] { return halfway (155, 275); }, 1000), "reset");
+        expect (test::pumpUntil ([&] { return thumb() == 155; }, 1000));
+        expectEquals (changes, 2);
+        slider.mouseDown (event (275));
+        slider.mouseDrag (event (65));
+        expectEquals (thumb(), 65);
+        slider.mouseUp (event (65));
+        slider.setValue (75, juce::dontSendNotification);
+        expectEquals (thumb(), 230);
+    }
+
     void verifyAnimations (AppController& controller)
     {
         beginTest ("The notice fades in and out on a live window and follows Windows animation settings");
@@ -530,6 +744,7 @@ private:
         if (theme::animationsAreEnabled())
             expect (test::pumpUntil (intermediate, 1500), "closing");
         expect (test::pumpUntil ([&] { return ! box.isVisible(); }, 1500));
+        verifySliderMotion (window);
 
         beginTest ("Opening one input above five outputs leaves the headers aligned throughout the animation");
         DirectRoutes routes (controller, {}, {});
@@ -706,7 +921,10 @@ private:
         {
             for (auto* child : parent.getChildren())
                 if (auto* box = dynamic_cast<NoticeBox*> (child))
-                    (box->findParentComponentOfClass<DirectPage>() ? direct : view.panels().isParentOf (box) ? cable : asio) = box;
+                {
+                    if (! box->findParentComponentOfClass<VoicePanel>())
+                        (box->findParentComponentOfClass<DirectPage>() ? direct : view.panels().isParentOf (box) ? cable : asio) = box;
+                }
                 else
                     self (self, *child);
         };

@@ -60,7 +60,7 @@ private:
 class DetailsSheet final : public Sheet, private juce::Timer
 {
 public:
-    explicit DetailsSheet (AppController& controller, bool showDirect = false);
+    explicit DetailsSheet (AppController& controller, bool showDirect = false, bool voiceCable = false);
 
     void refresh() override;
     void resized() override;
@@ -83,7 +83,7 @@ private:
     void pointAt (juce::Point<int> position);
 
     AppController& controller;
-    const bool direct;
+    const bool direct, voice;
     std::vector<Line> lines;
     int pointedLine = -1;
     TextLabel hint { theme::secondaryText, juce::Justification::topLeft };

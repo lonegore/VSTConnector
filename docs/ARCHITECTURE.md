@@ -18,6 +18,23 @@ Guitar ─ ASIO input ─ AsioStream ─ SignalPath ─ EffectChain ─┬─ AS
                                                             └─ MicrophoneMix ─ ClockBridge ─ selected capture host
 ```
 
+On APO microphones `VoiceSpeed` runs after `EffectChain`, before guitar mixing, monitoring and mute.
+The Voice speed tab can also open its own WASAPI input and output with an `AudioEngine` and an empty
+chain. It consumes the signal Windows supplies, including any installed APO. It never starts the first
+tab's profile or sends to an output already running on that tab. On stop, silence replaces new input
+until the queued words finish. Both channels share a fractional read position. The message thread
+allocates the ring on the first non-unity speed request for a prepared stream. A disabled route
+releases it when the stream is prepared again or stopped. The control channel applies changes once
+and replays the source settings when the background process reloads the device list.
+The detector requires three consecutive 5 ms intervals, with 20 ms of pre-roll and 70 ms of hangover. A 30 ms look-ahead
+keeps the read position behind the detector. Only confirmed gaps can be shortened. Faster speech
+buffers up to `10 * (1 - 1 / speed)` seconds before playback. At the live edge or slowdown limit,
+playback approaches the input rate. Only the settings persist; the queue stays in the audio process.
+
+Visible microphone meters reuse APO packet activity. When the selected microphone is idle, the UI
+opens a temporary shared capture client and discards its packets. It reads the peak through the
+existing status channel. The temporary client closes on mute, hide, source change or setup.
+
 `AsioRoute` keeps its own chain and device choices in `asio.json`. Visiting the tab enumerates
 drivers. Selecting a driver or refreshing the saved selection probes its channels and closes it.
 Start opens one ASIO device for both directions. The callback duplicates one input to stereo and

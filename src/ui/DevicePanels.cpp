@@ -174,7 +174,6 @@ MonitorPanel::MonitorPanel (AppController& appController, std::function<const En
     levelSlider.setRange (-60.0, 0.0, 1.0);
     levelSlider.setDoubleClickReturnValue (true, -18.0);
     levelSlider.setMouseClickGrabsKeyboardFocus (false);
-    levelSlider.setScrollWheelEnabled (false);
     levelSlider.onValueChange = [this]
     {
         controller.setMonitorLevel (static_cast<float> (levelSlider.getValue()));
@@ -182,22 +181,23 @@ MonitorPanel::MonitorPanel (AppController& appController, std::function<const En
     };
     listenButton.onClick = [this]
     {
-        if (controller.audioState().isListening())
+        if (controller.isListening())
             controller.setListening (false);
-        else if (! directInput)
-            controller.setListening (true);
+        else if (! directInput || cable)
+            controller.setListening (true, {}, page);
         else if (const auto* input = directInput())
-            controller.setListening (true, input->id);
+            controller.setListening (true, input->id, page);
     };
 }
 
 void MonitorPanel::refresh()
 {
     const auto& settings = controller.appSettings();
-    const auto isListening = controller.audioState().isListening();
+    const auto isListening = controller.isListening();
     setTitle (tr (Text::monitoring));
     deviceBox.setTitle (tr (Text::monitoring));
-    const auto exclude = ! directInput || controller.audioState().isRunning() ? settings.output.id : juce::String();
+    const auto direct = directInput && ! cable;
+    const auto exclude = cable ? settings.voiceOutput.id : ! direct || controller.audioState().isRunning() ? settings.output.id : juce::String();
     deviceBox.show (controller.endpoints(), EndpointDirection::render, settings.monitor, exclude);
     levelSlider.setTitle (tr (Text::monitorLevel));
     levelSlider.setTooltip (tr (Text::monitorLevel));
@@ -206,10 +206,11 @@ void MonitorPanel::refresh()
                         juce::dontSendNotification);
     listenButton.setButtonText (tr (isListening ? Text::stopListening : Text::listen));
     listenButton.setToggleState (isListening, juce::dontSendNotification);
-    const auto* input = directInput ? directInput() : nullptr;
-    listenButton.setEnabled (isListening || (directInput ? input != nullptr : controller.audioState().isRunning()));
+    const auto* input = direct ? directInput() : nullptr;
+    listenButton.setEnabled (isListening || (direct ? input != nullptr : cable ? controller.voiceCable().isRunning()
+                                                                              : controller.audioState().isRunning()));
     auto hint = tr (Text::monitorHint);
-    if (directInput && ! isListening)
+    if (direct && ! isListening)
         hint = input ? input->name + "\n" + hint : tr (Text::monitorInputHint);
     listenButton.setTooltip (hint);
 }

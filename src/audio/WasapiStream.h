@@ -45,6 +45,9 @@ public:
     WasapiStream (EndpointDirection direction, Client& client);
     ~WasapiStream();
 
+    /** Keeps an idle input's APO running while its meter is visible. Destroy the client to close it. */
+    static std::unique_ptr<Client> openMeter (const juce::String& endpointId);
+
     /** Prepares the device without starting it, so the caller can size its buffers. */
     juce::Result open (const juce::String& endpointId, int periodFrames);
     juce::Result start();

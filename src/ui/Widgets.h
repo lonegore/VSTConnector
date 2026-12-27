@@ -27,6 +27,22 @@ private:
     juce::VBlankAttachment frames;
 };
 
+/** Animate only the displayed position. Audio controls receive the requested value immediately. */
+class TrackSlider final : public juce::Slider
+{
+public:
+    TrackSlider();
+    void paint (juce::Graphics&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+private:
+    void valueChanged() override;
+    bool advance (double seconds, double share);
+    RowMotion motion { *this, [this] (double seconds, double share) { return advance (seconds, share); } };
+    double displayed = 0, from = 0, target = 0, progress = 1;
+    bool painted = false, dragging = false;
+};
+
 /** Accumulate wheel steps while the viewport catches up. Dragging the scrollbar takes priority. */
 class WheelScroll final
 {
@@ -125,6 +141,7 @@ public:
 
     /** The highest sample since the last call. Call at a steady rate. */
     void setPeak (float peak, double secondsSinceLastCall);
+    void reset();
 
     float levelDb() const noexcept { return shownDb; }
     float heldPeakDb() const noexcept { return peakDb; }

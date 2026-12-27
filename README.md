@@ -6,7 +6,7 @@
 <p align="center">Clean up your voice for <strong>Discord or OBS</strong>, tune your headphones and save your settings as profiles.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.4.3/VST-Connector-0.4.3-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.5.0/VST-Connector-0.5.0-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="LICENSE">License</a></p>
@@ -15,8 +15,9 @@ Use **Virtual cable** to send your processed microphone to other apps and monito
 volume. On compatible systems, [**Cable-free APO**](#cable-free-apo-experimental) applies effects
 directly to individual microphones and playback devices. [**ASIO**](#guitar-through-asio)
 lets you play guitar through your interface and share the processed sound with your voice.
+[**Voice speed**](#voice-speed) changes the speed and pitch of your voice together, from 0.75× to 1.25×.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.4.2/main-en.png)
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.5.0/main-en.png)
 
 *Example devices and effects. Install your own 64-bit plugins and virtual audio cable separately.*
 
@@ -46,7 +47,7 @@ interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz 
 if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
 **Send to microphone** off. You won't need APO or a virtual cable.
 
-![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.4.2/asio-en.png)
+![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.5.0/asio-en.png)
 
 ### Share guitar and voice in Discord or OBS
 
@@ -54,7 +55,7 @@ if available. Add your amp and cabinet plugins, then press **Start**. For headph
 2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
 3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
 
-![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.4.2/asio-mix-en.png)
+![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.5.0/asio-mix-en.png)
 
 The guitar goes through its VST chain to your headphones. The background APO engine receives
 a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
@@ -89,11 +90,11 @@ The original file stays untouched. Importing does not start audio.
 <details>
 <summary>View the import preview, plugin folders and startup settings</summary>
 
-![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.4.2/import-en.png)
+![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.5.0/import-en.png)
 
-![Plugin folders and scan report](docs/screenshots/0.4.2/folders-en.png)
+![Plugin folders and scan report](docs/screenshots/0.5.0/folders-en.png)
 
-![Startup options, audio channels, language and updates](docs/screenshots/0.4.2/settings-en.png)
+![Startup options, audio channels, language and updates](docs/screenshots/0.5.0/settings-en.png)
 
 </details>
 
@@ -146,7 +147,7 @@ Each has its own plugin instances. Close the plugin editor to apply changes to t
 To keep the current settings and edit them separately, click **+** on a linked device and choose
 **Make this chain independent**.
 
-All three tabs share the **Profiles…** menu. On **Cable-free APO**, select a device group before saving.
+The cable, APO and ASIO tabs share the **Profiles…** menu. On **Cable-free APO**, select a device group before saving.
 `Ctrl+S` saves its chain to the selected profile. If the cable tab uses that profile, the app asks
 for a new name to keep the cable settings intact. **Import from Light Host** adds a profile to the library.
 Choose **None** in the device row or the top profile list to keep the group's plugins and settings
@@ -163,6 +164,10 @@ Apps can hear your voice and background noise before noise suppression starts. *
 
 Each installed APO device shows a smoothed level in dB and a meter below its name, even with the chain collapsed. The bright marker holds the peak.
 The meter follows the signal after effects, guitar mixing and mute. Click a red reading to clear the clipping warning.
+When the APO or Voice speed tab shows an idle microphone, the app temporarily opens the selected input
+so Windows can update the meter. With one available APO microphone, no selection is needed.
+Windows may show its microphone indicator. Muting, hiding the window or leaving these tabs closes
+the meter stream. No recording is saved.
 
 **Stop** next to **Mute** pauses effects on all APO devices until **Start** or a full exit.
 **Start** respects each device's switch and plugin bypass settings. Mute still works when stopped.
@@ -177,7 +182,37 @@ Import adds disabled routes and leaves the original file alone. Check the settin
 An occupied effects slot can prevent activation. To undo, disable the new routes and remove them.
 Chains are stored in `%APPDATA%\VST Connector\apo-drafts.json`, separate from profiles.
 
-![Microphone level, per-device power switch and a collapsed output group](docs/screenshots/0.4.2/direct-en.png)
+![Microphone level, per-device power switch and a collapsed output group](docs/screenshots/0.5.0/direct-en.png)
+
+## Voice speed
+
+Choose a source on **Voice speed**:
+
+**Virtual cable:** select your microphone and the playback end of the cable, then click **Start**.
+Select the recording end in Discord or OBS. This route has its own device choices and runs without the
+first tab or its VST profile. A microphone with APO already includes its Windows effects.
+
+![Independent microphone and cable selection on the Voice speed tab](docs/screenshots/0.5.0/voice-cable-en.png)
+
+**APO:** select a microphone with APO installed and click **Enable effect**. All apps using that input receive
+the result. Speed changes after the VST chain and before the ASIO guitar is mixed in.
+
+![Voice speed, sensitivity and delay limit for an APO microphone](docs/screenshots/0.5.0/voice-en.png)
+
+**Listen** plays the outgoing signal. Speed changes pitch, too. The delay bar shows queued speech,
+excluding the roughly 30 ms used to detect pauses when changing speed.
+
+- At **0.80×**, four seconds of speech take about five seconds. Pauses absorb the extra delay.
+  At the selected limit, playback eases back to normal speed.
+- At **1.25×**, the app can wait up to two seconds to build a reserve for ten seconds of continuous speech.
+  A short phrase starts playing once a pause is detected. If the reserve runs out, speed approaches 1×.
+- Increase **Sensitivity** for quiet words or reduce it if background noise counts as speech.
+  Double-click the speed slider to return to 1×.
+- **Stop** and **Disable effect** let queued speech finish. **Clear queue** discards it immediately, as does **Mute**.
+  You can also stop the effect or clear a queue from the tray.
+
+The app remembers your last source, panel layout and each source's controls. The effect starts off
+in a new audio engine session. Reopening the window reconnects to an APO effect already running in the background.
 
 ## Running in the background
 

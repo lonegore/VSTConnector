@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.4.3 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.5.0 LANGUAGES C CXX)
 set(VSTC_RELEASE "${PROJECT_VERSION}")
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -71,6 +71,7 @@ target_sources(vstc_core PRIVATE
     src/audio/MicrophoneMix.cpp
     src/audio/OutputFeed.cpp
     src/audio/SignalPath.cpp
+    src/audio/VoiceSpeed.cpp
     src/audio/WasapiStream.cpp
     src/plugins/EffectChain.cpp
     src/plugins/EffectRack.cpp
@@ -88,6 +89,7 @@ target_sources(vstc_core PRIVATE
     src/state/Settings.cpp
     src/ui/CatalogPanel.cpp
     src/ui/AsioPanel.cpp
+    src/ui/VoicePanel.cpp
     src/ui/ChainPanel.cpp
     src/ui/NoticeBox.cpp
     src/ui/DevicePanels.cpp
@@ -213,9 +215,9 @@ vstc_package_doc(README.md .)
 vstc_package_doc(docs/README.ru.md .)
 vstc_package_doc(docs/TESTING.md docs)
 
-set(screenshots "docs/screenshots/0.4.2")
+set(screenshots "docs/screenshots/0.5.0")
 foreach(lang IN ITEMS en ru)
-    foreach(page IN ITEMS main direct asio asio-mix settings import folders)
+    foreach(page IN ITEMS main direct asio asio-mix voice voice-cable settings import folders)
         install(FILES "${screenshots}/${page}-${lang}.png" DESTINATION "${screenshots}" COMPONENT app)
     endforeach()
 endforeach()

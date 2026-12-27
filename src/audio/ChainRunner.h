@@ -10,6 +10,8 @@ public:
 
     /** An audio thread exists that may be using the chain. */
     virtual bool isProcessing() const noexcept = 0;
+    VoiceSpeed& voiceSpeed() noexcept { return signalPath.voice; }
+    const VoiceSpeed& voiceSpeed() const noexcept { return signalPath.voice; }
 
     /** Only APO startup can extend a live chain in order. Other edits require the handshake below. */
     virtual bool isStartingChain() const noexcept { return false; }

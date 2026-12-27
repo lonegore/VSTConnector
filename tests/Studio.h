@@ -13,6 +13,7 @@ struct Studio final : EndpointCatalog::Source
 
     const Endpoint mic, phones;
     const Endpoint cable { "studio-line", "Line 1 (Virtual Audio Cable)" };
+    std::function<bool (int packets)> speak;
 
     std::vector<Endpoint> list() const override { return { mic, cable, phones }; }
 

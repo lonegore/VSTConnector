@@ -61,6 +61,7 @@ public:
         EndpointCatalog::Source* devices = nullptr;
         Role role = Role::local;
         juce::File testFolder;
+        std::function<std::unique_ptr<WasapiStream::Client> (const juce::String&)> openMeter;
     };
 
     explicit AppController (Options options);
@@ -81,7 +82,7 @@ public:
         error
     };
 
-    enum class Page { cable, direct, asio };
+    enum class Page { cable, direct, asio, voice };
     enum class NoticeAction
     {
         none,
@@ -131,8 +132,14 @@ public:
 
     /** Both modes: whatever other programs hear from this one falls silent. */
     void setMuted (bool muted);
-    void setListening (bool listening, const juce::String& directInput = {});
+    void setListening (bool listening, const juce::String& directInput = {}, Page page = Page::cable);
     void setMonitorLevel (float decibels);
+    void setVoice (const juce::String& source, VoiceSpeed::Options value, bool reset = false);
+    void chooseVoiceDevice (const Endpoint&);
+    void saveVoiceLayout (const juce::String& source, const juce::String& arrangement);
+    const AudioEngine& voiceCable() const noexcept { return voiceEngine; }
+    float takeVoicePeak() noexcept { return voiceEngine.takePeaks().output; }
+    bool isListening() const noexcept { return audio.isListening() || voiceEngine.isMonitorOpen(); }
     void chooseDevice (EndpointDirection direction, const Endpoint& endpoint);
     void chooseMonitor (const Endpoint& endpoint);
     void setBufferFrames (int frames);
@@ -142,7 +149,7 @@ public:
     const EndpointCatalog& endpoints() const noexcept { return endpointCatalog; }
     AudioEngine::Peaks takePeaks() noexcept { return engine.takePeaks(); }
     AudioEngine::Counters counters() const noexcept { return engine.counters(); }
-    void resetCounters() noexcept { engine.resetCounters(); }
+    void resetCounters (bool voice = false) noexcept { (voice ? voiceEngine : engine).resetCounters(); }
     const AudioEngine& audioEngine() const noexcept { return engine; }
 
     // --- Chain ---------------------------------------------------------------------------------
@@ -226,6 +233,8 @@ private:
     void handleAsyncUpdate() override;
     void timerCallback() override;
     void devicesChanged();
+    juce::Result startVoiceCable (VoiceSpeed::Options);
+    void serviceVoiceCable();
     void updateCableLoading();
     void scheduleLoading();
     void continueLoading();
@@ -265,6 +274,8 @@ private:
 
     EndpointCatalog endpointCatalog;
     AudioEngine engine;
+    AudioEngine voiceEngine;
+    double voiceStopAfter = 0;
     EffectRack rack { engine };
     AudioController audio;
     UnattendedStart unattendedStart;
@@ -291,7 +302,7 @@ private:
     juce::uint32 lastDeviceCheckMs = 0;
     int lastLatency = 0;
 
-    std::optional<Notice> notices[3];
+    std::optional<Notice> notices[4];
     int noticeSerial = 0;
     bool audioFailed = false;
     std::optional<SessionGuard::Interruption> safeStart;

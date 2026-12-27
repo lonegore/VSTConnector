@@ -156,7 +156,12 @@ public:
         apo::SessionPlace place;
         (prefix + id).copyToUTF16 (place.name, sizeof (place.name));
         if (session.open (place, id.toWideCharPointer(), format) == S_OK)
-            bridge = std::make_unique<apo::CaptureBridge> (*session.exchange(), format, session.requestEvent());
+            startStream();
+    }
+
+    void startStream()
+    {
+        bridge = std::make_unique<apo::CaptureBridge> (*session.exchange(), format, session.requestEvent());
     }
 
     /** The loudness of the answer to a steady signal. */
@@ -217,6 +222,7 @@ public:
         verifyAudioRecovery();
         verifyExitDuringSetup();
         verifyPage();
+        verifyIdleMeter();
         verifyProcessing();
         verifyIdleStatus();
     }
@@ -946,6 +952,63 @@ private:
         return nullptr;
     }
 
+    void verifyIdleMeter()
+    {
+        beginTest ("Only a visible idle APO microphone needs a meter client");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        test::Studio devices (firstMicrophone, speakers);
+        const auto prefix = "Local\\VstcMeter-" + juce::Uuid().toString() + "-";
+        AppController::Options options { { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"),
+                                         juce::File (TEST_APP_PATH), 60.0, registry.places, prefix, &devices };
+        struct Meter final : WasapiStream::Client {};
+        int opens = 0;
+        options.openMeter = [&] (const juce::String& id)
+        {
+            expect (id == firstMicrophone);
+            ++opens;
+            return std::make_unique<Meter>();
+        };
+        AppController app (options);
+        app.launch();
+        auto& routes = app.directRoutes();
+        auto& route = routes.add (EndpointDirection::capture, { firstMicrophone, "Test" });
+        expect (CaptureSetup (registry.places).change (firstMicrophone, true).kind == Kind::done);
+        routes.refresh();
+        MainView view (app);
+        view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+        view.showDirectPage (true);
+        expectEquals (opens, 0);
+        view.setShowing (true);
+        view.refresh();
+        expectEquals (opens, 1);
+        view.setShowing (false);
+        view.setShowing (true);
+        expectEquals (opens, 2);
+        view.showDirectPage (false);
+        view.showPage (AppController::Page::voice);
+        expectEquals (opens, 3);
+        app.setMuted (true);
+        view.refresh();
+        view.showDirectPage (true);
+        expectEquals (opens, 3);
+        app.setMuted (false);
+        view.refresh();
+        expectEquals (opens, 4);
+        view.setShowing (false);
+        Stream stream (prefix, firstMicrophone);
+        if (! stream.bridge)
+            return expect (false);
+        expect (stream.gives (0.25f));
+        view.setShowing (true);
+        expectEquals (opens, 4, "An existing recording application supplies packets");
+        expect (test::pumpUntil ([&] { return opens == 5; }, 2000), "An idle graph can still be connected");
+        expect (stream.gives (0.25f));
+        routes.updateMeterInput (&route);
+        routes.updateMeterInput (&route);
+        expectEquals (opens, 5, "Own packets do not cycle the client");
+    }
+
     void verifyProcessing()
     {
         beginTest ("An enabled microphone is processed without any window, before and after a restart");
@@ -1440,6 +1503,14 @@ private:
             expect (stream.gives (processedLevel));
             expect (test::pumpUntil ([&] { return route.lostPackets() > 0 && route.lostPackets() < 7; }, 5000));
             verifyGuitarMix (app, stream);
+            app.setVoice (firstMicrophone, { 80, 5, 2, true });
+            expect (test::pumpUntil ([&]
+            {
+                stream.send (0.25f);
+                return route.voiceStatus().speech && route.voiceStatus().delayMs > 80;
+            }, 4000), "The background engine applies microphone speed and reports the queue");
+            app.setVoice (firstMicrophone, { 100, 5, 2, true }, true);
+            expect (test::pumpUntil ([&] { return route.voiceStatus().delayMs == 0; }, 2000));
         }
         options.devices = &devices;
         test::pumpMessages (700);
@@ -1450,6 +1521,8 @@ private:
             auto& routes = app.directRoutes();
             auto& route = *routes.all().front();
             expect (! app.safeStartOffer() && stream.gives (processedLevel));
+            expect (app.appSettings().voice (firstMicrophone) == VoiceSpeed::Options { 100, 5, 2, true },
+                    "Reopening the window reconnects to the same live controls");
             expect (app.chain().size() == 1 && app.chain()[0].record.state != route.chain()[0].record.state,
                     "the last cable edit was saved separately");
             expect (test::pumpUntil ([&] { return route.chain()[0].isAvailable(); }, 5000));
@@ -1521,6 +1594,9 @@ private:
             AppController app (options);
             app.launch();
             expect (! app.safeStartOffer() && stream.gives (processedLevel));
+            expect (app.appSettings().voice (firstMicrophone) == VoiceSpeed::Options { 100, 5, 2, false },
+                    "A fresh engine keeps the values but starts with voice speed off");
+            app.setVoice (firstMicrophone, {});
             expect (app.directRoutes().stopBackground());
         }
         beginTest ("A plugin interrupted in this logon waits for safe start; mute and resuming still work");
@@ -1677,6 +1753,26 @@ void test::Studio::run (const juce::File& root, const std::function<void (const 
     Studio devices (firstMicrophone, speakers);
     const auto prefix = "Local\\VstcStudio-" + juce::Uuid().toString() + "-";
     Stream microphone (prefix, devices.mic.id);
+    devices.speak = [&] (int packets)
+    {
+        // Each language installs the APO again. Do not expect a reply from the previous host.
+        if (! microphone.bridge)
+            return false;
+        microphone.startStream();
+        const auto lost = microphone.session.exchange()->lost.load();
+        const auto deadline = GetTickCount64() + 3000;
+        for (int i = 0; i < packets; ++i)
+        {
+            microphone.send (0.25f);
+            while (microphone.session.exchange()->state.load() != apo::Exchange::State::output)
+            {
+                if (GetTickCount64() >= deadline)
+                    return false;
+                juce::Thread::sleep (1);
+            }
+        }
+        return microphone.session.exchange()->lost.load() == lost;
+    };
     check (devices, { { root.getChildFile ("data") }, root.getChildFile ("startup"), juce::File (TEST_APP_PATH),
                       60.0, registry.places, prefix, &devices });
 }

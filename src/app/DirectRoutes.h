@@ -54,6 +54,7 @@ public:
     const juce::String& mixToken() const { return isActive() ? host.mixToken() : remoteMix; }
     int lostPackets() const noexcept;
     float outputPeak() noexcept;
+    VoiceSpeed::Status voiceStatus() const noexcept { return isActive() ? host.voiceSpeed().status() : remote.voice; }
     juce::String metrics() const;
 
     /** Another chain comes first for the same device. */
@@ -99,6 +100,8 @@ private:
         bool preparing = false;
         float peak = 0;
         juce::uint32 peakTime = 0;
+        bool receiving = false;
+        VoiceSpeed::Status voice;
     };
     Statistics statistics() const;
     Statistics remote;
@@ -138,6 +141,7 @@ public:
     Summary summary() const;
     void resetDropouts();
     void showMeters (bool visible);
+    void updateMeterInput (const DirectRoute* selected);
 
     /** The one that needs the most attention. */
     AppController::Status status() const;
@@ -194,6 +198,8 @@ private:
     friend class BackgroundAudio;
 
     void timerCallback() override;
+    void closeMeterInput();
+    bool setVoice (const juce::String&, VoiceSpeed::Options, bool reset);
     void changed();
     void syncGroup (DirectRoute& source);
     void setSourceProfile (DirectRoute& route, const juce::String& id);
@@ -215,6 +221,10 @@ private:
     const juce::String prefix;
     std::vector<std::unique_ptr<DirectRoute>> routes;
     std::unique_ptr<BackgroundAudio> background;
+    std::unique_ptr<WasapiStream::Client> meterClient;
+    juce::String meterId;
+    bool metersVisible = false;
+    bool meterStarted = false;
     DirectDrafts::Status fileStatus = DirectDrafts::Status::missing;
     bool dirty = false, paused = true, effectsStopped = false;
     juce::String lastSaveError;

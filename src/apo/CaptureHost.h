@@ -40,7 +40,12 @@ public:
 
     /** Silences the answers after the effects. The stream stays silent if this program ends while muted. */
     void setMuted (bool shouldBeMuted) noexcept;
-    void setEffectsStopped (bool stopped) noexcept { effectsStopped = stopped; }
+    void setEffectsStopped (bool stopped) noexcept
+    {
+        effectsStopped = stopped;
+        if (stopped)
+            voiceSpeed().reset();
+    }
 
     enum class Link
     {
@@ -51,6 +56,7 @@ public:
     };
 
     Link link() const noexcept;
+    bool receivingPackets() const noexcept;
 
     /** Packets of the current stream that this host did not answer in time. */
     int lostPackets() const noexcept { return lost.load (std::memory_order_relaxed); }
@@ -93,6 +99,7 @@ private:
     std::atomic<bool> connected { false }, muted { false }, effectsStopped { false };
     std::atomic<int> processed { 0 }, lost { 0 };
     std::atomic<int> lastFrames { 0 };
+    std::atomic<std::uint64_t> lastPacket { 0 };
     std::atomic<float> load { 0 }, outputPeak { 0 };
     bool pluginHangs = false;
 

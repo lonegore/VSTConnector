@@ -21,7 +21,7 @@ private:
     TextLabel driverLabel, inputLabel, outputLabel, rateLabel, bufferLabel, sendLabel;
     DropDown driver, input, output, rate, buffer, send;
     TextLabel levelLabel { theme::secondaryText }, levelValue { theme::secondaryText, juce::Justification::centredRight };
-    juce::Slider level { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    TrackSlider level;
     juce::StringArray destinations;
     LevelMeter inMeter, outMeter;
     PushButton start, mute { theme::Icon::microphoneOff }, panel, report;

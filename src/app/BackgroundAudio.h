@@ -15,6 +15,7 @@ public:
     void refresh();
     void showMeters (bool visible);
     void updateControls (bool resetDropouts = false);
+    bool setVoice (const juce::String&, VoiceSpeed::Options, bool reset);
     void updateOwnership (DirectRoute&);
     void edit (const juce::String& id, bool open);
     bool flush (bool closeEditors = false, bool stop = false);

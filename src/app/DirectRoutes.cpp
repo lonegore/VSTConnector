@@ -387,8 +387,57 @@ float DirectRoute::outputPeak() noexcept
 
 void DirectRoutes::showMeters (bool visible)
 {
+    if (metersVisible == visible)
+        return;
+    metersVisible = visible;
+    if (! visible)
+        closeMeterInput();
     if (background)
         background->showMeters (visible);
+}
+
+void DirectRoutes::closeMeterInput()
+{
+    meterClient.reset();
+    meterId.clear();
+    meterStarted = false;
+}
+
+void DirectRoutes::updateMeterInput (const DirectRoute* selected)
+{
+    if (! metersVisible || ! controller.options.openMeter || changingSetup || controller.appSettings().muted)
+        return closeMeterInput();
+
+    const auto* input = monitorInput (selected && selected->direction == EndpointDirection::capture
+                                      ? selected->device().id : juce::String());
+    if (! input || input->id == controller.audioEngine().monitoredInput())
+        return closeMeterInput();
+
+    if (meterId != input->id)
+        closeMeterInput();
+
+    for (const auto& route : routes)
+        if (route->isEnabled() && route->device().id == input->id)
+        {
+            const auto receiving = route->isActive() ? route->host.receivingPackets() : route->remote.receiving;
+            if (receiving)
+            {
+                // Once our client starts the stream, closing it here would make the meter pulse on and off.
+                meterStarted = meterClient != nullptr;
+                if (! meterStarted)
+                    meterId.clear();
+                return;
+            }
+            if (meterStarted)
+                closeMeterInput();
+            if (meterId.isEmpty())
+            {
+                // Attempt once per selection. Never keep asking Windows after a permission or device error.
+                meterId = input->id;
+                meterClient = controller.options.openMeter (meterId);
+            }
+            return;
+        }
 }
 
 DirectRoute::Statistics DirectRoute::statistics() const
@@ -524,6 +573,8 @@ void DirectRoutes::setEffectsStopped (bool stopped)
 
 void DirectRoutes::applyMute()
 {
+    if (controller.appSettings().muted)
+        closeMeterInput();
     if (background && ! background->isEngine() && ! paused)
         return background->updateControls();
     for (const auto& route : routes)
@@ -545,6 +596,7 @@ void DirectRoutes::suspendEffect (const juce::String& id)
 
 bool DirectRoutes::stop()
 {
+    closeMeterInput();
     if (background && ! background->isEngine())
         background->flush (true);
     paused = true;
@@ -753,6 +805,21 @@ juce::String DirectRoutes::loadingEffect() const
             pending = route->loadingEffect();
     }
     return pending;
+}
+
+bool DirectRoutes::setVoice (const juce::String& id, VoiceSpeed::Options value, bool reset)
+{
+    for (auto& route : routes)
+        if (route->direction == EndpointDirection::capture && route->device().id == id && route->isEnabled())
+        {
+            if (background && ! background->isEngine())
+                return background->setVoice (id, value, reset);
+            route->host.voiceSpeed().configure (value);
+            if (reset)
+                route->host.voiceSpeed().reset();
+            return true;
+        }
+    return false;
 }
 
 void DirectRoutes::scheduleLoading()
@@ -1182,6 +1249,7 @@ void DirectRoutes::changeSetup (const juce::StringArray& ids, const juce::String
     if (const auto& input = controller.audioEngine().monitoredInput(); input.isNotEmpty() && (ids.contains (input, true) || action == CaptureSetup::Action::restartAudio))
         controller.setListening (false);
     changingSetup = true;
+    closeMeterInput();
     const DeviceChoice target { ids.size() == 1 ? ids[0] : juce::String(), names.joinIntoString (", ") };
 
     // Nobody can close the question of Windows for the user, so the thread must not hold up the end of the program.

@@ -53,7 +53,7 @@ StatusBar::StatusBar (AppController& appController) : controller (appController)
     setWantsKeyboardFocus (false);
 }
 
-void StatusBar::refresh (bool showDirect, bool asio)
+void StatusBar::refresh (bool showDirect, bool asio, bool voice)
 {
     setTooltip (tr (asio ? Text::asioReport : Text::audioDetails));
     russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
@@ -96,20 +96,21 @@ void StatusBar::refresh (bool showDirect, bool asio)
         return;
     }
 
-    const auto& route = controller.audioState().route();
-    const auto isRunning = controller.audioState().isRunning();
-    const auto rate = isRunning ? controller.audioEngine().sampleRateHz() : route.input.sampleRateHz;
-    const auto frames = isRunning ? controller.audioEngine().blockFrames() : controller.appSettings().bufferFrames;
+    const auto& engine = voice ? controller.voiceCable() : controller.audioEngine();
+    const auto isRunning = engine.isRunning();
+    const auto rate = isRunning ? engine.sampleRateHz() : voice ? 0.0 : controller.audioState().route().input.sampleRateHz;
+    const auto frames = isRunning ? engine.blockFrames() : controller.appSettings().bufferFrames;
     const auto dash = juce::String::charToString (0x2014);
     const auto milliseconds = [&dash, rate] (int count)
     { return rate > 0.0 ? tr (Text::milliseconds, { formatNumber (1000.0 * count / rate, 1) }) : dash; };
-    const auto dropouts = isRunning ? controller.counters().dropouts : 0;
+    const auto dropouts = isRunning ? engine.counters().dropouts : 0;
 
     display ({
         { {}, "WASAPI Shared" },
         { {}, rate > 0.0 ? formatRate (rate) : dash },
         { tr (Text::buffer), milliseconds (frames) },
-        { tr (Text::pluginLatency), milliseconds (controller.chain().latencySamples()) },
+        { tr (voice ? Text::output : Text::pluginLatency), voice ? (isRunning ? formatRate (engine.outputFormat().sampleRateHz) : dash)
+                                                                     : milliseconds (controller.chain().latencySamples()) },
         { tr (Text::dropouts), juce::String (dropouts), dropouts > 0 },
     });
 }

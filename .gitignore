@@ -30,6 +30,10 @@ apo-drafts.json*
 !/docs/screenshots/*/asio-ru.png
 !/docs/screenshots/*/asio-mix-en.png
 !/docs/screenshots/*/asio-mix-ru.png
+!/docs/screenshots/*/voice-en.png
+!/docs/screenshots/*/voice-ru.png
+!/docs/screenshots/*/voice-cable-en.png
+!/docs/screenshots/*/voice-cable-ru.png
 !/docs/screenshots/*/folders-en.png
 !/docs/screenshots/*/folders-ru.png
 !/docs/screenshots/*/import-en.png

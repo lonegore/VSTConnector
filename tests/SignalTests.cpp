@@ -150,6 +150,7 @@ public:
         testListening();
         testEditing();
         testProgressiveChain();
+        testVoiceSpeed();
         testCaptureHost();
         testBufferSizes();
     }
@@ -509,6 +510,192 @@ private:
         quiet.process (buffer);
         expectLessThan (buffer.getSample (0, 0), 0.05f);
         expectEquals (buffer.getSample (0, 479), 1.0f);
+    }
+
+    void testVoiceSpeed()
+    {
+        beginTest ("Voice speed stretches only speech, preserves stereo and runs out of delay in a pause");
+        VoiceSpeed voice;
+        voice.prepare (rateHz);
+        juce::AudioBuffer<float> block (2, 480);
+        int frame = 0;
+        bool stereo = true;
+        const auto feed = [&] (int packets, float level)
+        {
+            std::vector<float> out;
+            for (int n = 0; n < packets; ++n)
+            {
+                for (int i = 0; i < 480; ++i, ++frame)
+                {
+                    const auto value = level * static_cast<float> (std::sin (frame * (2 * std::numbers::pi * 200 / rateHz)));
+                    block.setSample (0, i, value);
+                    block.setSample (1, i, -value);
+                }
+                voice.process (block);
+                for (int i = 0; i < 480; ++i)
+                {
+                    stereo &= block.getSample (0, i) == -block.getSample (1, i);
+                    out.push_back (block.getSample (0, i));
+                }
+            }
+            return out;
+        };
+        const auto audible = [] (float x) { return std::abs (x) > 0.02f; };
+        const auto silent = [&] (const auto& samples) { return std::none_of (samples.begin(), samples.end(), audible); };
+        const auto frequency = [] (const auto& samples, int fromMs)
+        {
+            int crossings = 0;
+            for (int i = fromMs * 48; i < (fromMs + 500) * 48; ++i)
+                if (samples[i - 1] <= 0 && samples[i] > 0)
+                    ++crossings;
+            return crossings * 2;
+        };
+        const auto dry = feed (10, 0.25f);
+        frame = 0;
+        voice.configure ({ 100, 10, 0, true });
+        expect (dry == feed (10, 0.25f) && voice.status().delayMs == 0, "Unity is transparent");
+        expect (! voice.hasQueue(), "An unchanged microphone does not reserve a queue");
+        voice.configure ({ 80, 10, 0, true });
+        expect (voice.hasQueue());
+        feed (50, 0.0005f);
+        expect (! voice.status().speech && voice.status().delayMs <= 31, "Background stays at normal speed");
+        auto slow = feed (400, 0.25f);
+        expectWithinAbsoluteError (frequency (slow, 200), 160, 2);
+        expect (voice.status().speech && voice.status().delayMs >= 780 && voice.status().delayMs < 820,
+                "At four seconds the listener has heard about 3.2 seconds of the original");
+        const auto tail = feed (160, 0.0f);
+        slow.insert (slow.end(), tail.begin(), tail.end());
+        const auto start = std::find_if (slow.begin(), slow.end(), audible);
+        const auto end = std::find_if (slow.rbegin(), slow.rend(), audible).base();
+        expectWithinAbsoluteError (static_cast<int> (end - start), 5 * 48000, 1200, "Four seconds at 0.8x");
+        expect (! voice.status().speech && voice.status().delayMs == 0, "No word is skipped to catch up");
+
+        beginTest ("Steady background above the initial threshold does not grow the queue");
+        voice.reset();
+        feed (150, 0.012f);
+        expect (! voice.status().speech && voice.status().delayMs == 0);
+        feed (50, 0.25f);
+        expect (voice.status().speech && voice.status().delayMs > 70);
+        feed (80, 0.012f);
+        expect (! voice.status().speech && voice.status().delayMs == 0);
+        voice.configure ({ 80, 10, 18, true });
+        feed (50, 0.012f);
+        expect (voice.status().speech, "Manual sensitivity can admit quiet signals");
+
+        beginTest ("Fast speech starts before the end, uses a finite reserve and releases short phrases early");
+        voice.reset();
+        voice.configure ({ 125, 10, 0, true });
+        expect (silent (feed (190, 0.25f)) && voice.status().buffering);
+        const auto fast = feed (810, 0.25f);
+        expectWithinAbsoluteError (frequency (fast, 300), 250, 2);
+        expectWithinAbsoluteError (frequency (fast, 7450), 250, 2);
+        expect (! silent (feed (80, 0.25f)) && voice.status().limited, "No underrun in a longer sentence");
+        feed (80, 0.0f);
+        expect (silent (feed (30, 0.25f)));
+        expect (! silent (feed (45, 0.0f)), "A short phrase need not wait for two seconds");
+        expect (stereo);
+
+        beginTest ("A cap, bypass, discard and mute never replay old words");
+        voice.reset();
+        voice.configure ({ 75, 1, 0, true });
+        feed (650, 0.25f);
+        expect (voice.status().limited && voice.status().delayMs <= 1010 && voice.status().delayMs > 940);
+        voice.configure ({});
+        expect (! silent (feed (50, 0)) && voice.status().draining);
+        feed (120, 0);
+        expect (! voice.status().draining && voice.status().delayMs == 0);
+        voice.configure ({ 75, 10, 0, true });
+        feed (80, 0.25f);
+        voice.reset();
+        expect (silent (feed (40, 0)));
+        feed (80, 0.25f);
+        voice.setMuted (true);
+        expectEquals (voice.status().delayMs, 0);
+        voice.setMuted (false);
+        expect (silent (feed (40, 0)));
+
+        beginTest ("Stopping the voice cable finishes queued words but admits no new microphone input");
+        voice.prepare (rateHz, VoiceSpeed::Output::cable);
+        voice.configure ({ 80, 10, 0, true });
+        feed (200, 0.1f);
+        voice.configure ({});
+        const auto queued = feed (30, 0.9f);
+        expect (! silent (queued) && voice.status().draining);
+        expect (*std::max_element (queued.begin(), queued.end()) < 0.11f, "Only the original phrase is in the queue");
+        feed (40, 0.9f);
+        expect (! voice.status().draining && silent (feed (50, 0.9f)), "No dry voice leaks after stop");
+        voice.prepare (rateHz);
+        expect (! voice.hasQueue(), "A disabled route releases its queue on stream change");
+        expect (! silent (feed (10, 0.9f)), "The same switch on APO leaves the ordinary microphone live");
+
+        beginTest ("Quiet words over a steady hum, isolated keyboard clicks and a changing rate");
+        for (const int hz : { 44100, 48000, 96000 })
+        {
+            VoiceSpeed test;
+            test.configure ({ 75, 1, 0, true });
+            test.prepare (hz);
+            juce::AudioBuffer<float> packet (2, hz / 100);
+            float previous = 0, jump = 0, quietPeak = 0;
+            bool clickDetected = false;
+            for (int n = 0; n < 1900; ++n)
+            {
+                if (n == 300)
+                    test.configure ({ 125, 1, 0, true });
+                if (n == 1300)
+                    test.configure ({ 75, 1, 0, true });
+                for (int i = 0; i < packet.getNumSamples(); ++i)
+                {
+                    const auto t = (n * packet.getNumSamples() + i) * (2 * std::numbers::pi / hz);
+                    auto x = static_cast<float> (0.001 * (1.0 + 0.25 * std::sin (3 * t)) * std::sin (100 * t));
+                    // A 1 ms click can straddle two detector intervals.
+                    const auto click = n % 34 == 0 ? 0 : hz / 200 - hz / 2000;
+                    if (n < 100 && n % 17 == 0 && i >= click && i < click + hz / 1000)
+                        x += 0.1f;
+                    if (n >= 100 && n < 1750)
+                        x += static_cast<float> ((n < 160 ? 0.009 : 0.15) * std::sin (200 * t));
+                    for (int c = 0; c < 2; ++c)
+                        packet.setSample (c, i, x);
+                }
+                test.process (packet);
+                if (n < 100)
+                    clickDetected |= test.status().speech || test.status().delayMs != 0;
+                for (int i = 0; i < packet.getNumSamples(); ++i)
+                {
+                    const float x = packet.getSample (0, i);
+                    if (n >= 103 && n < 106)
+                        quietPeak = std::max (quietPeak, std::abs (x));
+                    if (n >= 105)
+                        jump = std::max (jump, std::abs (x - previous));
+                    previous = x;
+                }
+                if (n == 99)
+                    expect (! clickDetected, "Clicks do not fill the queue at " + juce::String (hz) + " Hz");
+                if (n == 144)
+                    expect (quietPeak > 0.007f && test.status().speech && test.status().delayMs > 80, "Quiet onset");
+                if (n == 1200 || n == 1749)
+                    expect (test.status().limited && test.status().delayMs <= 1010);
+            }
+            expect (jump < 0.012f && ! test.status().speech && test.status().delayMs == 0, "Smooth rate changes");
+        }
+
+        beginTest ("Long uninterrupted speech wraps the queue and reaches the live edge without gaps");
+        for (const int percent : { 75, 125 })
+        {
+            voice.reset();
+            voice.configure ({ percent, 10, 0, true });
+            bool continuous = true;
+            for (int second = 0; second < 70; ++second)
+            {
+                const auto phrase = feed (100, 0.15f);
+                if (second >= 3)
+                    for (int i = 0; i < 48000; i += 480)
+                        continuous &= std::any_of (phrase.begin() + i, phrase.begin() + i + 480, audible);
+            }
+            expect (continuous && voice.status().limited, "No missing 10 ms block across ring wraps");
+            expectWithinAbsoluteError (voice.status().delayMs, percent == 75 ? 10000 : 0, 60);
+            feed (1100, 0.0f);
+            expectEquals (voice.status().delayMs, 0);
+        }
     }
 
     void testProgressiveChain()

@@ -90,6 +90,7 @@ bool CaptureHost::stop()
 
     cancelPendingUpdate();
     guitar.close();
+    voiceSpeed().prepare (0);
     outputPeak = 0;
     prepared = 0;
     return true;
@@ -123,6 +124,8 @@ void CaptureHost::handleAsyncUpdate()
         {
             prepared = 0;
             signalPath.prepare (wanted.sampleRateHz, wanted.maxFrames);
+            if (endpoint.startsWith ("{0.0.1."))
+                voiceSpeed().prepare (wanted.sampleRateHz);
             if (onPrepare)
                 onPrepare (wanted.sampleRateHz, wanted.maxFrames);
         });
@@ -138,6 +141,7 @@ void CaptureHost::handleAsyncUpdate()
 
 void CaptureHost::setMuted (bool shouldBeMuted) noexcept
 {
+    voiceSpeed().setMuted (shouldBeMuted);
     muted = shouldBeMuted;
     SetEvent (nudged.get());
 }
@@ -168,6 +172,13 @@ std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
     return result;
 }
 
+bool CaptureHost::receivingPackets() const noexcept
+{
+    // A Windows graph can stay connected without sending audio. Silence still sends packets.
+    const auto last = lastPacket.load (std::memory_order_relaxed);
+    return last != 0 && GetTickCount64() - last < 300;
+}
+
 void CaptureHost::run()
 {
     const juce::ScopedNoDenormals noDenormals;
@@ -175,11 +186,13 @@ void CaptureHost::run()
     const auto task = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
     std::unique_ptr<Connection> streams[apo::sessionSlots];
     Connection* active = nullptr;
-    ULONGLONG lastPacket = 0, nextSearch = 0;
+    lastPacket.store (0, std::memory_order_relaxed);
+    ULONGLONG nextSearch = 0;
     uint64_t guitarFormat = 0;
     const auto selectStream = [&] (Connection* stream)
     {
         active = stream;
+        voiceSpeed().reset();
         outputPeak = 0;
         connected = stream != nullptr;
         load = 0;
@@ -249,7 +262,9 @@ void CaptureHost::run()
         const auto received = GetTickCount64();
         if (event == WAIT_TIMEOUT || event == WAIT_OBJECT_0 + 1)
         {
-            if (! active || received - lastPacket >= handoverMs)
+            if (active && ! receivingPackets())
+                voiceSpeed().reset();
+            if (! active || received - lastPacket.load (std::memory_order_relaxed) >= handoverMs)
                 signalPath.idle();
             continue;
         }
@@ -261,7 +276,7 @@ void CaptureHost::run()
         if (active != connection)
         {
             // Never mix two Windows sessions in one stateful plugin chain.
-            if (active && received - lastPacket < handoverMs)
+            if (active && received - lastPacket.load (std::memory_order_relaxed) < handoverMs)
             {
                 auto& exchange = *connection->exchange;
                 if (const auto frames = apo::takeRequest (exchange, block))
@@ -273,7 +288,7 @@ void CaptureHost::run()
             }
             selectStream (connection);
         }
-        lastPacket = received;
+        lastPacket.store (received, std::memory_order_relaxed);
         answer (*connection);
     }
 

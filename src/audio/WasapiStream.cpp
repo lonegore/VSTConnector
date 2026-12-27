@@ -53,6 +53,22 @@ WasapiStream::~WasapiStream()
     close();
 }
 
+std::unique_ptr<WasapiStream::Client> WasapiStream::openMeter (const juce::String& endpointId)
+{
+    // The APO already reports the processed peak. Discard the shared capture packets here.
+    struct Meter final : Client
+    {
+        WasapiStream input { EndpointDirection::capture, *this };
+    };
+    EndpointFormat format;
+    auto meter = std::make_unique<Meter>();
+    if (EndpointCatalog::queryFormat (endpointId, format).failed()
+        || meter->input.open (endpointId, format.defaultPeriodFrames).failed()
+        || meter->input.start().failed())
+        return {};
+    return meter;
+}
+
 double WasapiStream::nowSeconds() noexcept
 {
     return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks());

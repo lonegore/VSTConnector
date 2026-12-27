@@ -1,11 +1,13 @@
 #pragma once
 
 #include "audio/OutputFeed.h"
+#include "audio/VoiceSpeed.h"
 #include "state/Language.h"
 
 #include <juce_core/juce_core.h>
 
 #include <vector>
+#include <map>
 
 /** A device the user has chosen. The label is shown while the device is missing. */
 struct DeviceChoice
@@ -33,11 +35,21 @@ struct Settings
     DeviceChoice input;
     DeviceChoice output;
     DeviceChoice monitor;
+    DeviceChoice voiceInput, voiceOutput;
     ChannelChoice inputChannels = ChannelChoice::both;
     ChannelChoice outputChannels = ChannelChoice::both;
     int bufferFrames = 480;
     float monitorLevelDb = -18.0f;
     bool muted = false;
+    // Empty key: virtual cable. The enabled switch lives only in the current audio session.
+    std::map<juce::String, VoiceSpeed::Options> voices;
+    juce::String voiceSource; // Empty until the first choice, then "cable" or an APO endpoint.
+    juce::String voicePanelArrangement;
+    VoiceSpeed::Options voice (const juce::String& source) const
+    {
+        const auto it = voices.find (source);
+        return it == voices.end() ? VoiceSpeed::Options{} : it->second;
+    }
 
     std::vector<PluginFolder> folders;
     juce::String activeProfileId;

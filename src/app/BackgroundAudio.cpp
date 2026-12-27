@@ -6,6 +6,13 @@ namespace
 // The mapping disappears with the last process. Commands only refer to the current user's saved effects.
 // Use the spare byte before flush. Older clients expect continuous status updates.
 enum class Delivery : unsigned char { legacy, continuous, requested, pending };
+struct VoiceCommand
+{
+    char source[96];
+    int options;
+    bool reset, changed;
+};
+using VoiceCommands = std::array<VoiceCommand, 32>;
 struct Control
 {
     DWORD engine, client;
@@ -14,7 +21,9 @@ struct Control
     unsigned flush, completed;
     bool saved;
     char editor[128], retry[128], error[2048];
-    char status[256 * 1024];
+    // Preserve the offsets and total size of the existing control mapping.
+    char status[256 * 1024 - sizeof (VoiceCommands)];
+    VoiceCommands voices;
 };
 
 struct Lock
@@ -80,6 +89,7 @@ BackgroundAudio::BackgroundAudio (DirectRoutes& owner)
     if (engine)
     {
         data.engine = GetCurrentProcessId();
+        data.voices = {};
         data.status[0] = 0;
         data.error[0] = 0;
         if (! alive (data.client))
@@ -91,6 +101,10 @@ BackgroundAudio::BackgroundAudio (DirectRoutes& owner)
     }
     else
     {
+        if (alive (data.engine))
+            for (const auto& cmd : data.voices)
+                if (cmd.source[0])
+                    app.settings.voices[juce::String::fromUTF8 (cmd.source, sizeof (cmd.source))] = VoiceSpeed::Options::unpack (cmd.options);
         data.client = GetCurrentProcessId();
         data.delivery = Delivery::legacy;
         data.editor[0] = data.retry[0] = 0;
@@ -181,6 +195,23 @@ void BackgroundAudio::showMeters (bool visible)
     }
     if (isTimerRunning() && ! engine)
         startTimer (meters ? intervalMs : statusIntervalMs);
+}
+
+bool BackgroundAudio::setVoice (const juce::String& id, VoiceSpeed::Options value, bool reset)
+{
+    const Lock lock (channel->mutex.get());
+    if (! lock || ! channel->data || ! alive (channel->data->engine))
+        return false;
+    for (auto& cmd : channel->data->voices)
+        if (! cmd.source[0] || id == juce::String::fromUTF8 (cmd.source, sizeof (cmd.source)))
+        {
+            id.copyToUTF8 (cmd.source, sizeof (cmd.source));
+            cmd.options = value.pack();
+            cmd.reset |= reset;
+            cmd.changed = true;
+            return true;
+        }
+    return false;
 }
 
 void BackgroundAudio::updateControls (bool resetDropouts)
@@ -291,6 +322,8 @@ void BackgroundAudio::runEngine()
     bool refreshRequested, close, stop, muted, reset, effectsStopped, pending;
     unsigned ticket;
     juce::String editor, retry;
+    VoiceCommands voices;
+    size_t voiceCount = 0;
     DWORD client;
     {
         const Lock lock (channel->mutex.get(), 0);
@@ -313,6 +346,12 @@ void BackgroundAudio::runEngine()
         editor = juce::String::fromUTF8 (data.editor, sizeof (data.editor));
         retry = juce::String::fromUTF8 (data.retry, sizeof (data.retry));
         data.editor[0] = data.retry[0] = 0;
+        for (auto& cmd : data.voices)
+            if (cmd.changed || (refreshRequested && cmd.source[0]))
+            {
+                voices[voiceCount++] = cmd;
+                cmd.reset = cmd.changed = false;
+            }
     }
     if (reset)
         routes.resetDropouts();
@@ -325,6 +364,12 @@ void BackgroundAudio::runEngine()
     }
     if (refreshRequested)
         reload();
+    for (size_t i = 0; i < voiceCount; ++i)
+    {
+        const auto& cmd = voices[i];
+        routes.setVoice (juce::String::fromUTF8 (cmd.source, sizeof (cmd.source)),
+                         VoiceSpeed::Options::unpack (cmd.options), cmd.reset);
+    }
     // Windows can report the old endpoint gone before the UI sends the new assignment.
     if (! client && ! routes.hasDevices())
         stop = true;
@@ -574,7 +619,11 @@ void BackgroundAudio::publish()
         auto& values = *row.getDynamicObject();
         values.setProperty ("id", route->choice.id);
         if (route->direction == EndpointDirection::capture)
+        {
             values.setProperty ("mix", route->host.mixToken());
+            values.setProperty ("receiving", route->host.receivingPackets());
+            values.setProperty ("voice", route->host.voiceSpeed().status().pack());
+        }
         values.setProperty ("link", static_cast<int> (stats.link));
         values.setProperty ("frames", stats.frames);
         values.setProperty ("lost", stats.lost);
@@ -620,10 +669,10 @@ void BackgroundAudio::receive()
             channel->data->error[0] = 0;
         }
         auto& delivery = channel->data->delivery;
-        if (meters && delivery == Delivery::requested)
+        if (delivery == Delivery::requested)
             return;
         if (delivery != Delivery::legacy)
-            delivery = meters ? Delivery::requested : Delivery::continuous;
+            delivery = Delivery::requested;
         text = juce::String::fromUTF8 (channel->data->status, sizeof (Control::status));
     }
     const auto list = juce::JSON::parse (text);
@@ -646,7 +695,8 @@ void BackgroundAudio::receive()
             changed |= stats.link != link || route->remoteLoading != loading || (stats.frames == 0) != (frames == 0);
             changed |= stats.preparing != preparing;
             stats = { link, frames, row["lost"], row["latency"], row["active"], row["load"], preparing,
-                      row["peak"], juce::Time::getMillisecondCounter() };
+                       row["peak"], juce::Time::getMillisecondCounter(), row["receiving"],
+                       VoiceSpeed::Status::unpack (row["voice"]) };
             route->sampleRate = row["rate"];
             route->maximumFrames = row["maximum"];
             route->remoteLoading = loading;

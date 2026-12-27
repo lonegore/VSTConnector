@@ -215,6 +215,7 @@ public:
         const auto isBusy = owner.routes.isChangingSetup();
         const auto isEnabled = route.isEnabled();
         meter.setVisible (isEnabled);
+        meter.setTooltip (isInput() ? tr (Text::meterInputHint) : juce::String());
         power.setEnabled (isEnabled && owner.routes.canToggleEffects() && owner.routes.fileState() != DirectRoutes::FileState::unreadable);
         power.setToggleState (isEnabled && route.areEffectsOn(), juce::dontSendNotification);
         power.setTitle (tr (power.getToggleState() ? Text::deviceEffectsOff : Text::deviceEffectsOn));
@@ -615,6 +616,7 @@ void DirectPage::select (Group* group)
     if (selected != group)
     {
         selected = group;
+        routes.updateMeterInput (selectedRoute());
         monitor.refresh();
         content.repaint();
         if (onProfileChanged)

@@ -9,6 +9,7 @@
 #include "ui/Sheet.h"
 #include "ui/StatusBar.h"
 #include "ui/Workspace.h"
+#include "ui/VoicePanel.h"
 
 /** The whole content of the main window. */
 class MainView final : public juce::Component, public juce::DragAndDropContainer, private juce::ChangeListener, private juce::Timer
@@ -62,6 +63,8 @@ private:
     void askForNewProfile();
     void positionPages();
     void finishPageTurn();
+    bool showingApo() const;
+    void updateMeterInput();
 
     static constexpr int frame = 6; // between the window edge and the work area
 
@@ -70,7 +73,7 @@ private:
     struct Tab final : PushButton
     {
         void paintButton (juce::Graphics&, bool, bool) override;
-    } cableTab, directTab, asioTab;
+    } cableTab, directTab, asioTab, voiceTab;
     juce::Component pages;
     DirectPage directPage;
     AudioPanel audioPanel;
@@ -82,6 +85,7 @@ private:
     ChainPanel asioChain;
     CatalogPanel asioCatalog;
     Workspace asioWorkspace;
+    VoicePanel voicePanel;
     AppController::Page activePage = AppController::Page::cable;
     juce::VBlankAttachment pageFrames;
     double pagePosition = 0.0;

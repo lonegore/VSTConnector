@@ -12,6 +12,7 @@ struct AudioRoute
     ChannelChoice inputChannels = ChannelChoice::both;
     ChannelChoice outputChannels = ChannelChoice::both;
     int bufferFrames = 480;
+    bool voiceOnly = false;
 };
 
 /** The buffer sizes on offer: common ones, and the device's own periods.

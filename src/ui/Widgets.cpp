@@ -88,6 +88,52 @@ void RowMotion::handleAsyncUpdate()
         frames = {};
 }
 
+TrackSlider::TrackSlider() : Slider (LinearHorizontal, NoTextBox)
+{
+    setScrollWheelEnabled (false);
+}
+
+void TrackSlider::valueChanged()
+{
+    if (! painted || dragging || ! isShowing() || ! getPeer())
+    {
+        progress = 1;
+        return;
+    }
+    from = displayed;
+    target = getValue();
+    progress = 0;
+    motion.start (false);
+}
+
+void TrackSlider::mouseDrag (const juce::MouseEvent& event)
+{
+    const juce::ScopedValueSetter<bool> followPointer (dragging, true);
+    progress = 1;
+    Slider::mouseDrag (event);
+    repaint();
+}
+
+bool TrackSlider::advance (double seconds, double share)
+{
+    progress = share >= 1 || ! isShowing() ? 1 : std::min (1.0, progress + seconds / theme::unrollSeconds);
+    repaint();
+    return progress < 1;
+}
+
+void TrackSlider::paint (juce::Graphics& g)
+{
+    // Silent updates (e.g. selecting a different microphone) replace the current animation.
+    if (getValue() != target)
+        progress = 1;
+    painted = true;
+    displayed = progress < 1 ? std::lerp (from, target, theme::easedOut (progress)) : getValue();
+    auto& look = getLookAndFeel();
+    const auto area = look.getSliderLayout (*this).sliderBounds;
+    look.drawLinearSlider (g, area.getX(), area.getY(), area.getWidth(), area.getHeight(),
+                           getPositionOfValue (displayed), 0, 0, LinearHorizontal, *this);
+}
+
 bool WheelScroll::move (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
     const auto& bar = viewport.getVerticalScrollBar();
@@ -255,6 +301,17 @@ LevelMeter::LevelMeter (Layout placement) : layout (placement)
     updateText();
 }
 
+void LevelMeter::reset()
+{
+    peakDb = textPeak = shownDb = silence;
+    holdSeconds = 0;
+    shownSegments = 0;
+    peakSegment = 0;
+    hasClipped = false;
+    updateText();
+    repaint();
+}
+
 void LevelMeter::setPeak (float peak, double seconds)
 {
     constexpr auto peakHoldSeconds = 0.4;
@@ -331,7 +388,10 @@ juce::String LevelMeter::getTooltip()
 {
     if (hasClipped)
         return tr (Text::clipping);
-    return layout == Layout::deviceHeader ? tr (Text::devicePeak) : juce::SettableTooltipClient::getTooltip();
+    const auto hint = juce::SettableTooltipClient::getTooltip();
+    if (layout == Layout::deviceHeader)
+        return tr (Text::devicePeak) + (hint.isEmpty() ? juce::String() : "\n" + hint);
+    return hint;
 }
 
 juce::Rectangle<int> LevelMeter::barArea() const

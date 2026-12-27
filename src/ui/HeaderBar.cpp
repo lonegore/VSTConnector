@@ -50,7 +50,10 @@ StatusLine currentStatus (AppController& controller, const juce::String& separat
     juce::StringArray parts;
 
     const auto asio = controller.asioRoute().status();
-    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices() && asio == AppController::Status::stopped)
+    const auto voice = controller.voiceCable().isRunning() ? (controller.appSettings().muted ? AppController::Status::muted : AppController::Status::running)
+                                                          : AppController::Status::stopped;
+    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices()
+        && asio == AppController::Status::stopped && voice == AppController::Status::stopped)
         return { statusName (cable), cable };
     if (cable != AppController::Status::stopped)
         parts.add (tr (Text::cableTab) + ": " + statusName (cable));
@@ -58,7 +61,9 @@ StatusLine currentStatus (AppController& controller, const juce::String& separat
         parts.add (tr (Text::directMode) + ": " + statusName (direct));
     if (asio != AppController::Status::stopped)
         parts.add ("ASIO: " + statusName (asio));
-    return { parts.joinIntoString (separator), std::max ({ cable, direct, asio }) };
+    if (voice != AppController::Status::stopped)
+        parts.add (tr (Text::voiceSpeed) + ": " + statusName (voice));
+    return { parts.joinIntoString (separator), std::max ({ cable, direct, asio, voice }) };
 }
 
 HeaderBar::HeaderBar (AppController& appController) : controller (appController)
@@ -79,8 +84,11 @@ HeaderBar::HeaderBar (AppController& appController) : controller (appController)
         button->setWantsKeyboardFocus (false);
 }
 
-void HeaderBar::refresh (const DirectPage* direct, bool asio)
+void HeaderBar::refresh (const DirectPage* direct, bool asio, bool voice)
 {
+    profileLabel.setVisible (! voice);
+    profileBox.setVisible (! voice);
+    profilesButton.setVisible (! voice);
     profileLabel.setText (tr (Text::profile), juce::dontSendNotification);
     profilesButton.setButtonText (tr (Text::profilesButton));
     settingsButton.setButtonText (tr (Text::settings));
@@ -159,7 +167,7 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (statusColour);
     g.setFont (theme::font());
     const auto textX = statusX + 18;
-    const auto space = profileLabel.getX() - textX - 8;
+    const auto space = (profileLabel.isVisible() ? profileLabel.getX() : settingsButton.getX()) - textX - 8;
     const auto fits = juce::GlyphArrangement::getStringWidthInt (theme::font(), statusText) < space;
     g.drawText (fits ? statusText : shortStatusText, textX, 0, space, getHeight(), juce::Justification::centredLeft, true);
 }

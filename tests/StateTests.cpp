@@ -181,12 +181,23 @@ private:
         settings.muted = settings.startMinimised = settings.startProcessing = true;
         settings.folders = { { "C:\\A", true }, { "C:\\B", false } };
         settings.monitorLevelDb = -30.0f;
+        settings.voices[""] = { 120, 7, -4, true };
+        settings.voices["input"] = { 80, 3, 5, true };
+        settings.voiceInput = { "mic-2", "Second microphone" };
+        settings.voiceOutput = { "line-2", "Second cable" };
+        settings.voiceSource = "input";
+        settings.voicePanelArrangement = "speed,signal|monitoring";
         settings.confirmedStart = settings.startSignature();
         expect (settings.save (file).wasOk() && settings.save (file).wasOk());
 
         const auto check = [this, &settings] (const Settings& loaded)
         {
+            expect (loaded.voice ("") == VoiceSpeed::Options { 120, 7, -4, false }
+                    && loaded.voice ("input") == VoiceSpeed::Options { 80, 3, 5, false },
+                    "Per-source speed is saved; enabling it is session-only");
             expect (loaded.language == settings.language && loaded.input == settings.input && loaded.folders == settings.folders
+                    && loaded.voiceInput == settings.voiceInput && loaded.voiceOutput == settings.voiceOutput
+                    && loaded.voiceSource == settings.voiceSource && loaded.voicePanelArrangement == settings.voicePanelArrangement
                     && loaded.inputChannels == settings.inputChannels && loaded.bufferFrames == 960 && loaded.muted
                     && loaded.startMinimised && loaded.startProcessing && loaded.monitorLevelDb == -30.0f
                     && loaded.confirmedStart == loaded.startSignature());

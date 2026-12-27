@@ -155,8 +155,8 @@ void SafeStartSheet::resized()
     label.setBounds (area.withTrimmedBottom (40));
 }
 
-DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
-    : Sheet (460, 468), controller (appController), direct (showDirect)
+DetailsSheet::DetailsSheet (AppController& appController, bool showDirect, bool voiceCable)
+    : Sheet (460, 468), controller (appController), direct (showDirect), voice (voiceCable)
 {
     addAndMakeVisible (hint);
     addAndMakeVisible (resetButton);
@@ -174,7 +174,7 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect)
         if (direct)
             controller.directRoutes().resetDropouts();
         else
-            controller.resetCounters();
+            controller.resetCounters (voice);
         refresh();
     };
     closeButton.onClick = [this] { close(); };
@@ -222,21 +222,23 @@ std::vector<DetailsSheet::Line> DetailsSheet::directLines() const
 
 std::vector<DetailsSheet::Line> DetailsSheet::cableLines() const
 {
-    const auto& engine = controller.audioEngine();
-    const auto isRunning = controller.audioState().isRunning();
+    const auto& engine = voice ? controller.voiceCable() : controller.audioEngine();
+    const auto isRunning = engine.isRunning();
     const auto dash = juce::String::charToString (0x2014);
     const auto rate = engine.sampleRateHz();
-    const auto counters = controller.counters();
+    const auto counters = engine.counters();
+    const auto addedDelay = voice ? engine.voiceSpeed().status().delayMs * 0.001
+                                  : rate > 0.0 ? controller.chain().latencySamples() / rate : 0.0;
     const auto whenRunning = [isRunning, &dash] (const juce::String& value) { return isRunning ? value : dash; };
     const auto milliseconds = [] (double seconds) { return tr (Text::milliseconds, { formatNumber (seconds * 1000.0, 1) }); };
 
     return {
         { Text::detailsMode, Text::detailsModeHint, "WASAPI Shared, float32" },
-        { Text::detailsRequested, Text::detailsRequestedHint, juce::String (controller.appSettings().bufferFrames) },
+        { Text::detailsRequested, Text::detailsRequestedHint, voice ? whenRunning (juce::String (engine.blockFrames())) : juce::String (controller.appSettings().bufferFrames) },
         { Text::detailsInputPeriod, Text::detailsInputPeriodHint, whenRunning (isRunning ? formatBuffer (engine.inputFormat().periodFrames, rate) : dash) },
-        { Text::detailsOutputPeriod, Text::detailsOutputPeriodHint, whenRunning (isRunning ? formatBuffer (engine.outputFormat().periodFrames, rate) : dash) },
+        { Text::detailsOutputPeriod, Text::detailsOutputPeriodHint, isRunning ? formatBuffer (engine.outputFormat().periodFrames, engine.outputFormat().sampleRateHz) : dash },
         { Text::detailsBlock, Text::detailsBlockHint, whenRunning (isRunning ? formatBuffer (engine.blockFrames(), rate) : dash) },
-        { Text::detailsPath, Text::detailsPathHint, whenRunning (milliseconds (counters.pathSeconds + (rate > 0.0 ? controller.chain().latencySamples() / rate : 0.0))) },
+        { Text::detailsPath, Text::detailsPathHint, whenRunning (milliseconds (counters.pathSeconds + addedDelay)) },
         { Text::detailsLoad, Text::detailsLoadHint, whenRunning (formatNumber (counters.load * 100.0, 1) + " %") },
         { Text::detailsDrift, Text::detailsDriftHint, whenRunning (formatNumber (counters.driftPpm, 1) + " ppm") },
         { Text::dropouts, Text::dropoutsHint, whenRunning (juce::String (counters.dropouts)) },

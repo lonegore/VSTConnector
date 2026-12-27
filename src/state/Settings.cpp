@@ -65,11 +65,23 @@ bool parse (const juce::String& text, Settings& settings)
     settings.input = deviceFrom (json["input"]);
     settings.output = deviceFrom (json["output"]);
     settings.monitor = deviceFrom (json["monitor"]);
+    settings.voiceInput = deviceFrom (json["voiceInput"]);
+    settings.voiceOutput = deviceFrom (json["voiceOutput"]);
+    settings.voiceSource = json["voiceSource"].toString();
+    settings.voicePanelArrangement = json["voicePanelArrangement"].toString();
     settings.inputChannels = channelsFrom (json["inputChannels"]);
     settings.outputChannels = channelsFrom (json["outputChannels"]);
     settings.bufferFrames = juce::jlimit (16, 16384, static_cast<int> (json["bufferFrames"]));
     settings.monitorLevelDb = juce::jlimit (-60.0f, 0.0f, static_cast<float> (json["monitorLevelDb"]));
     settings.muted = json["muted"];
+    settings.voices.clear();
+    if (const auto* voices = json["voiceSpeed"].getArray())
+        for (const auto& item : *voices)
+            if (item["source"].isString() && item["percent"].isInt() && item["limit"].isInt() && item["sensitivity"].isInt())
+            {
+                const VoiceSpeed::Options value { item["percent"], item["limit"], item["sensitivity"] };
+                settings.voices[item["source"].toString()] = VoiceSpeed::Options::unpack (value.pack());
+            }
     settings.activeProfileId = json["activeProfile"].toString();
     settings.confirmedStart = json["confirmedStart"].toString();
     settings.startMinimised = json["startMinimised"];
@@ -154,11 +166,29 @@ juce::Result Settings::save (const juce::File& file) const
     json->setProperty ("input", toJson (input));
     json->setProperty ("output", toJson (output));
     json->setProperty ("monitor", toJson (monitor));
+    json->setProperty ("voiceInput", toJson (voiceInput));
+    json->setProperty ("voiceOutput", toJson (voiceOutput));
+    json->setProperty ("voiceSource", voiceSource);
+    json->setProperty ("voicePanelArrangement", voicePanelArrangement);
     json->setProperty ("inputChannels", toString (inputChannels));
     json->setProperty ("outputChannels", toString (outputChannels));
     json->setProperty ("bufferFrames", bufferFrames);
     json->setProperty ("monitorLevelDb", monitorLevelDb);
     json->setProperty ("muted", muted);
+    if (! voices.empty())
+    {
+        juce::Array<juce::var> entries;
+        for (const auto& [id, voice] : voices)
+        {
+            auto* entry = new juce::DynamicObject();
+            entries.add (entry);
+            entry->setProperty ("source", id);
+            entry->setProperty ("percent", voice.percent);
+            entry->setProperty ("limit", voice.limitSeconds);
+            entry->setProperty ("sensitivity", voice.sensitivityDb);
+        }
+        json->setProperty ("voiceSpeed", entries);
+    }
     json->setProperty ("folders", folderList);
     json->setProperty ("activeProfile", activeProfileId);
     json->setProperty ("confirmedStart", confirmedStart);

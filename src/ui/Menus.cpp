@@ -97,7 +97,7 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
     const auto status = controller.status();
     const auto isActive = status != AppController::Status::stopped && status != AppController::Status::error;
     const auto isMuted = controller.appSettings().muted;
-    const auto isListening = controller.audioState().isListening();
+    const auto isListening = controller.isListening();
 
     juce::PopupMenu profiles;
 
@@ -109,6 +109,30 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
     menu.addItem (tr (Text::showWindow), showWindow);
     menu.addSeparator();
     menu.addItem (tr (Text::mute), true, isMuted, [&controller, isMuted] { controller.setMuted (! isMuted); });
+    juce::PopupMenu voice;
+    const auto addVoice = [&] (const juce::String& id, const juce::String& name, VoiceSpeed::Status state)
+    {
+        const auto enabled = controller.appSettings().voice (id).enabled;
+        if (! enabled && ! state.draining)
+            return;
+        voice.addSectionHeader (name);
+        voice.addItem (tr (id.isEmpty() ? Text::stop : Text::voiceOff), enabled, false, [&controller, id]
+        {
+            auto options = controller.appSettings().voice (id);
+            options.enabled = false;
+            controller.setVoice (id, options);
+        });
+        voice.addItem (tr (Text::voiceClear), [&controller, id]
+        {
+            controller.setVoice (id, controller.appSettings().voice (id), true);
+        });
+    };
+    addVoice ({}, tr (Text::voiceCable), controller.voiceCable().voiceSpeed().status());
+    for (const auto& route : controller.directRoutes().all())
+        if (route->isEnabled() && route->direction == EndpointDirection::capture)
+            addVoice (route->device().id, route->device().label, route->voiceStatus());
+    if (voice.getNumItems() > 0)
+        menu.addSubMenu (tr (Text::voiceSpeed), std::move (voice));
     if (auto& guitar = controller.asioRoute(); guitar.audio().isOpen())
     {
         juce::PopupMenu asio;

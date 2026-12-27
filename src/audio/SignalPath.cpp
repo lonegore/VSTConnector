@@ -36,6 +36,7 @@ void SignalPath::process (juce::AudioBuffer<float>& stereo) noexcept
     }
 
     chain.process (stereo);
+    voice.process (stereo);
     fade.applyGain (stereo, stereo.getNumSamples());
 }
 

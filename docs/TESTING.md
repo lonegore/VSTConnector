@@ -45,6 +45,20 @@ startup and checks that the first two effects and the output device keep process
 plugins load last. `Signal` checks both channels sample by sample across a plugin's reported
 latency and 5 ms fade, including transitions that span several packets.
 The per-device meters are checked after effects and mute, including a peak and return to silence across the engine process boundary.
+An injected meter client tests visibility, mute, an existing capture stream, and an idle but connected APO graph.
+Voice speed tests measure the duration and pitch of synthetic stereo phrases, buffering and delay limits, queue clearing,
+background engine control and the separation between saved values and the session-only switch. On cable stop,
+the remaining words play out while a louder test signal at the input stays out of the output.
+Tests at 44.1, 48 and 96 kHz cover a quiet onset over a varying hum, 1 ms clicks across detector
+boundaries, and live changes from 0.75× to 1.25× and back. They check that a microphone at unity
+needs no queue and that 70 seconds of continuous speech survive multiple buffer wraps.
+`State` and `Ui` cover the last selected source, panel arrangement and tray actions.
+The UI tests select an independent cable output, check the first tab's settings, reject a second
+speed change on one microphone and check the layout at several window sizes. In both modes,
+each slider spans the panel with its label and value above it. Only the width of
+the speed controls grows. Signal and Monitoring stay aligned with the right edge at a fixed height.
+`Ui` checks intermediate slider positions on click and double-click reset, immediate dragging
+and a single value change per click, including when Windows animations are off.
 UI tests check the gap below the device selector, the smoothed dB readout and immediate peak and clip indications.
 `Ui` checks the compact header on a collapsed device at minimum window size in both languages.
 It moves a powered-off test chain between two simulated devices, verifies the processed level after

@@ -57,6 +57,8 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
                                                                          CaptureSetup::Places::ofWindows(), apo::systemPrefix }
                                              : BackgroundAudio::testOptions (folder, executable);
         options.role = isEngine() ? AppController::Role::engine : AppController::Role::interfaceOnly;
+        if (! isEngine() && folder == juce::File())
+            options.openMeter = WasapiStream::openMeter;
         controller = std::make_unique<AppController> (std::move (options));
         trayIcon = std::make_unique<TrayIcon> (*controller, isEngine());
         trayIcon->onSessionEnd = [this] { systemRequestedQuit(); };

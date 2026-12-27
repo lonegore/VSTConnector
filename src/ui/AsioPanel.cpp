@@ -21,7 +21,6 @@ AsioPanel::AsioPanel (AppController& controller) : app (controller), route (app.
         box->onChange = [this] { apply(); };
     level.setRange (AsioRoute::minSendDb, AsioRoute::maxSendDb, 1.0);
     level.setDoubleClickReturnValue (true, 0.0);
-    level.setScrollWheelEnabled (false);
     level.setMouseClickGrabsKeyboardFocus (false);
     level.textFromValueFunction = [] (double db)
     {

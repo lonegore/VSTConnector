@@ -90,6 +90,10 @@ enum class Text
     asioTotal, asioReset, asioMuted, asioRateChanged, asioDamaged, asioRate,
     asioMicSetup, asioEngine, asioListen, asioMicStopped, asioGuitarLevel, asioGuitarLevelHint,
     asioMixPaused, asioMixWaiting,
+    voiceSpeed, voiceSource, voiceDelay, voiceLimit, voiceSensitivity, voiceSpeech, voicePause,
+    voiceBuffering, voiceLimited, voiceDraining, voiceClear, voiceClearHint, voiceSeconds, voiceSignal,
+    voiceSlowHint, voiceFastHint, voiceNormalHint, voiceSensitivityHint, voiceLimitHint, voiceOff, voiceOn, voiceIdle,
+    voiceCable, voiceMic, voiceCableHint, voiceStartCable, voiceOutputBusy, voiceTwice, meterInputHint,
 
     count
 };

@@ -100,7 +100,9 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     if (const auto result = EndpointCatalog::queryFormat (route.outputId, output); result.failed())
         return result;
 
-    if (input.sampleRateHz != output.sampleRateHz)
+    if (route.voiceOnly)
+        route.bufferFrames = input.defaultPeriodFrames;
+    else if (input.sampleRateHz != output.sampleRateHz)
         return juce::Result::fail (tr (Text::rateMismatch, { formatRate (input.sampleRateHz), formatRate (output.sampleRateHz) }));
 
     const auto capturePeriod = capturePeriodFor (input, route.bufferFrames);
@@ -129,6 +131,8 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     resetQuiet();
 
     signalPath.prepare (rate, route.bufferFrames);
+    if (route.voiceOnly)
+        voiceSpeed().prepare (rate, VoiceSpeed::Output::cable);
     mainFeed.prepare (rate, burstFrames(),
                       { target.sampleRateHz, target.channels, target.periodFrames, target.bufferFrames, route.outputChannels });
     opened = true;
@@ -165,6 +169,7 @@ bool AudioEngine::stop()
     stopMonitor();
     capture.close();
     playback.close();
+    voiceSpeed().prepare (0);
     opened = false;
     return true;
 }
@@ -261,6 +266,7 @@ void AudioEngine::stopMonitor()
 
 void AudioEngine::setMuted (bool cableMuted, bool monitorMuted) noexcept
 {
+    voiceSpeed().setMuted (cableMuted);
     mainFeed.setMuted (cableMuted);
     monitorFeed.setMuted (monitorMuted);
 }

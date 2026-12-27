@@ -319,16 +319,26 @@ void LookAndFeel::drawLabel (juce::Graphics& g, juce::Label& label)
                           juce::jmax (1, static_cast<int> (static_cast<float> (area.getHeight()) / usedFont.getHeight())), 1.0f);
 }
 
-void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float, float,
-                                    juce::Slider::SliderStyle, juce::Slider& slider)
+static void drawTrack (juce::Graphics& g, juce::Rectangle<float> track, float position)
 {
-    const auto track = juce::Rectangle<int> (x, y + height / 2 - 4, width, 8).toFloat();
     g.setGradientFill (juce::ColourGradient::vertical (juce::Colour (0xff343434), track.getY(), juce::Colour (0xff444444), track.getBottom()));
     g.fillRect (track);
     g.setGradientFill (juce::ColourGradient::vertical (accent, track.getY(), accentDark, track.getBottom()));
     g.fillRect (track.withRight (position));
     g.setColour (juce::Colours::black.withAlpha (0.8f));
     g.drawRect (track, 1.0f);
+}
+
+void LookAndFeel::drawProgressBar (juce::Graphics& g, juce::ProgressBar&, int width, int height, double progress, const juce::String&)
+{
+    drawTrack (g, juce::Rectangle<int> (width, height).toFloat(), static_cast<float> (width * progress));
+}
+
+void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int height, float position, float, float,
+                                    juce::Slider::SliderStyle, juce::Slider& slider)
+{
+    const auto track = juce::Rectangle<int> (x, y + height / 2 - 4, width, 8).toFloat();
+    drawTrack (g, track, position);
     g.setColour (slider.hasKeyboardFocus (false) ? accent : text);
     g.fillRect (juce::Rectangle<float> (position - 2.0f, track.getCentreY() - 7.0f, 4.0f, 14.0f));
 }
