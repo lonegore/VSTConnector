@@ -175,18 +175,20 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .find { border: var(--edge); background: #101010; padding: 6px 9px; color: var(--quiet) }
 .vc .find input { border: none; padding: 0; background: transparent; min-width: 0; cursor: text; color: #ddd }
 .vc .find input::placeholder { color: var(--quiet) }
-.vc .plugin-list { overflow-anchor: none }
+.vc .plugin-list { overflow-anchor: none; scrollbar-gutter: stable }
 .vc .plugin-list button {
   display: flex; justify-content: flex-start; width: 100%; min-height: 35px; border-bottom: 1px solid #252525; color: #d4d4d4; text-align: left;
 }
 .vc .plugin-list button span, .vc .plugin-list small { margin-left: auto }
+.vc .plugin-list :is([data-maker] span, em) { flex: 0 0 24px; text-align: center }
+.vc .plugin-list [data-maker] span { color: var(--quiet); font-variant-numeric: tabular-nums }
 .vc .plugin-list [data-maker] { gap: 7px }
 .vc .plugin-list [data-maker][aria-disabled=true] { cursor: default }
 .vc [data-maker] svg { width: 13px; height: 13px; color: var(--quiet) }
 .vc [data-maker][aria-expanded=true] svg { color: var(--lime) }
 .vc .plugin-list [data-plugin] { padding-left: 20px; cursor: grab }
 .vc .plugin-list [data-plugin] em { cursor: pointer }
-.vc .plugin-list em { font-size: 19px; padding-right: 4px }
+.vc .plugin-list em { font-size: 19px }
 .vc .plugin-list [data-plugin]:hover { background: #222618 }
 .vc .scroll p { color: var(--quiet); padding-top: 16px }
 .vc .apo-tools { flex-wrap: wrap; margin: 10px 0 12px }
