@@ -1,0 +1,255 @@
+.preview {
+  color: #d4d4d4; font: 14px/1.3 "Segoe UI", Arial, sans-serif;
+  --surface: #151515; --edge: 1px solid #303030; --quiet: #acacac;
+}
+.preview-note, .vc .titlebar, .vc .state, .vc .profiles, .vc .window-buttons, .vc .tabs,
+.vc .status, .preview .pair, .vc .meter, .vc .chain-head, .vc .chain-foot, .vc .fx, .vc .apo-tools,
+.vc .device-head, .preview .check, .vc .find, .preview .dialog-foot {
+  display: flex; align-items: center; gap: 9px;
+}
+.preview-note { justify-content: space-between; margin: 0 2px 12px; color: var(--muted) }
+.preview-note em { font-weight: 600 }
+.preview-note button { white-space: nowrap; padding: 6px 0 6px 6px }
+.vc {
+  position: relative; padding: 5px; background: repeating-conic-gradient(#101010 0 25%, #0c0c0c 0 50%) 0 0 / 4px 4px;
+  border: 1px solid #414141; box-shadow: 0 14px 60px #0009, 0 0 80px #b2d53f0a;
+  border-radius: 7px; user-select: none; overflow: clip; container-type: inline-size;
+}
+.vc.wide { position: fixed; inset: 0; z-index: 20; overflow: hidden auto; border-radius: 0 }
+body:has(.vc.wide) { overflow: hidden }
+.vc.collapsed > :not(.titlebar, button), .vc.collapsed .profiles { display: none }
+.vc.collapsed > button { width: 100%; min-height: 60px }
+.preview :is(.vc, dialog) button, .preview select {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 31px;
+  font: inherit; color: inherit; padding: 4px 8px; border: var(--edge);
+  background: linear-gradient(#232323, #1d1d1d); cursor: pointer; border-radius: 0;
+}
+.preview select {
+  width: 100%; min-width: 0; appearance: none; padding-right: 22px; text-overflow: ellipsis; color: #d4d4d4;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='5'%3E%3Cpath fill='%23acacac' d='M0 0h9L4.5 5z'/%3E%3C/svg%3E") right 8px center no-repeat, linear-gradient(#232323, #191919);
+}
+.preview option { background: #222; color: #eee }
+.preview :is(.vc, dialog) button:enabled:hover, .preview select:enabled:hover { background-color: #272727; filter: brightness(1.23); color: #fff }
+.preview :is(.vc, dialog) button[aria-pressed=true], .vc .state.on { color: var(--lime) }
+.preview :is(.vc, dialog) :disabled { opacity: .48; cursor: default }
+.preview :focus-visible { outline-width: 1px; outline-offset: -1px }
+.preview svg { width: 16px; height: 16px; stroke-width: 1.5 }
+.vc .titlebar {
+  border-top: 2px solid transparent; border-image: linear-gradient(90deg, #448e99, #6b67a5, #af5b8d, #c8883c, #aaa746) 1;
+  padding: 12px 4px 12px 14px; min-height: 58px; gap: 12px;
+}
+.vc .titlebar b { color: white; font-size: 17px; font-weight: 900; margin-right: 12px }
+.vc .state { margin-right: auto; color: var(--quiet) }
+.preview input[type=checkbox], .vc .state::before {
+  content: ""; appearance: none; width: 13px; height: 13px; flex: none;
+  border: 1px solid #070707; background: linear-gradient(#484848,#343434);
+}
+.preview input[type=checkbox]:checked, .vc .state.on::before { background: linear-gradient(#b8d83e,#718914) }
+.preview .check { cursor: pointer; min-height: 26px; justify-content: flex-start }
+.vc .profiles .field, .vc .device-head .field { display: flex; align-items: center; gap: 10px }
+.vc .profiles select { width: 170px }
+.vc .window-buttons { gap: 1px }
+.vc :is(.window-buttons, .tabs, .plugin-list) button,
+.vc button:is([data-action=menu], [data-action=move], [data-action=fold], [data-action=delete-device], [data-action=panel]) {
+  background: transparent; padding: 0; border: 0; color: var(--quiet);
+}
+.vc .window-buttons button { width: 36px; font-size: 18px }
+.vc .window-buttons button:last-child:hover { background: #b42c32 }
+.vc .tabs { gap: 0; border-block: 1px solid #242424; padding-inline: 16px }
+.vc .tabs button { padding: 4px 18px; min-width: 80px; position: relative }
+.vc .tabs button[aria-pressed=true] { font-weight: 800 }
+.vc .tabs button::after {
+  content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--lime); transform: scaleX(0);
+}
+.vc .tabs button[aria-pressed=true]::after { transform: scaleX(1) }
+.vc .workspace {
+  display: grid; grid-template-columns: 26fr 44fr 27fr; gap: 16px; align-items: start;
+  padding: 22px 16px 16px; min-height: 555px;
+}
+.vc .mode-1 { grid-template-columns: 73fr 27fr }
+.vc .mode-2 { grid-template-columns: 28fr 43fr 27fr }
+.vc .mode-3 { grid-template-columns: 67fr 33fr }
+.vc.wide .workspace { min-height: calc(100dvh - 146px) }
+.vc .column { display: grid; gap: 24px; min-width: 0; grid-template-columns: minmax(0, 1fr) }
+.vc .panel {
+  min-width: 0; padding: 20px 15px 14px; position: relative; border: var(--edge); background: var(--surface);
+  display: flex; flex-direction: column; gap: 10px; container-type: inline-size;
+}
+.vc button[data-action=panel] {
+  position: absolute; left: 10px; top: -12px; min-height: 22px; padding: 0 6px;
+  background: linear-gradient(transparent 46%, var(--surface) 46%); color: #d4d4d4; font-weight: 900; cursor: grab; touch-action: none;
+}
+.vc button[data-action=panel]:hover { color: var(--lime); filter: none }
+.vc .moving-item { opacity: .55 }
+.vc .drop { box-shadow: inset 0 0 0 1px var(--lime); background: #222718 }
+.preview .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; color: var(--quiet); text-align: left }
+.preview .pair { align-items: stretch }
+.preview .pair > * { flex: 1; min-width: 0 }
+.vc .audio { min-height: 348px; justify-content: space-between; gap: 8px }
+.vc .monitor { min-height: 145px; justify-content: space-between; gap: 5px }
+.vc .monitor .field { font-size: 0; gap: 0 }
+.vc .monitor select { font-size: 14px }
+.vc .asio { min-height: 504px; justify-content: space-between }
+.vc .meter { font-size: 12px; color: var(--quiet); margin-top: -3px; justify-content: space-between }
+.vc .meter i {
+  flex: 1; max-width: calc(100% - 86px); height: 10px; background: #2b2b2b;
+  mask: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 4px);
+}
+.vc .live i::before {
+  display: block; content: ""; height: 100%; transform: scaleX(.76); transform-origin: left;
+  background: linear-gradient(#b9d640, #708f12); border-right: 3px solid #eee;
+}
+@keyframes vc-meter {
+  0%, 100% { transform: scaleX(.76) }
+  18%, 72% { transform: scaleX(.53) }
+  32% { transform: scaleX(.87) }
+  49% { transform: scaleX(.69) }
+  62% { transform: scaleX(.79) }
+  89% { transform: scaleX(.35) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .moving .vc .live i::before { animation: vc-meter 1.9s ease-in-out infinite }
+  .moving .vc .live ~ .live i::before { animation-delay: -.14s }
+  .vc .tabs button::after { transition: transform .2s ease-out }
+}
+.preview .control { display: grid; grid-template-columns: 1fr auto; align-items: center; min-width: 0 }
+.preview .control .slider { grid-row: 2; grid-column: 1 / -1; display: block; min-width: 0 }
+.preview .control .reading { grid-area: 1 / 2; font-variant-numeric: tabular-nums }
+.vc .level .slider { grid-area: 1 / 1; margin-right: 12px }
+.vc .control:has(:disabled) { opacity: .45 }
+.vc .speed .reading { color: var(--lime); font-size: 24px; font-weight: 900 }
+.vc .voice { min-height: 343px; justify-content: space-between; gap: 3px }
+.vc .voice .hint { color: var(--quiet) }
+.vc .voice [data-action=mute] { flex: 0 1 124px }
+.vc .signal { min-height: 174px; justify-content: space-around }
+.vc .signal .meter { margin-top: 10px }
+.vc .signal .pair { justify-content: space-between }
+.vc .signal .pair span { text-align: right }
+.vc progress { appearance: none; display: block; width: 100%; height: 8px; margin-top: 6px; background: #383838; border: 1px solid #070707 }
+.vc progress::-webkit-progress-bar { background: transparent }
+.vc progress::-webkit-progress-value { background: linear-gradient(var(--lime), #6f8f12) }
+.vc progress::-moz-progress-bar { background: linear-gradient(var(--lime), #6f8f12) }
+.vc :is(.chain, .catalog) { height: 517px }
+.vc .chain { gap: 0; padding-top: 16px }
+.vc .chain-head, .vc .chain-foot { justify-content: space-between; color: var(--quiet) }
+.vc .chain-head { border-bottom: var(--edge); padding-bottom: 6px }
+.vc .chain-foot { padding-top: 10px; font-size: 13px }
+.vc .chain-foot span:last-child { white-space: nowrap }
+.vc .scroll { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: #464646 transparent; flex: 1 }
+.vc .fx-list { position: relative; overflow-anchor: none; isolation: isolate }
+.vc .fx {
+  height: 43px; border-bottom: 1px solid #252525; gap: 6px; padding: 0 3px;
+  position: relative; background: var(--surface);
+}
+.vc .fx.chosen { background: #20231a; box-shadow: inset 2px 0 var(--lime) }
+.vc .fx.lifted {
+  cursor: grabbing; z-index: 1; box-shadow: inset 2px 0 var(--lime), 0 2px 8px #000b;
+}
+.vc .fx.lifted * { cursor: grabbing }
+.vc .fx-name { flex: 1; min-width: 0; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vc .fx.off .fx-name { color: #999 }
+.vc .fx.insert-before { box-shadow: inset 0 2px var(--lime) }
+.vc .fx.insert-after { box-shadow: inset 0 -2px var(--lime) }
+.vc .fx button[data-action=move] {
+  width: 15px; flex: none; cursor: grab; touch-action: none;
+  background: radial-gradient(circle, #aaa 1px, transparent 1.2px) center / 4px 4px;
+  clip-path: inset(8px 3.5px);
+}
+.vc .fx button[data-action=editor] { min-height: 26px; padding: 3px 12px }
+.vc button[data-action=menu] { width: 26px; font-size: 10px; letter-spacing: 2px }
+.vc small { color: var(--quiet); font-size: 11px; border: 1px solid #383838; padding: 1px 4px; background: #101010; margin-right: 4px }
+.vc .find { border: var(--edge); background: #101010; padding: 6px 9px; color: var(--quiet) }
+.vc .find input { border: none; padding: 0; background: transparent; min-width: 0; cursor: text; color: #ddd }
+.vc .find input::placeholder { color: var(--quiet) }
+.vc .plugin-list button {
+  justify-content: flex-start; width: 100%; min-height: 35px; border-bottom: 1px solid #252525; color: #d4d4d4; text-align: left;
+}
+.vc .plugin-list button span, .vc .plugin-list small { margin-left: auto }
+.vc .plugin-list [data-maker]::before { content: "›"; width: 13px; color: var(--quiet); font-size: 17px; text-align: center }
+.vc .plugin-list [aria-expanded=true]::before { transform: rotate(90deg); color: var(--lime) }
+.vc .plugin-list [data-plugin] { padding-left: 19px; cursor: grab }
+.vc .plugin-list [data-plugin] em { cursor: pointer }
+.vc .plugin-list em { font-size: 19px; padding-right: 4px }
+.vc .plugin-list [data-plugin]:hover { background: #222618 }
+.vc .scroll p { color: var(--quiet); padding-top: 16px }
+.vc .apo-tools { grid-column: 1 / -1; flex-wrap: wrap; margin-bottom: 6px }
+.vc .apo-tools button { min-width: 135px }
+.vc .apo-tools [data-action=run] { margin-left: auto }
+.vc .apo { min-height: 446px }
+.vc .mode-1 .catalog { height: 615px }
+.vc .device-head { padding: 5px; border-bottom: 1px solid #252525 }
+.vc .device-head .field { flex: 1; gap: 6px }
+.vc .selected .device-head { box-shadow: inset 2px 0 var(--lime); background: #21241a }
+.vc .device-head button { min-width: 28px }
+.vc .apo-info { color: var(--lime); margin: 13px 0; font-size: 13px }
+.vc .apo .fx-list { max-height: 215px }
+.vc .apo .chain-foot { display: none }
+.vc .status { padding: 11px 14px; border-top: 1px solid #252525; color: var(--quiet); font-size: 13px; flex-wrap: wrap }
+.vc .status span:first-child { color: #ddd }
+.vc .status span + span { border-left: var(--edge); padding-left: 12px }
+.vc .status a { margin-left: auto; white-space: nowrap }
+.preview dialog {
+  width: min(440px, 92vw); padding: 18px; border: 1px solid #474747; background: var(--surface); color: #d4d4d4;
+  box-shadow: 0 18px 64px #0009; overflow-wrap: anywhere;
+}
+.preview dialog::backdrop { background: #000a }
+.preview h3 { margin: 0 0 18px; font-size: 18px }
+.preview .options { display: grid; gap: 12px; border: var(--edge); padding: 14px; grid-template-columns: minmax(0, 1fr) }
+.preview dialog p { color: var(--quiet) }
+.preview .dialog-foot { justify-content: flex-end; margin-top: 16px }
+.preview .dialog-foot button { min-width: 100px }
+
+@container (max-width: 1030px) {
+  .vc .workspace { gap: 12px; padding-inline: 10px }
+  .vc .panel { padding-inline: 10px }
+  .vc .titlebar { gap: 7px; padding-left: 8px }
+  .vc .titlebar b { margin-right: 0 }
+  .vc .profiles select { width: 132px }
+}
+@container (max-width: 920px) {
+  .vc .workspace:not(.mode-3) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); row-gap: 22px }
+  .vc .workspace.mode-1 { grid-template-columns: minmax(0, 1fr) }
+  .vc .workspace:not(.mode-3) .column:last-child { grid-column: 1 / -1 }
+  .vc .workspace .catalog { height: 360px }
+  .vc .titlebar { flex-wrap: wrap }
+  .vc .profiles { order: 2; width: 100%; padding-right: 4px }
+  .vc .profiles .field { flex: 1 }
+  .vc .profiles select { width: 100% }
+  .vc .mode-3 { grid-template-columns: 1.4fr 1fr }
+}
+@container (max-width: 635px) {
+  .vc .workspace, .vc .workspace:not(.mode-3) { grid-template-columns: minmax(0, 1fr); row-gap: 24px; min-height: 0; padding-inline: 6px }
+  .vc .titlebar { padding: 8px 5px }
+  .vc .titlebar b { font-size: 15px; margin-right: auto }
+  .vc .titlebar .state { order: 1; font-size: 13px; width: 100% }
+  .vc:not(.wide, .collapsed) .window-buttons { display: none }
+  .vc .tabs { display: grid; grid-template-columns: 1fr 1fr; padding: 0 }
+  .vc .tabs button { min-height: 40px; padding: 4px }
+  .vc .apo-tools { display: grid; grid-template-columns: 1fr 1fr }
+  .vc .apo-tools button { min-width: 0; padding-inline: 3px; margin: 0 }
+  .vc .apo-tools [data-action=run] { margin: 0 }
+  .vc .status { padding-inline: 6px }
+  .vc .status span:nth-child(n+3) { display: none }
+  .vc .profiles .field { gap: 5px; min-width: 0 }
+  .vc .pair button, .vc select, .vc .tabs button { min-height: 36px }
+  .vc .voice .hint { margin-bottom: 8px }
+}
+@container (min-width: 636px) {
+  .vc .audio { gap: 4px }
+  .vc .asio { gap: 6px }
+}
+@container (max-width: 560px) {
+  .vc .device-head { flex-wrap: wrap }
+  .vc .device-head .field:first-of-type { flex-basis: calc(100% - 84px) }
+  .vc .voice .pair { flex-wrap: wrap }
+  .vc .voice .pair > * { flex: 1 1 125px }
+  .vc .voice .pair button { flex-basis: 110px }
+}
+@container (max-width: 295px) {
+  .vc .fx { gap: 3px; padding-inline: 0 }
+  .vc .fx small, .vc .chain-foot span:last-child { display: none }
+  .vc .fx button[data-action=editor] { padding-inline: 5px }
+  .vc .catalog .pair button { padding-inline: 2px; gap: 3px; font-size: 13px }
+  .vc .audio .pair button, .vc .asio .pair button { padding-inline: 2px }
+  .vc .plugin-list [data-plugin] { padding-left: 10px }
+}

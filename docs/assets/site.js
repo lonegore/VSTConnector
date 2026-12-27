@@ -1,84 +1,4 @@
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const modes = document.querySelector('.modes');
-const buttons = modes.querySelectorAll('button');
-const gallery = modes.nextElementSibling;
-const screenshots = gallery.querySelectorAll('figure');
-let current = 0;
-const tip = document.createElement('div');
-tip.className = 'tip';
-tip.id = 'tip';
-function closeTip() {
-  const active = gallery.querySelector('[aria-expanded=true]');
-  if (!active) return;
-  active.setAttribute('aria-expanded', 'false');
-  active.removeAttribute('aria-describedby');
-  tip.remove();
-}
-gallery.querySelectorAll('.points').forEach(points => {
-  points.querySelectorAll('button').forEach(point => {
-    point.setAttribute('aria-label', point.querySelector('b').textContent);
-    point.setAttribute('aria-expanded', 'false');
-    const content = [...point.childNodes];
-    point.replaceChildren();
-    point.addEventListener('click', () => {
-      const open = point.getAttribute('aria-expanded') === 'true';
-      closeTip();
-      if (open) return;
-      point.setAttribute('aria-expanded', 'true');
-      point.setAttribute('aria-describedby', tip.id);
-      tip.replaceChildren(...content);
-      points.after(tip);
-      const { left, top } = point.style;
-      tip.style.setProperty('--x', left);
-      tip.style.setProperty('--y', top);
-      tip.classList.toggle('above', parseFloat(top) >= 50);
-    });
-  });
-  points.hidden = false;
-});
-document.addEventListener('click', event => { if (!event.target.closest('.points, .tip')) closeTip(); });
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeTip(); });
-gallery.addEventListener('focusout', event => { if (event.relatedTarget && !event.relatedTarget.closest('.points')) closeTip(); });
-function positionHighlight() {
-  const button = buttons[current];
-  modes.style.setProperty('--x', `${button.offsetLeft}px`);
-  modes.style.setProperty('--y', `${button.offsetTop}px`);
-  modes.style.setProperty('--width', `${button.offsetWidth}px`);
-  modes.style.setProperty('--height', `${button.offsetHeight}px`);
-}
-modes.hidden = false;
-new ResizeObserver(positionHighlight).observe(modes);
-buttons.forEach((button, index) => {
-  button.addEventListener('click', () => {
-    if (index === current) return;
-    closeTip();
-    const previous = screenshots[current];
-    const next = screenshots[index];
-    const direction = Math.sign(index - current);
-    const height = gallery.getBoundingClientRect().height;
-    current = index;
-    modes.classList.add('ready');
-    positionHighlight();
-    gallery.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
-    buttons.forEach((item, i) => {
-      item.setAttribute('aria-pressed', i === index);
-      screenshots[i].hidden = i !== index;
-      screenshots[i].inert = i !== index;
-    });
-    if (reducedMotion.matches) return;
-
-    // The APO screenshot is taller, so move the following sections with it.
-    const timing = { duration: 280, easing: 'cubic-bezier(.22,.7,.25,1)' };
-    gallery.animate({ height: [`${height}px`, `${gallery.offsetHeight}px`] }, timing);
-    previous.hidden = false;
-    previous.animate({
-      transform: ['none', `translateX(${-direction * 6}%)`], opacity: [1, 0]
-    }, timing).onfinish = () => { if (previous.inert) previous.hidden = true; };
-    next.animate({
-      transform: [`translateX(${direction * 6}%)`, 'none'], opacity: [0, 1]
-    }, timing);
-  });
-});
 
 const route = document.querySelector('.route');
 const stages = route.querySelectorAll('button');
@@ -128,8 +48,9 @@ function paintSlider(input) {
 function applySpeed() {
   const rate = speed.valueAsNumber / 100;
   paintSlider(speed);
-  document.querySelector('output').value = `${format.format(rate)}×`;
-  speed.setAttribute('aria-valuetext', document.querySelector('output').value);
+  const output = document.querySelector('.player output');
+  output.value = `${format.format(rate)}×`;
+  speed.setAttribute('aria-valuetext', output.value);
   audio.preservesPitch = false;
   audio.defaultPlaybackRate = audio.playbackRate = rate;
   presets.forEach(button => button.setAttribute('aria-pressed', button.dataset.speed === speed.value));
@@ -206,7 +127,7 @@ if ('preservesPitch' in audio) {
   volume.addEventListener('input', applyVolume);
   applyVolume();
   speed.addEventListener('input', applySpeed);
-  document.querySelectorAll('.slider input').forEach(input => {
+  document.querySelectorAll('.player .slider input').forEach(input => {
     input.addEventListener('pointermove', event => {
       if (event.buttons & 1) input.parentElement.classList.add('dragging');
     });

@@ -17,8 +17,10 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-ru.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/icon.png">
-  <link rel="stylesheet" href="../assets/site.css?v=3">
-  <script defer src="../assets/site.js?v=4"></script>
+  <link rel="stylesheet" href="../assets/site.css?v=5">
+  <link rel="stylesheet" href="../assets/preview.css">
+  <script defer src="../assets/site.js?v=5"></script>
+  <script type="module" src="../assets/preview.js"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/ru/","operatingSystem":"Windows 10, Windows 11",
@@ -57,47 +59,23 @@
       <small>Windows 10 / 11 · x64 · ZIP без установки</small>
     </div>
     <section class="wrap" id="features" aria-label="Возможности">
-      <div class="modes" role="group" aria-label="Выбери скриншот" hidden>
-        <button aria-pressed="true"><svg aria-hidden="true"><use href="../assets/icons.svg#cable"/></svg>Через кабель</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#mic"/></svg>Без кабеля APO</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#guitar"/></svg>Гитара ASIO</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="../assets/icons.svg#voice"/></svg>Скорость голоса</button>
+      <div class="preview" hidden>
+        <div class="preview-note"><span><em>Интерактивное демо</em> · Без звука и доступа к устройствам</span><button data-action="reset">↺ Сбросить</button></div>
+        <div class="vc"></div>
+        <dialog aria-labelledby="vc-title"></dialog>
       </div>
-      <div aria-live="polite">
+      <div class="captions" aria-live="polite">
         <figure>
-          <a href="../screenshots/0.5.0/main-ru.png"><img src="../screenshots/0.5.0/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></a>
-          <div class="points" hidden>
-            <button style="left:23%;top:32%"><b>Аудиоустройства</b>На входе выбери микрофон, на выходе — устройство воспроизведения виртуального кабеля.</button>
-            <button style="left:56%;top:44%"><b>Цепочка эффектов</b>Перетащи строку, чтобы изменить порядок. Верхний плагин обрабатывает голос первым.</button>
-            <button style="left:89%;top:75%"><b>Плагины</b>Просканируй папки с плагинами и нажми «+», чтобы добавить эффект в цепочку.</button>
-          </div>
+          <noscript><img src="../screenshots/0.5.0/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></noscript>
           <figcaption>Собери цепочку из плагинов VST2 и VST3 и передай обработанный голос в Discord или OBS через виртуальный аудиокабель.</figcaption>
         </figure>
         <figure hidden>
-          <a href="../screenshots/0.5.0/direct-ru.png"><img loading="lazy" src="../screenshots/0.5.0/direct-ru.png" width="1180" height="869" alt="Отдельные эффекты APO для микрофона и наушников"></a>
-          <div class="points" hidden>
-            <button style="left:15%;top:16%"><b>Добавить вход</b>Выбери микрофон, для которого хочешь включить обработку в Windows.</button>
-            <button style="left:56%;top:28%"><b>Профиль</b>Сохрани отдельную цепочку для каждого устройства и переключай профили здесь.</button>
-            <button style="left:43%;top:82%"><b>Мониторинг</b>Слушай выбранный микрофон в наушниках, пока настраиваешь эффекты.</button>
-          </div>
           <figcaption>Настрой отдельные эффекты для каждого микрофона и устройства воспроизведения. Режим APO экспериментальный, нужны совместимые драйверы.</figcaption>
         </figure>
         <figure hidden>
-          <a href="../screenshots/0.5.0/asio-ru.png"><img loading="lazy" src="../screenshots/0.5.0/asio-ru.png" width="1180" height="698" alt="Гитарный вход ASIO, плагины усилителя и прослушивание в наушниках"></a>
-          <div class="points" hidden>
-            <button style="left:21%;top:33%"><b>Вход гитары</b>Выбери канал ASIO, к которому подключена гитара.</button>
-            <button style="left:54%;top:42%"><b>Гитарные эффекты</b>Поставь эмулятор усилителя перед плагином кабинета и настрой звучание.</button>
-            <button style="left:20%;top:65%"><b>Вывод в микрофон</b>Выбери микрофон с APO и отрегулируй громкость гитары относительно голоса.</button>
-          </div>
           <figcaption>Подключи гитару через ASIO и играй через виртуальный усилитель. Слушай в наушниках или подмешивай гитару к голосу через APO.</figcaption>
         </figure>
         <figure hidden>
-          <a href="../screenshots/0.5.0/voice-ru.png"><img loading="lazy" src="../screenshots/0.5.0/voice-ru.png" width="1180" height="698" alt="Скорость голоса, чувствительность и предел отставания"></a>
-          <div class="points" hidden>
-            <button style="left:36%;top:35%"><b>Скорость голоса</b>Сдвинь ползунок влево, чтобы голос звучал медленнее и ниже. Двойной щелчок вернёт 1×.</button>
-            <button style="left:83%;top:35%"><b>Отставание</b>Шкала показывает, сколько речи осталось воспроизвести. Во время пауз очередь сокращается.</button>
-            <button style="left:23%;top:55%"><b>Чувствительность</b>Повысь её, если пропадают тихие слова. Уменьши, если программа принимает шум за речь.</button>
-          </div>
           <figcaption>Замедляй и ускоряй речь без плагинов. Следи за отставанием и при необходимости сбрасывай очередь одним нажатием.</figcaption>
         </figure>
       </div>

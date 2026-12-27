@@ -16,8 +16,10 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-en.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/site.css?v=3">
-  <script defer src="assets/site.js?v=4"></script>
+  <link rel="stylesheet" href="assets/site.css?v=5">
+  <link rel="stylesheet" href="assets/preview.css">
+  <script defer src="assets/site.js?v=5"></script>
+  <script type="module" src="assets/preview.js"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
@@ -56,47 +58,23 @@
       <small>Windows 10 / 11 · x64 · Portable ZIP</small>
     </div>
     <section class="wrap" id="features" aria-label="Features">
-      <div class="modes" role="group" aria-label="Choose a screenshot" hidden>
-        <button aria-pressed="true"><svg aria-hidden="true"><use href="assets/icons.svg#cable"/></svg>Virtual cable</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#mic"/></svg>Cable-free APO</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#guitar"/></svg>ASIO guitar</button>
-        <button aria-pressed="false"><svg aria-hidden="true"><use href="assets/icons.svg#voice"/></svg>Voice speed</button>
+      <div class="preview" hidden>
+        <div class="preview-note"><span><em>Interactive preview</em> · No audio or device access</span><button data-action="reset">↺ Reset</button></div>
+        <div class="vc"></div>
+        <dialog aria-labelledby="vc-title"></dialog>
       </div>
-      <div aria-live="polite">
+      <div class="captions" aria-live="polite">
         <figure>
-          <a href="screenshots/0.5.0/main-en.png"><img src="screenshots/0.5.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></a>
-          <div class="points" hidden>
-            <button style="left:23%;top:32%"><b>Audio devices</b>Choose your microphone as the input and the playback end of the cable as the output.</button>
-            <button style="left:56%;top:44%"><b>Effect chain</b>Drag a row to change the order. The top plugin processes your voice first.</button>
-            <button style="left:89%;top:75%"><b>Plugins</b>Scan your plugin folders, then use + to add an effect to the chain.</button>
-          </div>
+          <noscript><img src="screenshots/0.5.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></noscript>
           <figcaption>Mix VST2 and VST3 plugins in one chain. Send the result to Discord or OBS through a virtual audio cable.</figcaption>
         </figure>
         <figure hidden>
-          <a href="screenshots/0.5.0/direct-en.png"><img loading="lazy" src="screenshots/0.5.0/direct-en.png" width="1180" height="869" alt="Separate APO effects for recording and playback devices"></a>
-          <div class="points" hidden>
-            <button style="left:15%;top:16%"><b>Add input</b>Choose the microphone you want to process in Windows.</button>
-            <button style="left:56%;top:28%"><b>Profile</b>Save a separate chain for each device and switch profiles here.</button>
-            <button style="left:43%;top:82%"><b>Monitoring</b>Listen to the selected input on headphones while adjusting the effects.</button>
-          </div>
           <figcaption>Give each microphone and playback device its own effects. Cable-free APO is experimental and requires compatible drivers.</figcaption>
         </figure>
         <figure hidden>
-          <a href="screenshots/0.5.0/asio-en.png"><img loading="lazy" src="screenshots/0.5.0/asio-en.png" width="1180" height="698" alt="ASIO guitar input with amp plugins and headphone monitoring"></a>
-          <div class="points" hidden>
-            <button style="left:21%;top:33%"><b>Instrument input</b>Select the ASIO channel your guitar is plugged into.</button>
-            <button style="left:54%;top:42%"><b>Guitar effects</b>Place your amp simulator before a cabinet plugin to shape the tone.</button>
-            <button style="left:20%;top:65%"><b>Send to microphone</b>Pick an APO microphone and adjust how loud the guitar sounds alongside your voice.</button>
-          </div>
           <figcaption>Play through your own amp plugins with an ASIO interface. Listen on headphones or mix the guitar into an APO microphone.</figcaption>
         </figure>
         <figure hidden>
-          <a href="screenshots/0.5.0/voice-en.png"><img loading="lazy" src="screenshots/0.5.0/voice-en.png" width="1180" height="698" alt="Voice speed, sensitivity and delay controls"></a>
-          <div class="points" hidden>
-            <button style="left:36%;top:35%"><b>Voice speed</b>Drag left for a slower, deeper voice. Double-click to return to 1×.</button>
-            <button style="left:83%;top:35%"><b>Delay</b>The bar shows how much speech is waiting to play. Pauses help it catch up.</button>
-            <button style="left:23%;top:55%"><b>Sensitivity</b>Raise it if quiet words get cut off. Lower it if noise registers as speech.</button>
-          </div>
           <figcaption>Slow down or speed up your voice without plugins. Watch the delay as you speak and clear queued speech in one click.</figcaption>
         </figure>
       </div>

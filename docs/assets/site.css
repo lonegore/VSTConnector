@@ -21,7 +21,7 @@ svg {
 a:hover, button:hover, .languages span { color: var(--lime) }
 :focus-visible { outline: 2px solid var(--lime); outline-offset: 3px }
 .wrap { width: min(1120px, 92%); margin-inline: auto }
-.bar, .brand, nav, .links, .github, .actions, .actions a, .modes, .modes button, footer {
+.bar, .brand, nav, .links, .github, .actions, .actions a, footer {
   display: flex; align-items: center;
 }
 header { border-bottom: 1px solid #252525 }
@@ -67,49 +67,12 @@ h1 { margin: 14px 0 16px; font-size: clamp(42px, 7.6vw, 106px); letter-spacing: 
 .actions a:hover, .player button:hover, .file:hover span:first-child { filter: brightness(1.14) }
 small { font-size: 13px; color: #a7a7a7 }
 section { scroll-margin-top: 20px }
-.modes { position: relative; isolation: isolate; justify-content: center; gap: 8px; margin-bottom: 18px }
-.modes::before {
-  content: ""; position: absolute; top: 0; left: 0; z-index: -1;
-  transform: translate(var(--x), var(--y)); width: var(--width); height: var(--height);
-  background: #202511; border: 1px solid #536128; border-radius: 6px; box-sizing: border-box;
-}
-.modes button {
-  justify-content: center; gap: 9px;
-  color: #bfbfbf; border-radius: 6px; border: 1px solid transparent;
-  padding: 10px 17px; font-weight: 600; font-size: 15px;
-}
-.modes button:hover { color: white }
-.modes button[aria-pressed=true] { color: var(--lime) }
-.modes + div { position: relative; display: flow-root }
-figure[inert] { position: absolute; inset: 0 0 auto }
-figure { display: grid; position: relative }
-figure a, .points, .tip { grid-area: 1 / 1 / 2 / 2 }
-figure a { display: block; cursor: zoom-in }
-.points { position: relative; pointer-events: none }
-.points button {
-  position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
-  width: 40px; height: 40px; display: grid; place-items: center;
-}
-.points button::before, summary::after {
+summary::after {
   content: "";
   background: linear-gradient(currentColor 0 0) center / 12px 2px no-repeat,
               linear-gradient(currentColor 0 0) center / 2px 12px no-repeat;
 }
-.points button::before {
-  border-radius: 50%; width: 24px; height: 24px;
-  background-color: var(--lime); color: #141800; box-shadow: 0 0 0 3px #101305cc, 0 0 0 7px #a9cb3833;
-}
-.points button:is(:hover, [aria-expanded=true])::before { background-color: white }
-.points button[aria-expanded=true]::before, details[open] summary::after { background-size: 12px 2px, 2px 0 }
-.tip {
-  position: absolute; width: min(295px, 98%); border-radius: 8px; padding: 12px 15px;
-  left: clamp(1%, var(--x) - min(147.5px, 49%), 99% - min(295px, 98%));
-  top: calc(var(--y) + 22px);
-  background: #191b15; border: 1px solid #576632; box-shadow: 0 6px 26px #000b;
-  font-size: 14px; color: #ddd; pointer-events: auto;
-}
-.tip.above { top: calc(var(--y) - 22px); transform: translateY(-100%) }
-.tip b { display: block; color: var(--lime); margin-bottom: 3px }
+details[open] summary::after { background-size: 12px 2px, 2px 0 }
 figure img {
   display: block; width: 100%; height: auto;
   border: 1px solid #424242; border-radius: 10px;
@@ -173,15 +136,12 @@ output { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums }
 .slider input::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px }
 .slider input::-moz-range-thumb { width: 4px; height: 14px; border: 0 }
 @media (prefers-reduced-motion: no-preference) {
-  .modes.ready::before { transition: transform .28s ease-out, width .28s ease-out }
-  .modes button { transition: color .2s }
   .slider:not(.dragging)::before { transition: background-size .15s cubic-bezier(.33,1,.67,1) }
   .slider:not(.dragging)::after { transition: left .15s cubic-bezier(.33,1,.67,1) }
 }
 @media (forced-colors: active) {
   .slider::before, .slider::after { display: none }
   .slider input { opacity: 1; appearance: auto }
-  .modes button[aria-pressed=true] { border-color: Highlight }
 }
 .player [role=alert] { color: #ffb295 }
 ol { padding: 0; margin: 0; list-style: none; counter-reset: step }
@@ -222,8 +182,6 @@ strong { display: block; color: white; margin-bottom: 4px; font-size: 18px }
   .moving .route i::before { animation: signal 2.4s ease-in-out infinite }
   .moving .route i + button + i::before { animation-delay: 1.2s }
   li strong, .route svg { transition: color .2s, background .2s, box-shadow .2s }
-  .points button::before { transition: background .2s, transform .2s }
-  .points button:hover::before { transform: scale(1.12) }
 }
 #faq, #updates { align-items: start }
 details, .releases a { border-bottom: 1px solid var(--line) }
@@ -258,8 +216,6 @@ footer span { font-weight: 700; margin-right: auto }
   nav { gap: 16px; font-size: 14px }
   .hero { padding-block: 52px 36px }
   .hero p { max-width: 540px }
-  .modes { gap: 4px }
-  .modes button { padding: 10px; font-size: 14px }
   .split { gap: 5%; padding-block: 45px }
   .source button, .file span:first-child { padding-inline: 8px }
 }
@@ -275,22 +231,15 @@ footer span { font-weight: 700; margin-right: auto }
   .hero p { font-size: 16px; max-width: 420px }
   .actions { margin-top: 23px }
   .actions a { padding-inline: 16px; min-height: 48px; font-size: 15px }
-  .modes { display: grid; grid-template-columns: 1fr 1fr; margin: 0 auto 13px; max-width: 420px }
-  .modes button { padding: 10px 0; gap: 6px; font-size: clamp(12px, 3.6vw, 15px) }
-  .modes svg { width: 17px }
   figcaption { margin: 16px auto 34px; font-size: 15px }
   .split { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: 36px }
   .split p { margin-top: 12px }
   .player { padding: 16px }
-  .points button::before { width: 20px; height: 20px }
-  .tip { font-size: 13px; padding: 9px 12px; line-height: 1.4 }
   li { padding-left: 44px }
   footer { gap: 16px; font-size: 13px }
   footer span { width: 100% }
 }
 @media (max-width: 495px) {
-  .tip { position: static; grid-area: auto; width: 100%; margin-top: 12px }
-  .tip.above { transform: none }
   .actions { flex-direction: column; gap: 9px }
   .actions a { width: min(295px,100%) }
   .route button, .source button, .file span:first-child, .presets button { font-size: 12px }
