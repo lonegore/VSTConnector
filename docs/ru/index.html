@@ -17,8 +17,8 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-ru.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/icon.png">
-  <link rel="stylesheet" href="../assets/site.css?v=2">
-  <script defer src="../assets/site.js?v=2"></script>
+  <link rel="stylesheet" href="../assets/site.css?v=3">
+  <script defer src="../assets/site.js?v=3"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/ru/","operatingSystem":"Windows 10, Windows 11",
@@ -30,7 +30,7 @@
   <header>
     <div class="wrap bar">
       <a class="brand" href="./"><img src="../assets/icon.png" width="36" height="36" alt="">VST Connector</a>
-      <nav><a href="#features">Возможности</a><a href="#demo" hidden>Демо голоса</a><a href="#start">Быстрый старт</a></nav>
+      <nav><a href="#features">Возможности</a><a href="#demo" hidden>Демо голоса</a><a href="#start">Быстрый старт</a><a href="#faq">FAQ</a></nav>
       <div class="links">
         <button class="motion" type="button" aria-label="Анимация фона" title="Анимация фона" aria-pressed="false" hidden>
           <svg aria-hidden="true"><use href="../assets/icons.svg#voice"/></svg>
@@ -66,18 +66,38 @@
       <div aria-live="polite">
         <figure>
           <a href="../screenshots/0.5.0/main-ru.png"><img src="../screenshots/0.5.0/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></a>
+          <div class="points" hidden>
+            <button style="left:23%;top:32%"><b>Аудиоустройства</b>На входе выбери микрофон, на выходе — устройство воспроизведения виртуального кабеля.</button>
+            <button style="left:56%;top:44%"><b>Цепочка эффектов</b>Перетащи строку, чтобы изменить порядок. Верхний плагин обрабатывает голос первым.</button>
+            <button style="left:89%;top:75%"><b>Плагины</b>Просканируй папки с плагинами и нажми «+», чтобы добавить эффект в цепочку.</button>
+          </div>
           <figcaption>Собери цепочку из плагинов VST2 и VST3 и передай обработанный голос в Discord или OBS через виртуальный аудиокабель.</figcaption>
         </figure>
         <figure hidden>
           <a href="../screenshots/0.5.0/direct-ru.png"><img loading="lazy" src="../screenshots/0.5.0/direct-ru.png" width="1180" height="869" alt="Отдельные эффекты APO для микрофона и наушников"></a>
+          <div class="points" hidden>
+            <button style="left:15%;top:16%"><b>Добавить вход</b>Выбери микрофон, для которого хочешь включить обработку в Windows.</button>
+            <button style="left:56%;top:28%"><b>Профиль</b>Сохрани отдельную цепочку для каждого устройства и переключай профили здесь.</button>
+            <button style="left:43%;top:82%"><b>Мониторинг</b>Слушай выбранный микрофон в наушниках, пока настраиваешь эффекты.</button>
+          </div>
           <figcaption>Настрой отдельные эффекты для каждого микрофона и устройства воспроизведения. Режим APO экспериментальный, нужны совместимые драйверы.</figcaption>
         </figure>
         <figure hidden>
           <a href="../screenshots/0.5.0/asio-ru.png"><img loading="lazy" src="../screenshots/0.5.0/asio-ru.png" width="1180" height="698" alt="Гитарный вход ASIO, плагины усилителя и прослушивание в наушниках"></a>
+          <div class="points" hidden>
+            <button style="left:21%;top:33%"><b>Вход гитары</b>Выбери канал ASIO, к которому подключена гитара.</button>
+            <button style="left:54%;top:42%"><b>Гитарные эффекты</b>Поставь эмулятор усилителя перед плагином кабинета и настрой звучание.</button>
+            <button style="left:20%;top:65%"><b>Вывод в микрофон</b>Выбери микрофон с APO и отрегулируй громкость гитары относительно голоса.</button>
+          </div>
           <figcaption>Подключи гитару через ASIO и играй через виртуальный усилитель. Слушай в наушниках или подмешивай гитару к голосу через APO.</figcaption>
         </figure>
         <figure hidden>
           <a href="../screenshots/0.5.0/voice-ru.png"><img loading="lazy" src="../screenshots/0.5.0/voice-ru.png" width="1180" height="698" alt="Скорость голоса, чувствительность и предел отставания"></a>
+          <div class="points" hidden>
+            <button style="left:36%;top:35%"><b>Скорость голоса</b>Сдвинь ползунок влево, чтобы голос звучал медленнее и ниже. Двойной щелчок вернёт 1×.</button>
+            <button style="left:83%;top:35%"><b>Отставание</b>Шкала показывает, сколько речи осталось воспроизвести. Во время пауз очередь сокращается.</button>
+            <button style="left:23%;top:55%"><b>Чувствительность</b>Повысь её, если пропадают тихие слова. Уменьши, если программа принимает шум за речь.</button>
+          </div>
           <figcaption>Замедляй и ускоряй речь без плагинов. Следи за отставанием и при необходимости сбрасывай очередь одним нажатием.</figcaption>
         </figure>
       </div>
@@ -85,15 +105,20 @@
     <section class="wrap split" id="demo" hidden>
       <div>
         <h2>Попробуй изменить голос</h2>
-        <p>Выбери короткую запись и двигай ползунок во время воспроизведения. При замедлении голос звучит ниже, при ускорении — выше.</p>
-        <p>В этом демо браузер меняет скорость и высоту звука вместе. Файл остаётся на твоём устройстве.</p>
+        <p>Нажми ▶ и переключай скорость прямо посреди фразы. Сравни с оригиналом: при замедлении голос звучит ниже, при ускорении — выше.</p>
+        <p>Пример озвучен в <a href="https://elevenlabs.io/voices/XuEV9VY3VUASYgJVNBh0">ElevenLabs голосом Sergey</a>. Можно выбрать и свою запись — файл останется в браузере.</p>
       </div>
       <div class="player">
-        <label class="file">
-          <span>Выбрать аудио</span><span class="filename">Файл не выбран</span>
-          <input type="file" accept="audio/*" aria-label="Выбрать аудиофайл с устройства">
-        </label>
-        <audio hidden></audio>
+        <div class="source">
+          <button class="sample" aria-pressed="true">Пример голоса</button>
+          <label class="file">
+            <span>Выбрать аудио</span>
+            <input type="file" accept="audio/*" aria-label="Выбрать аудиофайл с устройства">
+          </label>
+        </div>
+        <div class="filename" hidden></div>
+        <audio hidden preload="metadata" data-sample="../assets/voice-ru.mp3"></audio>
+        <canvas class="spectrum" aria-hidden="true"></canvas>
         <div class="transport" hidden>
           <button type="button" class="play" aria-label="Воспроизвести" data-play="Воспроизвести" data-pause="Пауза">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l14-9z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
@@ -107,7 +132,9 @@
         </div>
         <label for="speed">Скорость голоса <output for="speed">1,00×</output></label>
         <div class="slider"><input type="range" id="speed" min="75" max="125" value="100"></div>
-        <button type="button" class="reset">Сбросить до 1×</button>
+        <div class="presets" role="group" aria-label="Сравнить скорость голоса">
+          <button data-speed="80">Медленнее</button><button data-speed="100">Оригинал</button><button data-speed="120">Быстрее</button>
+        </div>
         <p role="alert" hidden>Не удалось воспроизвести файл. Попробуй запись в MP3 или WAV.</p>
       </div>
     </section>
@@ -115,6 +142,13 @@
       <div>
         <h2>Быстрый старт</h2>
         <p>Для работы через кабель в Discord или OBS отдельно установи виртуальный аудиокабель и нужные 64-битные VST-плагины.</p>
+        <div class="route" role="group" aria-label="Путь сигнала по шагам" hidden>
+          <button><svg aria-hidden="true"><use href="../assets/icons.svg#mic"/></svg>Микрофон</button>
+          <i></i>
+          <button><svg aria-hidden="true"><use href="../assets/icons.svg#voice"/></svg>Эффекты VST</button>
+          <i></i>
+          <button><svg aria-hidden="true"><use href="../assets/icons.svg#cable"/></svg>Discord / OBS</button>
+        </div>
         <a class="guide" href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md#без-кабеля-apo-экспериментально">Настроить без кабеля <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a>
       </div>
       <ol>
@@ -122,6 +156,24 @@
         <li><strong>Добавь эффекты</strong>Нажми <b>Сканировать</b>, добавь плагины кнопкой <b>+</b> и нажми <b>Запустить</b>. Для прослушивания используй наушники.</li>
         <li><strong>Выбери кабель в Discord или OBS</strong>Укажи устройство записи того же кабеля в настройках ввода Discord или добавь его как источник входного аудиопотока в OBS.</li>
       </ol>
+    </section>
+    <section class="wrap split" id="faq">
+      <h2>Частые вопросы</h2>
+      <div>
+        <details><summary>Можно обойтись без виртуального кабеля?</summary><p>Да, если устройство совместимо с экспериментальным режимом APO. Включи обработку для микрофона в Windows и выбери тот же микрофон в Discord или OBS.</p></details>
+        <details><summary>Какие плагины подходят?</summary><p>Подойдут 64-битные аудиоэффекты VST2 и VST3. Добавь папки с ними и нажми «Сканировать». Для изменения скорости голоса плагины не нужны.</p></details>
+        <details><summary>Почему голос звучит с задержкой?</summary><p>Задержку добавляют устройства, буферы и плагины. Попробуй уменьшить буфер, если звук остаётся чистым. При изменении скорости программа ещё и накапливает речь, особенно при ускорении. Двойной щелчок по ползунку вернёт 1×.</p></details>
+        <details><summary>Почему я слышу себя дважды?</summary><p>Оставь прослушивание только в одном месте. Проверь кнопку «Прослушать» в VST Connector, мониторинг в OBS и прямой мониторинг на звуковой карте. Используй наушники.</p></details>
+        <details><summary>Как обновить программу?</summary><p>Открой «Настройки» → «Проверить обновления». Для ручного обновления выбери в трее «Остановить обработку и выйти» и распакуй новый ZIP в папку программы.</p></details>
+      </div>
+    </section>
+    <section class="wrap split" id="updates">
+      <div><h2>Что нового</h2><a class="guide" href="https://github.com/lonegore/VSTConnector/releases">Все версии <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a></div>
+      <div class="releases">
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.5.0"><em>v0.5.0</em>Скорость голоса</a>
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.3"><em>v0.4.3</em>Автозапуск после перезагрузки Windows</a>
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.2"><em>v0.4.2</em>Постепенная загрузка эффектов и индикаторы уровня APO</a>
+      </div>
     </section>
   </main>
   <footer class="wrap"><span>VST Connector</span><a href="https://github.com/lonegore/VSTConnector/releases">Релизы</a><a href="https://github.com/lonegore/VSTConnector/issues">Сообщить об ошибке</a><a href="https://github.com/lonegore/VSTConnector/blob/main/LICENSE">AGPL-3.0</a></footer>

@@ -43,7 +43,7 @@ main { overflow: clip; background: radial-gradient(ellipse 42% 19% at 100% 72%, 
     linear-gradient(90deg, #a9cb3812, transparent 38% 62%, #a9cb3812);
   mask-image: radial-gradient(ellipse 105% 52% at 50% 40%, #0005, black 44%, transparent 90%);
 }
-canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.hero canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; pointer-events: none }
 .version {
   display: inline-flex; gap: 8px; align-items: center;
   font-size: 13px; color: #ccc; font-weight: 500;
@@ -82,7 +82,34 @@ section { scroll-margin-top: 20px }
 .modes button[aria-pressed=true] { color: var(--lime) }
 .modes + div { position: relative; display: flow-root }
 figure[inert] { position: absolute; inset: 0 0 auto }
+figure { display: grid; position: relative }
+figure a, .points, .tip { grid-area: 1 / 1 / 2 / 2 }
 figure a { display: block; cursor: zoom-in }
+.points { position: relative; pointer-events: none }
+.points button {
+  position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
+  width: 40px; height: 40px; display: grid; place-items: center;
+}
+.points button::before, summary::after {
+  content: "";
+  background: linear-gradient(currentColor 0 0) center / 12px 2px no-repeat,
+              linear-gradient(currentColor 0 0) center / 2px 12px no-repeat;
+}
+.points button::before {
+  border-radius: 50%; width: 24px; height: 24px;
+  background-color: var(--lime); color: #141800; box-shadow: 0 0 0 3px #101305cc, 0 0 0 7px #a9cb3833;
+}
+.points button:is(:hover, [aria-expanded=true])::before { background-color: white }
+.points button[aria-expanded=true]::before, details[open] summary::after { background-size: 12px 2px, 2px 0 }
+.tip {
+  position: absolute; width: min(295px, 98%); border-radius: 8px; padding: 12px 15px;
+  left: clamp(1%, var(--x) - min(147.5px, 49%), 99% - min(295px, 98%));
+  top: calc(var(--y) + 22px);
+  background: #191b15; border: 1px solid #576632; box-shadow: 0 6px 26px #000b;
+  font-size: 14px; color: #ddd; pointer-events: auto;
+}
+.tip.above { top: calc(var(--y) - 22px); transform: translateY(-100%) }
+.tip b { display: block; color: var(--lime); margin-bottom: 3px }
 figure img {
   display: block; width: 100%; height: auto;
   border: 1px solid #424242; border-radius: 10px;
@@ -101,11 +128,22 @@ h2 { font-size: clamp(32px, 3.2vw, 46px); line-height: 1.08; letter-spacing: -.0
 input { width: 100%; display: block; margin: 0; cursor: pointer; accent-color: var(--lime) }
 label { display: flex; align-items: center; justify-content: space-between; color: #d4d4d4; font-size: 14px }
 output { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums }
-.file { position: relative; gap: 12px; justify-content: start; margin-bottom: 16px }
-.filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted) }
+.file { position: relative }
+.filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; margin-top: 8px }
 .file input { position: absolute; inset: 0; height: 100%; opacity: 0 }
 .player button, .file span:first-child { flex: none; font-size: 14px; font-weight: 400; padding: 8px 14px }
-.reset { margin-top: 12px }
+.source, .presets { display: flex; gap: 6px }
+.source { flex-wrap: wrap }
+.presets { margin-top: 12px }
+.presets button { flex: 1; padding-inline: 3px }
+.player [aria-pressed=true], .source:has([aria-pressed=false]) .file span {
+  color: var(--lime); background: #202511; border-color: #536128;
+}
+.spectrum {
+  display: block; width: 100%; height: 78px; margin-block: 14px;
+  background: radial-gradient(ellipse at center, #a9cb3810, transparent 75%),
+    radial-gradient(#ffffff12 1px, transparent 1px) center / 12px 12px;
+}
 .transport {
   display: grid; grid-template-columns: auto 1fr auto 24%; align-items: center; gap: 10px;
   padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line);
@@ -155,6 +193,63 @@ li::before {
   color: var(--lime); background: #222617; border-radius: 50%; font-weight: 700;
 }
 strong { display: block; color: white; margin-bottom: 4px; font-size: 18px }
+.route { display: flex; align-items: flex-start; margin-top: 26px }
+.route button {
+  width: 27%; padding: 0; font-size: 14px; color: #ccc;
+  display: grid; justify-items: center; gap: 9px;
+}
+.route svg {
+  width: 50px; height: 50px; padding: 12px; border-radius: 50%;
+  background: #1d1d1d; border: 1px solid #414141;
+}
+.route button:is([aria-pressed=true], :hover), li.active strong, summary:hover, details[open] summary { color: var(--lime) }
+.route button[aria-pressed=true] svg, li.active::before { background: #222912; box-shadow: 0 0 0 1px #65782b }
+.route i { flex: 1; position: relative; height: 2px; margin: 24px -4% 0; background: #465032 }
+.route i::after {
+  content: ""; position: absolute; right: 0; top: -3px;
+  width: 7px; height: 7px; border: solid var(--lime); border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
+.route i::before {
+  content: ""; position: absolute; width: 40%; height: 2px; opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--lime)); box-shadow: 3px 0 12px #a9cb3866;
+}
+@keyframes signal {
+  from { transform: translateX(0) }
+  20%, 80% { opacity: 1 }
+  to { transform: translateX(150%) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .moving .route i::before { animation: signal 2.4s ease-in-out infinite }
+  .moving .route i + button + i::before { animation-delay: 1.2s }
+  li strong, .route svg { transition: color .2s, background .2s, box-shadow .2s }
+  .points button::before { transition: background .2s, transform .2s }
+  .points button:hover::before { transform: scale(1.12) }
+}
+#faq, #updates { align-items: start }
+details, .releases a { border-bottom: 1px solid var(--line) }
+summary, .releases a {
+  display: flex; gap: 18px; padding: 17px 0; align-items: baseline;
+  font-weight: 500; line-height: 1.4; cursor: pointer;
+}
+summary { justify-content: space-between; list-style: none }
+summary::-webkit-details-marker { display: none }
+summary::after { flex: 0 0 12px; height: 12px; align-self: center; color: var(--lime) }
+.split details p { margin: 0 0 18px; font-size: 15px }
+@media (prefers-reduced-motion: no-preference) {
+  summary { transition: color .2s }
+  summary::after { transition: background-size .2s }
+  @supports selector(details::details-content) and (transition-behavior: allow-discrete) {
+    .split details p { margin: 0; overflow: hidden }
+    details::details-content {
+      display: grid; grid-template-rows: 0fr; opacity: 0;
+      transition: grid-template-rows .26s ease, padding-bottom .26s ease, opacity .2s,
+                  content-visibility .26s allow-discrete;
+    }
+    details[open]::details-content { grid-template-rows: 1fr; padding-bottom: 18px; opacity: 1 }
+  }
+}
+.releases em { font-size: 14px; font-variant-numeric: tabular-nums; min-width: 54px }
+.releases a::after { content: "↗"; color: var(--muted); margin-left: auto }
 footer { border-top: 1px solid var(--line); padding-block: 26px; gap: 24px; flex-wrap: wrap; font-size: 14px; color: var(--muted) }
 footer span { font-weight: 700; margin-right: auto }
 @media (max-width: 910px) {
@@ -166,6 +261,7 @@ footer span { font-weight: 700; margin-right: auto }
   .modes { gap: 4px }
   .modes button { padding: 10px; font-size: 14px }
   .split { gap: 5%; padding-block: 45px }
+  .source button, .file span:first-child { padding-inline: 8px }
 }
 @media (max-width: 720px) {
   .bar { padding-top: 12px }
@@ -186,11 +282,17 @@ footer span { font-weight: 700; margin-right: auto }
   .split { grid-template-columns: minmax(0, 1fr); gap: 22px; padding-block: 36px }
   .split p { margin-top: 12px }
   .player { padding: 16px }
+  .points button::before { width: 20px; height: 20px }
+  .tip { font-size: 13px; padding: 9px 12px; line-height: 1.4 }
   li { padding-left: 44px }
   footer { gap: 16px; font-size: 13px }
   footer span { width: 100% }
 }
 @media (max-width: 495px) {
+  .tip { position: static; grid-area: auto; width: 100%; margin-top: 12px }
+  .tip.above { transform: none }
   .actions { flex-direction: column; gap: 9px }
   .actions a { width: min(295px,100%) }
+  .route button, .source button, .file span:first-child, .presets button { font-size: 12px }
+  .releases a { gap: 10px }
 }

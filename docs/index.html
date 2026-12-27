@@ -16,8 +16,8 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-en.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/site.css?v=2">
-  <script defer src="assets/site.js?v=2"></script>
+  <link rel="stylesheet" href="assets/site.css?v=3">
+  <script defer src="assets/site.js?v=3"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
@@ -29,7 +29,7 @@
   <header>
     <div class="wrap bar">
       <a class="brand" href="./"><img src="assets/icon.png" width="36" height="36" alt="">VST Connector</a>
-      <nav><a href="#features">Features</a><a href="#demo" hidden>Voice demo</a><a href="#start">Quick start</a></nav>
+      <nav><a href="#features">Features</a><a href="#demo" hidden>Voice demo</a><a href="#start">Quick start</a><a href="#faq">FAQ</a></nav>
       <div class="links">
         <button class="motion" type="button" aria-label="Animate background" title="Animate background" aria-pressed="false" hidden>
           <svg aria-hidden="true"><use href="assets/icons.svg#voice"/></svg>
@@ -65,18 +65,38 @@
       <div aria-live="polite">
         <figure>
           <a href="screenshots/0.5.0/main-en.png"><img src="screenshots/0.5.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></a>
+          <div class="points" hidden>
+            <button style="left:23%;top:32%"><b>Audio devices</b>Choose your microphone as the input and the playback end of the cable as the output.</button>
+            <button style="left:56%;top:44%"><b>Effect chain</b>Drag a row to change the order. The top plugin processes your voice first.</button>
+            <button style="left:89%;top:75%"><b>Plugins</b>Scan your plugin folders, then use + to add an effect to the chain.</button>
+          </div>
           <figcaption>Mix VST2 and VST3 plugins in one chain. Send the result to Discord or OBS through a virtual audio cable.</figcaption>
         </figure>
         <figure hidden>
           <a href="screenshots/0.5.0/direct-en.png"><img loading="lazy" src="screenshots/0.5.0/direct-en.png" width="1180" height="869" alt="Separate APO effects for recording and playback devices"></a>
+          <div class="points" hidden>
+            <button style="left:15%;top:16%"><b>Add input</b>Choose the microphone you want to process in Windows.</button>
+            <button style="left:56%;top:28%"><b>Profile</b>Save a separate chain for each device and switch profiles here.</button>
+            <button style="left:43%;top:82%"><b>Monitoring</b>Listen to the selected input on headphones while adjusting the effects.</button>
+          </div>
           <figcaption>Give each microphone and playback device its own effects. Cable-free APO is experimental and requires compatible drivers.</figcaption>
         </figure>
         <figure hidden>
           <a href="screenshots/0.5.0/asio-en.png"><img loading="lazy" src="screenshots/0.5.0/asio-en.png" width="1180" height="698" alt="ASIO guitar input with amp plugins and headphone monitoring"></a>
+          <div class="points" hidden>
+            <button style="left:21%;top:33%"><b>Instrument input</b>Select the ASIO channel your guitar is plugged into.</button>
+            <button style="left:54%;top:42%"><b>Guitar effects</b>Place your amp simulator before a cabinet plugin to shape the tone.</button>
+            <button style="left:20%;top:65%"><b>Send to microphone</b>Pick an APO microphone and adjust how loud the guitar sounds alongside your voice.</button>
+          </div>
           <figcaption>Play through your own amp plugins with an ASIO interface. Listen on headphones or mix the guitar into an APO microphone.</figcaption>
         </figure>
         <figure hidden>
           <a href="screenshots/0.5.0/voice-en.png"><img loading="lazy" src="screenshots/0.5.0/voice-en.png" width="1180" height="698" alt="Voice speed, sensitivity and delay controls"></a>
+          <div class="points" hidden>
+            <button style="left:36%;top:35%"><b>Voice speed</b>Drag left for a slower, deeper voice. Double-click to return to 1×.</button>
+            <button style="left:83%;top:35%"><b>Delay</b>The bar shows how much speech is waiting to play. Pauses help it catch up.</button>
+            <button style="left:23%;top:55%"><b>Sensitivity</b>Raise it if quiet words get cut off. Lower it if noise registers as speech.</button>
+          </div>
           <figcaption>Slow down or speed up your voice without plugins. Watch the delay as you speak and clear queued speech in one click.</figcaption>
         </figure>
       </div>
@@ -84,15 +104,20 @@
     <section class="wrap split" id="demo" hidden>
       <div>
         <h2>Try voice speed</h2>
-        <p>Pick a short recording and move the slider while it plays. Slower speech sounds lower, faster speech sounds higher.</p>
-        <p>This browser preview changes speed and pitch together. Your file stays on this device.</p>
+        <p>Press play and switch between the original and the slower or faster voice mid-sentence. Listen for the change in pitch.</p>
+        <p>Try the sample generated with <a href="https://elevenlabs.io/voices/XuEV9VY3VUASYgJVNBh0">ElevenLabs (Sergey)</a> or choose your own recording. Your file stays in this browser.</p>
       </div>
       <div class="player">
-        <label class="file">
-          <span>Choose audio</span><span class="filename">No file selected</span>
-          <input type="file" accept="audio/*" aria-label="Choose a local audio file">
-        </label>
-        <audio hidden></audio>
+        <div class="source">
+          <button class="sample" aria-pressed="true">Voice sample</button>
+          <label class="file">
+            <span>Choose audio</span>
+            <input type="file" accept="audio/*" aria-label="Choose a local audio file">
+          </label>
+        </div>
+        <div class="filename" hidden></div>
+        <audio hidden preload="metadata" data-sample="assets/voice-en.mp3"></audio>
+        <canvas class="spectrum" aria-hidden="true"></canvas>
         <div class="transport" hidden>
           <button type="button" class="play" aria-label="Play" data-play="Play" data-pause="Pause">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l14-9z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
@@ -106,7 +131,9 @@
         </div>
         <label for="speed">Voice speed <output for="speed">1.00×</output></label>
         <div class="slider"><input type="range" id="speed" min="75" max="125" value="100"></div>
-        <button type="button" class="reset">Reset to 1×</button>
+        <div class="presets" role="group" aria-label="Compare voice speeds">
+          <button data-speed="80">Slower</button><button data-speed="100">Original</button><button data-speed="120">Faster</button>
+        </div>
         <p role="alert" hidden>Can't play this file. Try an MP3 or WAV recording.</p>
       </div>
     </section>
@@ -114,6 +141,13 @@
       <div>
         <h2>Quick start</h2>
         <p>For Discord or OBS, install a virtual audio cable and your own 64-bit VST plugins separately.</p>
+        <div class="route" role="group" aria-label="Explore the signal path" hidden>
+          <button><svg aria-hidden="true"><use href="assets/icons.svg#mic"/></svg>Mic</button>
+          <i></i>
+          <button><svg aria-hidden="true"><use href="assets/icons.svg#voice"/></svg>VST effects</button>
+          <i></i>
+          <button><svg aria-hidden="true"><use href="assets/icons.svg#cable"/></svg>Discord / OBS</button>
+        </div>
         <a class="guide" href="https://github.com/lonegore/VSTConnector#cable-free-apo-experimental">Set up without a cable <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
       </div>
       <ol>
@@ -121,6 +155,24 @@
         <li><strong>Add your effects</strong>Click <b>Scan</b>, add plugins with <b>+</b> and press <b>Start</b>. Use headphones to monitor your voice.</li>
         <li><strong>Choose the cable in Discord or OBS</strong>Set the recording end of the same cable as your voice input in Discord or as an audio input source in OBS.</li>
       </ol>
+    </section>
+    <section class="wrap split" id="faq">
+      <h2>Frequently asked questions</h2>
+      <div>
+        <details><summary>Can I use it without a virtual cable?</summary><p>Yes, on compatible devices. The experimental APO mode applies effects to your Windows microphone. Select that same microphone in Discord or OBS.</p></details>
+        <details><summary>Which plugins work?</summary><p>Use 64-bit VST2 or VST3 audio effects. Add their folders and click Scan. Voice speed works without any plugins.</p></details>
+        <details><summary>Why does my voice sound delayed?</summary><p>Devices, buffers and plugins all add latency. Try a smaller buffer if the sound stays clean. Voice speed also queues speech, especially when speeding up. Double-click the speed slider to return to 1×.</p></details>
+        <details><summary>Why can I hear myself twice?</summary><p>Keep monitoring on in just one place. Check Listen in VST Connector, audio monitoring in OBS and direct monitoring on your interface. Use headphones.</p></details>
+        <details><summary>How do I update?</summary><p>Open Settings → Check for updates. To update manually, select Stop all processing and exit in the tray, then extract the new ZIP into your app folder.</p></details>
+      </div>
+    </section>
+    <section class="wrap split" id="updates">
+      <div><h2>What’s new</h2><a class="guide" href="https://github.com/lonegore/VSTConnector/releases">All releases <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a></div>
+      <div class="releases">
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.5.0"><em>v0.5.0</em>Voice speed</a>
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.3"><em>v0.4.3</em>Automatic startup after a Windows restart</a>
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.2"><em>v0.4.2</em>Progressive effect loading and APO level meters</a>
+      </div>
     </section>
   </main>
   <footer class="wrap"><span>VST Connector</span><a href="https://github.com/lonegore/VSTConnector/releases">Releases</a><a href="https://github.com/lonegore/VSTConnector/issues">Issues</a><a href="https://github.com/lonegore/VSTConnector/blob/main/LICENSE">AGPL-3.0</a></footer>
