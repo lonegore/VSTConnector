@@ -17,8 +17,8 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-ru.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/icon.png">
-  <link rel="stylesheet" href="../assets/site.css">
-  <script defer src="../assets/site.js"></script>
+  <link rel="stylesheet" href="../assets/site.css?v=2">
+  <script defer src="../assets/site.js?v=2"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/ru/","operatingSystem":"Windows 10, Windows 11",
@@ -32,6 +32,9 @@
       <a class="brand" href="./"><img src="../assets/icon.png" width="36" height="36" alt="">VST Connector</a>
       <nav><a href="#features">Возможности</a><a href="#demo" hidden>Демо голоса</a><a href="#start">Быстрый старт</a></nav>
       <div class="links">
+        <button class="motion" type="button" aria-label="Анимация фона" title="Анимация фона" aria-pressed="false" hidden>
+          <svg aria-hidden="true"><use href="../assets/icons.svg#voice"/></svg>
+        </button>
         <div class="languages"><a href="../" lang="en" hreflang="en" aria-label="English">EN</a> / <span>RU</span></div>
         <a class="github" href="https://github.com/lonegore/VSTConnector" aria-label="GitHub">
           <svg aria-hidden="true"><use href="../assets/icons.svg#github"/></svg><span>GitHub</span>
@@ -86,11 +89,25 @@
         <p>В этом демо браузер меняет скорость и высоту звука вместе. Файл остаётся на твоём устройстве.</p>
       </div>
       <div class="player">
-        <input type="file" accept="audio/*" aria-label="Выбрать аудиофайл с устройства">
-        <audio controls aria-label="Прослушать запись"></audio>
+        <label class="file">
+          <span>Выбрать аудио</span><span class="filename">Файл не выбран</span>
+          <input type="file" accept="audio/*" aria-label="Выбрать аудиофайл с устройства">
+        </label>
+        <audio hidden></audio>
+        <div class="transport" hidden>
+          <button type="button" class="play" aria-label="Воспроизвести" data-play="Воспроизвести" data-pause="Пауза">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l14-9z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+          </button>
+          <div class="slider"><input type="range" id="seek" min="0" step="0.01" value="0" aria-label="Позиция воспроизведения"></div>
+          <span class="time"></span>
+          <label class="volume">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
+            <span class="slider"><input type="range" min="0" max="100" value="100" aria-label="Громкость"></span>
+          </label>
+        </div>
         <label for="speed">Скорость голоса <output for="speed">1,00×</output></label>
-        <input type="range" id="speed" min="75" max="125" value="100">
-        <button type="button">Сбросить до 1×</button>
+        <div class="slider"><input type="range" id="speed" min="75" max="125" value="100"></div>
+        <button type="button" class="reset">Сбросить до 1×</button>
         <p role="alert" hidden>Не удалось воспроизвести файл. Попробуй запись в MP3 или WAV.</p>
       </div>
     </section>

@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  --lime: #b2d53f;
+  --lime: #a9cb38;
   --line: #303030;
   --muted: #b7b7b7;
   background: #0c0c0c;
@@ -31,7 +31,18 @@ header { border-bottom: 1px solid #252525 }
 nav, .links { gap: 32px; color: #ccc; font-size: 15px; font-weight: 500 }
 .languages { word-spacing: 3px; font-size: 13px; font-weight: 650 }
 .github { gap: 8px; color: #eee }
+.motion { display: grid; place-items: center; padding: 6px; border-radius: 5px }
+.motion[aria-pressed=true] { color: var(--lime) }
+.motion:hover { background: #242424 }
+.motion[aria-pressed=false] svg { opacity: .65 }
+main { overflow: clip; background: radial-gradient(ellipse 42% 19% at 100% 72%, #a9cb380b, transparent) }
 .hero { position: relative; isolation: isolate; text-align: center; padding: 66px 4% 48px }
+.hero::before {
+  content: ""; position: absolute; z-index: -2; inset: 0;
+  background: radial-gradient(#a9cb3824 1px, transparent 1px) center / 18px 18px,
+    linear-gradient(90deg, #a9cb3812, transparent 38% 62%, #a9cb3812);
+  mask-image: radial-gradient(ellipse 105% 52% at 50% 40%, #0005, black 44%, transparent 90%);
+}
 canvas { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; pointer-events: none }
 .version {
   display: inline-flex; gap: 8px; align-items: center;
@@ -47,23 +58,30 @@ h1 { margin: 14px 0 16px; font-size: clamp(42px, 7.6vw, 106px); letter-spacing: 
   text-wrap: balance;
 }
 .actions { margin: 30px 0 12px; justify-content: center; gap: 12px }
-.actions a, .player button, ::file-selector-button {
+.actions a, .player button, .file span:first-child {
   border-radius: 7px; color: #eee; border: 1px solid #414141;
   background: linear-gradient(#252525,#1b1b1b); font-weight: 600;
 }
 .actions a { min-height: 52px; padding: 0 24px; gap: 11px; justify-content: center }
 .actions .download { background: var(--lime); color: #101304; border-color: var(--lime) }
-.actions a:hover, .player button:hover, ::file-selector-button:hover { filter: brightness(1.14) }
+.actions a:hover, .player button:hover, .file:hover span:first-child { filter: brightness(1.14) }
 small { font-size: 13px; color: #a7a7a7 }
 section { scroll-margin-top: 20px }
-.modes { justify-content: center; gap: 8px; margin-bottom: 18px }
+.modes { position: relative; isolation: isolate; justify-content: center; gap: 8px; margin-bottom: 18px }
+.modes::before {
+  content: ""; position: absolute; top: 0; left: 0; z-index: -1;
+  transform: translate(var(--x), var(--y)); width: var(--width); height: var(--height);
+  background: #202511; border: 1px solid #536128; border-radius: 6px; box-sizing: border-box;
+}
 .modes button {
   justify-content: center; gap: 9px;
   color: #bfbfbf; border-radius: 6px; border: 1px solid transparent;
   padding: 10px 17px; font-weight: 600; font-size: 15px;
 }
-.modes button:hover { color: white; background: #1b1b1b }
-.modes button[aria-pressed=true] { border-color: #536128; background: #202511; color: var(--lime) }
+.modes button:hover { color: white }
+.modes button[aria-pressed=true] { color: var(--lime) }
+.modes + div { position: relative; display: flow-root }
+figure[inert] { position: absolute; inset: 0 0 auto }
 figure a { display: block; cursor: zoom-in }
 figure img {
   display: block; width: 100%; height: auto;
@@ -79,16 +97,54 @@ h2 { font-size: clamp(32px, 3.2vw, 46px); line-height: 1.08; letter-spacing: -.0
 .split p, ol { margin-top: 18px; color: var(--muted); line-height: 1.65 }
 .guide { display: inline-flex; align-items: center; gap: 6px; margin-top: 20px }
 .guide:hover { text-decoration: underline }
-.player { min-width: 0; padding: 26px; border: 1px solid #363636; border-radius: 10px; background: #171717 }
-audio, input { width: 100%; display: block; margin: 0; cursor: pointer; accent-color: var(--lime) }
-audio { margin-block: 16px }
-label { display: flex; align-items: center; justify-content: space-between; font-weight: 600 }
-output { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums }
-[type=range] { height: 32px }
-[type=file] { color: var(--muted); font-size: 14px }
-.player button, ::file-selector-button { font: inherit; padding: 8px 14px; cursor: pointer }
-::file-selector-button { margin-right: 12px }
-.player button { margin-top: 12px; font-size: 14px }
+.player { min-width: 0; padding: 26px; border: 1px solid var(--line); border-radius: 10px; background: #151515 }
+input { width: 100%; display: block; margin: 0; cursor: pointer; accent-color: var(--lime) }
+label { display: flex; align-items: center; justify-content: space-between; color: #d4d4d4; font-size: 14px }
+output { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums }
+.file { position: relative; gap: 12px; justify-content: start; margin-bottom: 16px }
+.filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted) }
+.file input { position: absolute; inset: 0; height: 100%; opacity: 0 }
+.player button, .file span:first-child { flex: none; font-size: 14px; font-weight: 400; padding: 8px 14px }
+.reset { margin-top: 12px }
+.transport {
+  display: grid; grid-template-columns: auto 1fr auto 24%; align-items: center; gap: 10px;
+  padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line);
+}
+.transport .play { padding: 9px; display: grid; place-items: center; color: var(--lime) }
+.play svg { fill: currentColor; stroke: none }
+.play:not(.playing) path + path, .play.playing path:first-child { display: none }
+.time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap }
+.volume { gap: 5px }
+.volume .slider { flex: 1 }
+@media (max-width: 470px), (min-width: 721px) and (max-width: 930px) {
+  .transport { grid-template-columns: auto 1fr auto; row-gap: 4px }
+  .volume { grid-column: 1 / -1; padding-left: 10px; gap: 20px }
+}
+.file:focus-within, .slider:has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 3px }
+/* Match the desktop track, with a larger native hit area for touch and keyboard use. */
+.slider { position: relative; height: 32px; margin-inline: 5px; --position: 50% }
+.slider::before, .slider::after { content: ""; position: absolute; pointer-events: none }
+.slider::before {
+  inset: 12px 0; box-shadow: inset 0 0 0 1px #000c;
+  background: linear-gradient(var(--lime), #6f8f12) left / var(--position) 100% no-repeat,
+    linear-gradient(#343434, #444);
+}
+.slider::after { top: 9px; left: var(--position); margin-left: -2px; width: 4px; height: 14px; background: #d4d4d4 }
+.slider:has(:focus-visible)::after { background: var(--lime) }
+.slider input { appearance: none; position: absolute; top: 0; left: -2px; width: calc(100% + 4px); height: 100%; opacity: 0 }
+.slider input::-webkit-slider-thumb { appearance: none; width: 4px; height: 14px }
+.slider input::-moz-range-thumb { width: 4px; height: 14px; border: 0 }
+@media (prefers-reduced-motion: no-preference) {
+  .modes.ready::before { transition: transform .28s ease-out, width .28s ease-out }
+  .modes button { transition: color .2s }
+  .slider:not(.dragging)::before { transition: background-size .15s cubic-bezier(.33,1,.67,1) }
+  .slider:not(.dragging)::after { transition: left .15s cubic-bezier(.33,1,.67,1) }
+}
+@media (forced-colors: active) {
+  .slider::before, .slider::after { display: none }
+  .slider input { opacity: 1; appearance: auto }
+  .modes button[aria-pressed=true] { border-color: Highlight }
+}
 .player [role=alert] { color: #ffb295 }
 ol { padding: 0; margin: 0; list-style: none; counter-reset: step }
 li { position: relative; padding-left: 52px; counter-increment: step }
@@ -115,7 +171,7 @@ footer span { font-weight: 700; margin-right: auto }
   .bar { padding-top: 12px }
   nav { order: 1; width: 100%; justify-content: space-evenly; gap: 4px; font-size: clamp(12px, 3.35vw, 14px) }
   nav a { padding-block: 12px }
-  .links { gap: 18px }
+  .links { gap: 10px }
   .brand { font-size: 17px; gap: 6px }
   .brand img { width: 30px; height: 30px }
   h1 { font-size: 11.6vw }

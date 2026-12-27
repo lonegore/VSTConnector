@@ -16,8 +16,8 @@
   <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.5.0/main-en.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="assets/site.css">
-  <script defer src="assets/site.js"></script>
+  <link rel="stylesheet" href="assets/site.css?v=2">
+  <script defer src="assets/site.js?v=2"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
@@ -31,6 +31,9 @@
       <a class="brand" href="./"><img src="assets/icon.png" width="36" height="36" alt="">VST Connector</a>
       <nav><a href="#features">Features</a><a href="#demo" hidden>Voice demo</a><a href="#start">Quick start</a></nav>
       <div class="links">
+        <button class="motion" type="button" aria-label="Animate background" title="Animate background" aria-pressed="false" hidden>
+          <svg aria-hidden="true"><use href="assets/icons.svg#voice"/></svg>
+        </button>
         <div class="languages"><span>EN</span> / <a href="ru/" lang="ru" hreflang="ru" aria-label="Русский">RU</a></div>
         <a class="github" href="https://github.com/lonegore/VSTConnector" aria-label="GitHub">
           <svg aria-hidden="true"><use href="assets/icons.svg#github"/></svg><span>GitHub</span>
@@ -85,11 +88,25 @@
         <p>This browser preview changes speed and pitch together. Your file stays on this device.</p>
       </div>
       <div class="player">
-        <input type="file" accept="audio/*" aria-label="Choose a local audio file">
-        <audio controls aria-label="Play your recording"></audio>
+        <label class="file">
+          <span>Choose audio</span><span class="filename">No file selected</span>
+          <input type="file" accept="audio/*" aria-label="Choose a local audio file">
+        </label>
+        <audio hidden></audio>
+        <div class="transport" hidden>
+          <button type="button" class="play" aria-label="Play" data-play="Play" data-pause="Pause">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v18l14-9z"/><path d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg>
+          </button>
+          <div class="slider"><input type="range" id="seek" min="0" step="0.01" value="0" aria-label="Playback position"></div>
+          <span class="time"></span>
+          <label class="volume">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
+            <span class="slider"><input type="range" min="0" max="100" value="100" aria-label="Volume"></span>
+          </label>
+        </div>
         <label for="speed">Voice speed <output for="speed">1.00×</output></label>
-        <input type="range" id="speed" min="75" max="125" value="100">
-        <button type="button">Reset to 1×</button>
+        <div class="slider"><input type="range" id="speed" min="75" max="125" value="100"></div>
+        <button type="button" class="reset">Reset to 1×</button>
         <p role="alert" hidden>Can't play this file. Try an MP3 or WAV recording.</p>
       </div>
     </section>
