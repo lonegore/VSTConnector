@@ -22,6 +22,8 @@ apo-drafts.json*
 !/docs/assets/icon.png
 !/docs/assets/download-en.png
 !/docs/assets/download-ru.png
+!/docs/screenshots/*/overview-en.png
+!/docs/screenshots/*/overview-ru.png
 !/docs/screenshots/*/main-en.png
 !/docs/screenshots/*/main-ru.png
 !/docs/screenshots/*/direct-en.png

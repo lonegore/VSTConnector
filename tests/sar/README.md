@@ -43,12 +43,12 @@ Use a disposable Windows account on a test PC with SAR installed. The normal app
 create real endpoints and Windows can select them automatically. Record the original input,
 output and communications defaults first. Keep other audio applications closed.
 
-1. Create a single cable in **Virtual cable** with **Listen to new cable** off. Observe all six roles without a script that
+1. Create a single cable in **Via cable → Virtual cable** with **Listen to new cable** off. Observe all six roles without a script that
    changes them. If Windows selects either end, verify that the engine restores the original
    active devices including separate communications defaults. A run with no automatic switch
    does not verify restoration. Check for **Idle** once both ends settle with no clients.
 2. After **Idle**, manually select the cable as the default output. The engine should leave it
-   selected, pause transfer, mark **Virtual cable** with `!` and explain the pause on hover.
+   selected, pause transfer, mark **Via cable** and its **Virtual cable** button with `!` and explain the pause on hover.
    Restore the output manually. The warning should clear after the check.
 3. Minimise to the tray. On the test PC, select one end as a communications default. Check
    for a single notification if Windows permits notifications. Reopen the panel from the tray
@@ -106,7 +106,7 @@ one chain at a time: only that signal should return to its original level. Check
 attached the APO, the gain must still apply exactly once. Close one receiver and reopen
 it, checking that the other path stays active throughout.
 
-Select each cable in **Virtual cable**. With both ends connected, check the two readings
+Select each cable in **Via cable → Virtual cable**. With both ends connected, check the two readings
 beside its name. For a steady signal processed by the SAR path, a gain of 0.5 should put
 the output about 6 dB below the input. If Windows processes the sound before it enters
 the cable, both readings already include that effect. At idle, compare the input and

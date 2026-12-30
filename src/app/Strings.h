@@ -98,7 +98,7 @@ enum class Text
     voiceBuffering, voiceLimited, voiceDraining, voiceClear, voiceClearHint, voiceSeconds, voiceSignal,
     voiceSlowHint, voiceFastHint, voiceNormalHint, voiceSensitivityHint, voiceLimitHint, voiceOff, voiceOn, voiceIdle,
     voiceCable, voiceMic, voiceCableHint, voiceStartCable, voiceOutputBusy, voiceTwice, meterInputHint,
-    virtualDevices, cableList, cableSettings, cableCreate, systemTimer, cableTiming, cableModeHint, cableStep,
+    virtualDevices, cableBack, cableList, cableSettings, cableCreate, systemTimer, cableTiming, cableModeHint, cableStep,
     cableTimingHint, systemTimerHint, cableSkippedHint, cableListenHint, cableRenameHint,
     cableRemoveHint, cableResetHint, cableReloadHint, cableMixerHint, cableSoundHint, cableNameHint,
     cableFormat, cableFormats, cableDevice, cableProcessing, cableRate, cableDepth, cableChannels, cableRateHint, cableDepthHint,

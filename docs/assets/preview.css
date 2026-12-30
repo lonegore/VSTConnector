@@ -71,7 +71,7 @@ body:has(.vc.wide) { overflow: hidden }
 @container (min-width: 921px) {
   .vc .board { height: var(--height); padding-right: 12px }
   .vc.wide .board { height: max(var(--height), 100dvh - 174px) }
-  .vc.wide .mode-1 .board { height: max(var(--height), 100dvh - 221px) }
+  .vc.wide :is(.mode-0, .mode-1) .board { height: max(var(--height), 100dvh - 227px) }
   .vc .column { flex: var(--size); overflow: hidden auto; scrollbar-color: #464646 transparent; scrollbar-width: thin }
   .vc .column > .panel { flex: none }
   .vc .column > :is(.chain, .catalog, .apo) { flex: 1 0 230px; min-height: 0 }
@@ -99,7 +99,7 @@ body:has(.vc.wide) { overflow: hidden }
 .preview .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; color: var(--quiet); text-align: left }
 .preview .pair { align-items: stretch }
 .preview .pair > * { flex: 1; min-width: 0 }
-.vc .audio { min-height: 348px; justify-content: space-between; gap: 8px }
+.vc .audio { min-height: 309px; justify-content: space-between; gap: 8px }
 .vc .monitor { min-height: 145px; justify-content: space-between; gap: 5px }
 .vc .monitor .field { font-size: 0; gap: 0 }
 .vc .monitor select { font-size: 14px }
@@ -242,6 +242,8 @@ body:has(.vc.wide) { overflow: hidden }
   box-shadow: 0 18px 64px #0009; overflow-wrap: anywhere;
 }
 .preview dialog::backdrop { background: #000a }
+.preview dialog:has(img) { width: min(1120px, 94vw) }
+.preview dialog img { display: block; width: 100%; margin-bottom: 12px }
 .preview h3 { margin: 0 0 18px; font-size: 18px }
 .preview .options { display: grid; gap: 12px; border: var(--edge); padding: 14px; grid-template-columns: minmax(0, 1fr) }
 .preview dialog p { color: var(--quiet) }

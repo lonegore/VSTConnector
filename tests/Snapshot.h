@@ -6,9 +6,8 @@
 namespace test
 {
 /** Render and check a component. Save a PNG if VSTC_SNAPSHOTS is set. */
-inline bool snapshot (juce::Component& component, const juce::String& title, float scale = 1.0f)
+inline bool snapshotNow (juce::Component& component, const juce::String& title, float scale = 1.0f)
 {
-    pumpMessages (30);
     const auto image = component.createComponentSnapshot (component.getLocalBounds(), true, scale);
     if (! image.isValid())
         return false;
@@ -26,5 +25,11 @@ inline bool snapshot (juce::Component& component, const juce::String& title, flo
             if (image.getPixelAt (x, y) != first)
                 return true;
     return false;
+}
+
+inline bool snapshot (juce::Component& component, const juce::String& title, float scale = 1.0f)
+{
+    pumpMessages (30);
+    return snapshotNow (component, title, scale);
 }
 }

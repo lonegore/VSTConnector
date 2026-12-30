@@ -271,7 +271,7 @@ CablePage::CablePage (AppController& controller)
                    { &settings, "settings", 424, 298, false },
                    { &engine, "engine", 424, 298, false } }, "cables|settings,engine", 2)
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &workspace, &message, &add, &action, &cancel, &mute, &sound })
+    for (auto* child : std::initializer_list<juce::Component*> { &workspace, &message, &back, &add, &action, &cancel, &mute, &sound })
         addAndMakeVisible (child);
     for (auto* child : std::initializer_list<juce::Component*> { &title, &listen, &rename, &remove,
              &destinationLabel, &destination, &bufferLabel, &buffer, &autoClock,
@@ -1168,6 +1168,8 @@ void CablePage::refresh()
     remove.setTooltip (tr (Text::cableRemoveHint));
     sound.setTooltip (tr (Text::cableSoundHint));
     add.setButtonText (tr (Text::cableAdd));
+    back.setButtonText (tr (Text::cableBack));
+    back.setVisible (! pending && ! backup);
     add.setTooltip (tr (Text::cableHint));
     add.setVisible (enabled && available);
     add.setEnabled (cables.size() < CableStore::limit);
@@ -1331,6 +1333,8 @@ void CablePage::resized()
     else
     {
         controls = controls.withSizeKeepingCentre (controls.getWidth(), theme::controlHeight);
+        back.setBounds (controls.removeFromLeft (200));
+        controls.removeFromLeft (10);
         add.setBounds (controls.removeFromLeft (182));
         if (message.isVisible())
             message.setBounds (area.removeFromBottom (44).withTrimmedRight (Workspace::scrollBarSpace));

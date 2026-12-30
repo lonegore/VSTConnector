@@ -17,6 +17,8 @@ const settings = t('Settings', 'Настройки'), profiles = t('Profiles…'
 const close = t('Close', 'Закрыть'), remove = t('Remove', 'Удалить');
 const input = t('Input', 'Вход'), output = t('Output', 'Выход');
 const devices = t('Audio devices', 'Аудиоустройства');
+const virtualCable = t('Virtual cable', 'Виртуальный кабель');
+const soundSettings = t('Windows sound settings…', 'Параметры звука Windows…');
 const plugins = t('Plugins', 'Плагины'), folders = t('Folders', 'Папки');
 const catalog = {
   Acme: ['Air', 'Echo Remover', 'Clarity', 'Voice Comp'],
@@ -147,7 +149,7 @@ function audioPanel(asio) {
     `${n}${asio ? '' : t(' samples', ' сэмплов')} (${duration(n)})`), s.buffer, lock);
   const io = select('input', input, asio ? ['2  Instrument', '1  Microphone', '1 / 2  Stereo'] : inputs, s.input, lock)
     + meter() + select('output', output, asio ? ['1 / 2  Left + Right', '3 / 4  Left + Right'] : outputs, s.output, lock) + meter();
-  if (!asio) return io + rate + buffer + pair(run(), mute());
+  if (!asio) return io + rate + buffer;
   return select('driver', t('ASIO driver', 'Драйвер ASIO'), ['Studio USB ASIO', 'USB Interface ASIO'], s.driver, lock)
     + io + pair(rate, buffer)
     + select('send', t('Send to microphone', 'Вывод в микрофон'), [t('Off', 'Выкл.'), ...inputs], s.send, lock)
@@ -320,6 +322,7 @@ function render(direction = 0) {
     </div>
     <div class="tabs">${tabs.map((name, i) => button('tab', name, '', `data-tab="${i}" ${pressed(page === i)}`)).join('')}</div>
     <div class="workspace mode-${page}">
+      ${page === 0 ? `<div class="apo-tools">${button('cables', '› ' + virtualCable)}${run()}${mute()}${button('sound', soundSettings)}</div>` : ''}
       ${page === 1 ? `<div class="apo-tools">${button('add-input', t('＋ Add input', '＋ Добавить вход'))}
         ${button('add-output', t('＋ Add output', '＋ Добавить выход'))}${run()}${mute()}</div>` : ''}
       <div class="board">${columnsHTML(s.columns, panel)}</div>
@@ -356,7 +359,7 @@ function showSettings() {
     ${check('auto', t('Start processing automatically', 'Автоматически запускать обработку'), preferences.auto)}
     ${pair(select('inChannels', t('Input channels', 'Каналы входа'), channels, preferences.inChannels),
       select('outChannels', t('Output channels', 'Каналы выхода'), channels, preferences.outChannels))}
-    <p>VST Connector 0.6.0 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
+    <p>VST Connector 0.6.1 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
   </div>`);
 }
 function updateDelay() {
@@ -636,6 +639,14 @@ preview.addEventListener('click', event => {
       app.classList.toggle('wide');
       break;
     case 'settings': return showSettings();
+    case 'cables': {
+      const image = new URL(`../screenshots/0.6.1/virtual-aligned-${ru ? 'ru' : 'en'}.png`, import.meta.url);
+      return show(virtualCable, `<a href="${image}"><img src="${image}" alt="${virtualCable}"></a>
+        <p>${t('Screenshot. In the app, select a cable on the left to adjust its settings on the right. Press Esc to return.',
+          'Снимок экрана. В программе выбери кабель слева, чтобы изменить его настройки справа. Для возврата нажми Esc.')}</p>`);
+    }
+    case 'sound': return show(soundSettings, `<p>${t('In the desktop app this opens the Recording tab of the Windows Sound dialog.',
+      'В программе эта кнопка открывает вкладку «Запись» в окне «Звук» Windows.')}</p>`);
     case 'dismiss': return dialog.close();
     case 'profiles': return show(profiles, `<div class="options">${profileSelect()}
       <p>${t('Each profile keeps its own effects in this preview.', 'У каждого профиля в демо своя цепочка эффектов.')}</p></div>`);

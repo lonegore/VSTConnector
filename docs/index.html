@@ -13,13 +13,13 @@
   <meta property="og:title" content="VST Connector — Free VST host for Windows">
   <meta property="og:description" content="Real-time effects for your microphone, guitar and system audio. Try the voice speed demo in your browser.">
   <meta property="og:url" content="https://lonegore.github.io/VSTConnector/">
-  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.6.0/main-en.png">
+  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.6.1/overview-en.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.png">
   <link rel="stylesheet" href="assets/site.css?v=5">
-  <link rel="stylesheet" href="assets/preview.css?v=7">
+  <link rel="stylesheet" href="assets/preview.css?v=8">
   <script defer src="assets/site.js?v=5"></script>
-  <script type="module" src="assets/preview.js?v=8"></script>
+  <script type="module" src="assets/preview.js?v=9"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
@@ -46,11 +46,11 @@
   <main>
     <div class="hero">
       <canvas aria-hidden="true"></canvas>
-      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.6.0</span> · Free &amp; open source</a>
+      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.6.1</span> · Free &amp; open source</a>
       <h1>VST <em>Connector</em></h1>
-      <p>Add real-time VST effects to your mic or individual Windows apps. Create virtual cables for Discord and OBS.</p>
+      <p>Apply VST2 and VST3 effects directly to individual apps and your microphone. On compatible Windows devices, no virtual cable is needed.</p>
       <div class="actions">
-        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.6.0/VST-Connector-0.6.0-x64.zip">
+        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.6.1/VST-Connector-0.6.1-x64.zip">
           <svg aria-hidden="true"><use href="assets/icons.svg#windows"/></svg>Download for Windows
         </a>
         <a href="https://github.com/lonegore/VSTConnector#readme"><svg aria-hidden="true"><use href="assets/icons.svg#book"/></svg>User guide</a>
@@ -65,7 +65,7 @@
       </div>
       <div class="captions" aria-live="polite">
         <figure>
-          <noscript><img src="screenshots/0.6.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></noscript>
+          <noscript><img src="screenshots/0.6.1/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></noscript>
           <figcaption>Mix VST2 and VST3 plugins in one chain. Send the result to Discord or OBS through a virtual audio cable.</figcaption>
         </figure>
         <figure hidden>
@@ -85,7 +85,7 @@
         <p>Use a compressor for voice chat and a separate EQ for your browser. Open <b>Cable-free → Add application</b> and choose a profile. Select the same profile in several rows to share settings.</p>
         <a class="guide" href="https://github.com/lonegore/VSTConnector#process-one-application-without-a-cable">Set up app audio <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
       </div>
-      <figure><a href="screenshots/0.6.0/application-profile-en.png"><img src="screenshots/0.6.0/application-profile-en.png" width="1247" height="620" loading="lazy" alt="Example profile with a Compressor plugin for Discord and another app"></a></figure>
+      <figure><a href="screenshots/0.6.1/overview-en.png"><img src="screenshots/0.6.1/overview-en.png" width="1247" height="860" loading="lazy" alt="Separate profiles for Discord, Chrome, Spotify and a USB microphone"></a></figure>
     </section>
     <section class="wrap split" id="demo" hidden>
       <div>
@@ -126,7 +126,7 @@
     <section class="wrap split" id="start">
       <div>
         <h2>Quick start</h2>
-        <p>Use an existing audio cable or <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/CABLES-0.6.0.md#english">create one in Virtual cable</a> with the optional SAR driver and service. Install your own 64-bit VST plugins.</p>
+        <p>Use an existing audio cable or <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/CABLES.md#english">create one under Via cable → Virtual cable</a> with the optional SAR driver and service. Install your own 64-bit VST plugins.</p>
         <div class="route" role="group" aria-label="Explore the signal path" hidden>
           <button><svg aria-hidden="true"><use href="assets/icons.svg#mic"/></svg>Mic</button>
           <i></i>
@@ -156,6 +156,7 @@
     <section class="wrap split" id="updates">
       <div><h2>What’s new</h2><a class="guide" href="https://github.com/lonegore/VSTConnector/releases">All releases <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a></div>
       <div class="releases">
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.1"><em>v0.6.1</em>Manage virtual cables under Via cable</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.0"><em>v0.6.0</em>Per-app effects and virtual cables</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.5.0"><em>v0.5.0</em>Voice speed</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.3"><em>v0.4.3</em>Automatic startup after a Windows restart</a>

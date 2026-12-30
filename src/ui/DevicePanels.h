@@ -20,7 +20,7 @@ private:
     juce::String shownLabels;
 };
 
-/** Input, output, buffer, start and mute. */
+/** Input, output, sample rate and buffer. */
 class AudioPanel final : public GroupPanel
 {
 public:
@@ -30,7 +30,7 @@ public:
     void updateMeters (AudioEngine::Peaks peaks, double seconds);
     void resized() override;
 
-    static constexpr int height = 358;
+    static constexpr int height = 314;
 
 private:
     void refreshBufferSizes();
@@ -42,8 +42,6 @@ private:
     DropDown rateBox, bufferBox;
     std::vector<int> bufferSizes;
     LevelMeter inputMeter, outputMeter;
-    PushButton startButton;
-    PushButton muteButton { theme::Icon::microphoneOff };
 };
 
 /** Listening to the processed voice on a second device. */

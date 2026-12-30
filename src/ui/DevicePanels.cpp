@@ -65,7 +65,7 @@ void DeviceBox::show (const EndpointCatalog& catalog, EndpointDirection directio
 AudioPanel::AudioPanel (AppController& appController) : controller (appController)
 {
     for (auto* child : std::initializer_list<juce::Component*> { &inputLabel, &inputBox, &inputMeter, &outputLabel, &outputBox, &outputMeter,
-                                                                 &rateLabel, &rateBox, &bufferLabel, &bufferBox, &startButton, &muteButton })
+                                                                 &rateLabel, &rateBox, &bufferLabel, &bufferBox })
         addAndMakeVisible (child);
 
     inputBox.onChoose = [this] (const Endpoint& device) { controller.chooseDevice (EndpointDirection::capture, device); };
@@ -83,17 +83,12 @@ AudioPanel::AudioPanel (AppController& appController) : controller (appControlle
 
         rateBox.setSelectedId (1, juce::dontSendNotification);
     };
-    startButton.onClick = [this] { controller.toggleRunning(); };
-    muteButton.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
 }
 
 void AudioPanel::refresh()
 {
     const auto& settings = controller.appSettings();
     const auto& route = controller.audioState().route();
-    const auto status = controller.status();
-    const auto isActive = status == AppController::Status::running || status == AppController::Status::muted
-                       || status == AppController::Status::waiting;
 
     setTitle (tr (Text::audioDevices));
     inputLabel.setText (tr (Text::input), juce::dontSendNotification);
@@ -104,9 +99,6 @@ void AudioPanel::refresh()
     outputBox.setTitle (tr (Text::output));
     rateBox.setTitle (tr (Text::sampleRate));
     bufferBox.setTitle (tr (Text::bufferSize));
-    startButton.setButtonText (tr (isActive ? Text::stop : Text::start));
-    muteButton.setButtonText (tr (settings.muted ? Text::unmute : Text::mute));
-    muteButton.setToggleState (settings.muted, juce::dontSendNotification);
 
     inputBox.show (controller.endpoints(), EndpointDirection::capture, settings.input);
     outputBox.show (controller.endpoints(), EndpointDirection::render, settings.output);
@@ -168,11 +160,7 @@ void AudioPanel::resized()
     outputMeter.setBounds (area.removeFromTop (18));
     area.removeFromTop (5);
     addRow (rateLabel, rateBox, 8);
-    addRow (bufferLabel, bufferBox, 11);
-
-    auto buttons = area.removeFromTop (theme::controlHeight + 1);
-    startButton.setBounds (buttons.removeFromLeft ((buttons.getWidth() - 10) / 2));
-    muteButton.setBounds (buttons.withTrimmedLeft (10));
+    addRow (bufferLabel, bufferBox, 0);
 }
 
 MonitorPanel::MonitorPanel (AppController& appController, std::function<const Endpoint*()> source)

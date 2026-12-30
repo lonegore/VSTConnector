@@ -33,6 +33,8 @@ public:
             prepareData (folder.path, studio);
             verifyWindow (options, studio);
         });
+        if (juce::SystemStats::getEnvironmentVariable ("VSTC_SNAPSHOTS", {}).isNotEmpty())
+            snapshotOverview (folder.path.getChildFile ("overview"));
         verifyDropDown();
         verifyToggle (lookAndFeel);
         verifyMeter();
@@ -99,7 +101,7 @@ private:
     static constexpr const char* effectNames[] = { "Air", "Echo Remover", "Clarity", "Voice Comp", "Noise Gate", "Tone EQ",
                                                    "De-Esser", "Studio Limiter", "Tape Colour", "Test Gain" };
 
-    void prepareData (const juce::File& root, const test::Studio& studio)
+    void prepareData (const juce::File& root, const test::Studio& studio, bool overview = false)
     {
         beginTest ("The window works with a full chain and catalogue");
         PluginHost host;
@@ -108,6 +110,7 @@ private:
         host.describe (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH).getFullPathName(), found);
         expectEquals (found.size(), 2);
 
+        const auto data = root.getChildFile ("data");
         Profile profile;
         profile.name = "Voice chat";
 
@@ -126,12 +129,35 @@ private:
             profile.effects.push_back (std::move (effect));
         }
 
-        const auto data = root.getChildFile ("data");
+        if (overview)
+        {
+            ApplicationAudio audio (AppPaths { data });
+            const auto example = [&] (const juce::String& exe, const juce::String& presetName, const juce::String& effect)
+            {
+                Profile preset;
+                preset.name = presetName;
+                preset.effects = { profile.effects[0] };
+                auto& plugin = preset.effects.front().plugin;
+                plugin.name = plugin.descriptiveName = effect;
+                expect (ProfileStore (data.getChildFile ("profiles")).save (preset).wasOk());
+                expect (audio.save ({ "C:\\Apps\\" + exe, studio.phones.id, preset.id, false, false, true }));
+            };
+            example ("Discord.exe", "Discord", "Compressor");
+            example ("chrome.exe", "Browser EQ", "Dynamic EQ");
+            example ("Spotify.exe", "Music", "Stereo Width");
+            profile.effects = { profile.effects[1], profile.effects[3], profile.effects[7] };
+        }
         expect (ProfileStore (data.getChildFile ("profiles")).save (profile).wasOk());
-        Profile music;
-        music.name = "Music";
-        music.effects = { profile.effects[0], profile.effects[8], profile.effects[9] };
-        expect (ProfileStore (data.getChildFile ("profiles")).save (music).wasOk());
+        if (! overview)
+        {
+            Profile music;
+            music.name = "Music";
+            music.effects = { profile.effects[0], profile.effects[8], profile.effects[9] };
+            expect (ProfileStore (data.getChildFile ("profiles")).save (music).wasOk());
+            ApplicationAudio::Rule apps { "C:\\Voice Chat\\Discord.exe", studio.phones.id, profile.id, false };
+            apps.others.add ("C:\\Tools\\Player.exe");
+            expect (ApplicationAudio (AppPaths { data }).save (apps));
+        }
 
         auto settings = Settings::defaults();
         settings.activeProfileId = profile.id;
@@ -141,9 +167,6 @@ private:
         settings.directPanelArrangement = "devices|plugins"; // before cable-free monitoring
         settings.folders = { { "C:\\Program Files\\Common Files\\VST3" }, { "C:\\Program Files\\VstPlugins" }, { "D:\\Audio\\Effects", false } };
         expect (settings.save (data.getChildFile ("settings.json")).wasOk());
-        ApplicationAudio::Rule apps { "C:\\Voice Chat\\Discord.exe", studio.phones.id, profile.id, false };
-        apps.others.add ("C:\\Tools\\Player.exe");
-        expect (ApplicationAudio (AppPaths { data }).save (apps));
 
         PluginCatalog catalog;
         const auto add = [&catalog] (const juce::String& vendor, const juce::String& effect, const juce::String& format)
@@ -169,6 +192,59 @@ private:
 
         catalog.put ({ { found[1]->fileOrIdentifier, found[1]->pluginFormatName, {} }, ScanOutcome::ok, { *found[1] } });
         expect (catalog.save (data.getChildFile ("cache").getChildFile ("plugins.xml")).wasOk());
+    }
+
+    void snapshotOverview (const juce::File& root)
+    {
+        test::Studio::run (root, [&] (const test::Studio& studio, const AppController::Options& options)
+        {
+            prepareData (root, studio, true);
+            AppController controller (options);
+            controller.launch();
+            auto& routes = controller.directRoutes();
+            auto& mic = routes.add (EndpointDirection::capture, controller.appSettings().input);
+            routes.changeDevice (mic, CaptureSetup::Action::install);
+            expect (test::pumpUntil ([&] { return ! routes.isChangingSetup() && mic.link() == CaptureHost::Link::connected
+                                                 && mic.loadingEffect().isEmpty() && mic.chain().namesNotLoaded().empty(); }, 5000));
+            for (const auto& [language, code] : { std::pair (Language::english, "en"), std::pair (Language::russian, "ru") })
+            {
+                controller.setLanguage (language);
+                MainView view (controller);
+                view.setSize (1247, 860);
+                view.showDirectPage (true);
+                controller.dispatchPendingMessages();
+                // Simulate playback only in the preview widgets. Never launch workers for the example EXEs.
+                float peak = 0.6f;
+                int apps = 0;
+                const auto preview = [&] (auto& self, juce::Component& parent) -> void
+                {
+                    for (auto* child : parent.getChildren())
+                    {
+                        if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::appSource))
+                            for (auto* sibling : parent.getChildren())
+                                if (auto* icon = dynamic_cast<IconButton*> (sibling); icon && icon->getTitle() == tr (Text::appEnable, { box->getText() }))
+                                {
+                                    icon->setToggleState (true, juce::dontSendNotification);
+                                    ++apps;
+                                }
+                        if (auto* meter = dynamic_cast<LevelMeter*> (child); meter && meter->isVisible())
+                        {
+                            meter->setPeak (peak, 1.0);
+                            peak *= 0.65f;
+                        }
+                        self (self, *child);
+                    }
+                };
+                auto* add = findButton (view, tr (Text::addOutput));
+                auto* direct = add ? add->findParentComponentOfClass<DirectPage>() : nullptr;
+                expect (direct != nullptr);
+                if (! direct) return;
+                preview (preview, *direct);
+                expectEquals (apps, 3);
+                // A controller refresh would replace the simulated states with the disabled rules.
+                expect (test::snapshotNow (view, juce::String ("overview-") + code));
+            }
+        });
     }
 
     void snapshot (juce::Component& component, const juce::String& title, float scale = 1.0f)
@@ -1962,6 +2038,7 @@ private:
 
     void verifyCablePage (AppController& controller, MainView& view, const juce::String& code)
     {
+        view.showDirectPage (false);
         view.refresh();
         auto* open = findButton (view, tr (Text::virtualDevices));
         expect (open != nullptr && controller.simulatesCables());
@@ -1975,9 +2052,25 @@ private:
             return;
         const auto size = view.getBounds();
         view.setSize (MainView::minimumWidth, MainView::minimumHeight);
-        expect (open->getToggleState() && view.canOpenSheet() && sheet->isVisible());
+        auto* cable = findButton (view, tr (Text::cableTab));
+        expect (cable && cable->getToggleState() && view.canOpenSheet() && sheet->isVisible() && ! view.panels().isVisible());
+        auto* back = findButton (*sheet, tr (Text::cableBack));
+        expect (back && back->getRight() < add->getX() && ! open->getParentComponent()->isVisible());
+        if (back)
+        {
+            expect (view.getLocalArea (back, back->getLocalBounds()) == view.getLocalArea (open, open->getLocalBounds()));
+            back->onClick();
+        }
+        expect (view.panels().isVisible() && ! sheet->isVisible() && open->getParentComponent()->isVisible() && open->getBottom() < view.panels().getY());
+        auto* toolbarSound = findButton (*open->getParentComponent(), tr (Text::openSoundSettings));
+        auto* toolbarMute = findButton (*open->getParentComponent(), tr (controller.appSettings().muted ? Text::unmute : Text::mute));
+        expect (toolbarSound && toolbarSound->onClick && toolbarMute && toolbarMute->onClick
+                && open->getRight() < toolbarMute->getX() && toolbarMute->getRight() < toolbarSound->getX());
+        open->onClick();
+        expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)) && view.panels().isVisible());
+        open->onClick();
         int right = 0;
-        for (const auto& tab : { tr (Text::cableTab), tr (Text::virtualDevices), tr (Text::directTab), juce::String ("ASIO"), tr (Text::voiceSpeed) })
+        for (const auto& tab : { tr (Text::cableTab), tr (Text::directTab), juce::String ("ASIO"), tr (Text::voiceSpeed) })
         {
             const auto* button = findButton (view, tab);
             expect (button && button->getX() >= right, tab);
@@ -3000,8 +3093,7 @@ private:
 
         view.setSize (1600, 900);
         snapshot (view, "main-large");
-        auto* start = findButton (view, juce::String::fromUTF8 ("Запустить"));
-        expectEquals (listen->getParentComponent()->getY() - start->getParentComponent()->getBottom(), 14, "free space is below the panels, not between them");
+        expectEquals (listen->getParentComponent()->getY() - AudioPanel::height, 14, "free space is below the panels, not between them");
         view.setSize (MainView::preferredWidth, MainView::preferredHeight);
         const auto before = listen->getScreenPosition();
         turnWheel (-5.0f);
@@ -3184,8 +3276,14 @@ private:
         expectEquals (list->getSelectedRow(), 2, "its own row");
         click (*findButton (view, controller.appSettings().muted ? tr (Text::unmute) : tr (Text::mute)), { 5, 5 });
         expectEquals (list->getSelectedRow(), 2, "a button");
-        click (*list, { 100, list->getHeight() - 5 });
+        const auto bounds = view.getBounds();
+        const auto belowRows = chain.size() * list->getRowHeight() + 5;
+        if (belowRows >= list->getHeight())
+            view.setSize (view.getWidth(), view.getHeight() + belowRows - list->getHeight() + 5);
+        expect (belowRows < list->getHeight());
+        click (*list, { 100, belowRows });
         expectEquals (list->getSelectedRow(), -1, "below the last row");
+        view.setBounds (bounds);
         list->selectRow (2);
         click (view.catalog(), { 5, 200 });
         expectEquals (list->getSelectedRow(), -1, "another panel");

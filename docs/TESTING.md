@@ -17,7 +17,7 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | State | Profiles, backup, newer versions, failed writes, settings, interrupted runs, texts. Virtual cable IDs, order, UTF-16 names, recovery of `cables.json`, device properties, default changes, duplicate endpoints, the 500 ms safety check and asynchronous removal before ID reuse. |
 | App | Chain, latency, profiles and taking over plugins, independent copies for devices, repeated saving of locked files, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
 | Capture | Capture and playback on isolated registry keys, simultaneous streams, overlapping microphone sessions, conflict names, confirmed Equalizer APO replacement and restoration, updates, refusals, safe start, mute, status and tray menu. Seven simulated cables in a separate process with no APO, exact stereo data and peak readings, transfer permission and silence, single-pair replacement, UI reconnect, restart, backup confirmation, feedback checks and coexistence with a running APO route. |
-| Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection, notice overlays preserving list sizes and scroll positions. Virtual cable: tab order, independent panel layout, add, duplicate name, unchanged name, cancel, confirm recreation with a new saved ID, delete, eighth cable, Listen preference and simulated app output controls. |
+| Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection, notice overlays preserving list sizes and scroll positions. Virtual cable: navigation from Via cable and back by button or Escape, independent panel layout, add, duplicate name, unchanged name, cancel, confirm recreation with a new saved ID, delete, eighth cable, Listen preference and simulated app output controls. |
 | Process | The real program: eight startup combinations, second start, closing to the tray, simulated cable continuity through UI exit and restart, end of session, killed process, replacement and restart of a disposable executable |
 
 Run `Process` without other JUCE test programs, including those from a different build preset.
@@ -25,11 +25,11 @@ The second instance waits for responses from JUCE windows. CTest's `RUN_SERIAL` 
 within one CTest invocation.
 
 Set `VSTC_SNAPSHOTS` to an existing folder to keep the pictures rendered by Ui and Capture. The documentation
-uses `main`, `direct`, `asio`, `asio-mix`, `voice`, `voice-cable`, `settings`, `folders`, `import`,
+uses `overview`, `main`, `direct`, `asio`, `asio-mix`, `voice`, `voice-cable`, `settings`, `folders`, `import`,
 `application-profile`, `application-group` and `virtual-aligned` in English and Russian.
-Review all 24 PNGs in `docs/screenshots/0.6.0` before packaging. Check the version in Settings,
+Review all 26 PNGs in `docs/screenshots/0.6.1` before packaging. Check the version in Settings,
 the Compressor example in the app chain and the green and grey selection squares in the group menu.
-The test uses simulated devices and example effect names. Check minimum-size layouts separately.
+The test uses simulated devices, levels, application activity and example effect names. Check minimum-size layouts separately.
 `virtual-devices-ru.png` and `virtual-devices-en.png` show the seven simulated cables.
 Open **+ Add cable**. Check `virtual-create`, `virtual-duplicate` and `virtual-create-offline`
 in both languages. Blank and duplicate names must disable creation. Correcting a duplicate
@@ -186,8 +186,8 @@ console output, another explicit output, a disabled cable, a reassignment or a r
 enumeration must prevent stale writes.
 
 On a Windows desktop, close any existing Sound dialog before testing each shortcut.
-Open **Windows sound settings** from Virtual cable, Cable-free and the sample rate list
-on Via cable. Check that the classic Sound window starts on Recording in each case.
+Open **Windows sound settings** from the Via cable toolbar and sample rate list,
+Virtual cable and Cable-free. Check that the classic Sound window starts on Recording in each case.
 **Windows mixer** should still open the per-app preferences. No device change is required.
 
 In a short supervised Windows 10 check with SAR 0.14.0.433, `vstc_sar_engine` ran the
@@ -645,7 +645,7 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - A read-only import check loaded 20 instances including bypassed and linked copies. All 18 VST2 program
   chunks matched on readback. The other two used named controls. Listening equivalence remains unverified.
 
-## 0.6.0 compatibility and release checks
+## 0.6.1 compatibility and release checks
 
 - Reproduce the `Clear.vst3` crash seen on exit of an earlier device APO engine. Test normal exit,
   update and restart with the editor both open and closed. Check Windows Application events and
@@ -653,18 +653,18 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - Repeat the seven-pair SAR hardware run. An earlier run lost 144 frames after 15 min 9 s.
   Record discontinuities, late wakeups, clock drift and CPU load over several hours, including
   the default VST buffer and the optional 5 ms setting. Keep the hardware results separate from simulation.
-- Use clean Windows 10 and 11 x64 machines. Check first run and upgrade from 0.5.0 with existing
+- Use clean Windows 10 and 11 x64 machines. Check first run and upgrades from 0.5.0 and 0.6.0 with existing
   profiles, startup settings and routes. Test driver and service setup, SFX connection, cancellation,
   removal and recovery after sleep, reboot and a process crash. Verify original driver effects,
   recording and playback defaults, app assignments, levels and monitoring after cleanup.
 - Switch the default output with active playback in SFX and automatic SAR. Check pinned outputs,
   a player that follows Windows, a player with a fixed output and an output without SFX.
 - Check that a clean checkout contains the new source files, service script, test fixtures, guides
-  and all 24 screenshots. Build and test the release commit in CI. Unpack the ZIP in a clean folder
+  and all 26 screenshots. Build and test the release commit in CI. Unpack the ZIP in a clean folder
   and check the EXE version, both READMEs, images, local links, licenses and SHA-256.
 - Verify that both READMEs and the English and Russian website pages link to
-  `VST-Connector-0.6.0-x64.zip` under `v0.6.0`. Compare the downloaded ZIP with the local build.
-  Check the social previews, interactive demo and the update from 0.5.0 against the published asset.
+  `VST-Connector-0.6.1-x64.zip` under `v0.6.1`. Compare the downloaded ZIP with the local build.
+  Check the social previews, interactive demo and the update from 0.6.0 against the published asset.
 
 ## Additional coverage needed
 

@@ -37,9 +37,9 @@ Visible microphone meters reuse APO packet activity. When the selected microphon
 opens a temporary shared capture client and discards its packets. It reads the peak through the
 existing status channel. The temporary client closes on mute, hide, source change or setup.
 
-The **Virtual cable** tab sits between **Via cable** and **Cable-free**.
+Open **Virtual cable** inside **Via cable** or from the tray. **← Back to effects** returns to the routing controls.
 Drag the headings to rearrange the cable list, settings and engine panels.
-`virtualCableArrangement` is independent of the other tabs. Each tab reports its own status;
+`virtualCableArrangement` is independent of the other pages. Each page reports its own status;
 the tray summarizes the running routes. A cable row has a drag handle, an arrow that expands
 its format controls, a power button and a level meter. The format controls are part of the row.
 Dragging the grip lifts the whole row, including the expanded editor, with the same shadow and
@@ -297,7 +297,7 @@ fails. A missing SAR property is normal on other devices; an unreadable property
 the scan. The panel identifies a default input, output or both. The sound settings buttons
 and sample rate menu open the classic Sound panel on Recording (`control.exe mmsys.cpl,,1`).
 The Windows mixer shortcut still opens per-application volume and device preferences.
-If any cable is a Windows default, the main window marks **Virtual cable** with `!`.
+If any cable is a Windows default, the main window marks **Via cable** and its **Virtual cable** button with `!`.
 When the interface is minimised to the tray, it requests a Windows notification on the first
 such transition. The background engine alone has no visible tray icon.
 If restoration fails, check the normal and communications defaults in Windows.
@@ -415,7 +415,7 @@ Windows lets a DLL, an [audio processing object](https://learn.microsoft.com/en-
 its answer one packet later. The project uses the Windows SDK, its own host and its own file format. It has no
 build or runtime dependency on Equalizer APO.
 
-**Processes.** The interface owns the Virtual cable tab's effect chain and the list of cable-free chains.
+**Processes.** The interface owns the Virtual cable page's effect chain and the list of cable-free chains.
 Enabling an APO device or creating a SAR pair starts a second instance (`--apo-engine`) in the user's
 session. It has no tray icon and keeps processing across interface exits. Enabling an APO device also
 adds `VST Connector APO.lnk` for sign-in. Enabled service-backed cables keep this shortcut

@@ -11,6 +11,7 @@ class CablePage final : public juce::Component
 {
 public:
     explicit CablePage (AppController&);
+    PushButton back;
     std::function<void (size_t)> onTools;
     std::function<void (std::unique_ptr<Sheet>)> onEditor;
     void refresh();

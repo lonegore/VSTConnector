@@ -14,13 +14,13 @@
   <meta property="og:title" content="VST Connector — бесплатный VST-хост для Windows">
   <meta property="og:description" content="Эффекты для микрофона, гитары и системного звука в реальном времени. Попробуй изменить голос прямо в браузере.">
   <meta property="og:url" content="https://lonegore.github.io/VSTConnector/ru/">
-  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.6.0/main-ru.png">
+  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.6.1/overview-ru.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="../assets/site.css?v=5">
-  <link rel="stylesheet" href="../assets/preview.css?v=7">
+  <link rel="stylesheet" href="../assets/preview.css?v=8">
   <script defer src="../assets/site.js?v=5"></script>
-  <script type="module" src="../assets/preview.js?v=8"></script>
+  <script type="module" src="../assets/preview.js?v=9"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/ru/","operatingSystem":"Windows 10, Windows 11",
@@ -47,11 +47,11 @@
   <main>
     <div class="hero">
       <canvas aria-hidden="true"></canvas>
-      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.6.0</span> · Бесплатно · Открытый код</a>
+      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.6.1</span> · Бесплатно · Открытый код</a>
       <h1>VST <em>Connector</em></h1>
-      <p>Применяй VST-эффекты к микрофону и отдельным приложениям Windows в реальном времени. Создавай виртуальные кабели для Discord и OBS.</p>
+      <p>Применяй эффекты VST2 и VST3 напрямую к отдельным приложениям и микрофону. На совместимых устройствах Windows виртуальный кабель не нужен.</p>
       <div class="actions">
-        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.6.0/VST-Connector-0.6.0-x64.zip">
+        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.6.1/VST-Connector-0.6.1-x64.zip">
           <svg aria-hidden="true"><use href="../assets/icons.svg#windows"/></svg>Скачать для Windows
         </a>
         <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md"><svg aria-hidden="true"><use href="../assets/icons.svg#book"/></svg>Инструкция</a>
@@ -66,7 +66,7 @@
       </div>
       <div class="captions" aria-live="polite">
         <figure>
-          <noscript><img src="../screenshots/0.6.0/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></noscript>
+          <noscript><img src="../screenshots/0.6.1/main-ru.png" width="1180" height="698" alt="Микрофон, виртуальный кабель и цепочка эффектов VST2 и VST3 в VST Connector"></noscript>
           <figcaption>Собери цепочку из плагинов VST2 и VST3 и передай обработанный голос в Discord или OBS через виртуальный аудиокабель.</figcaption>
         </figure>
         <figure hidden>
@@ -86,7 +86,7 @@
         <p>Настрой компрессор для голосового чата и отдельный эквалайзер для браузера. Открой <b>Без кабеля → Добавить приложение</b> и выбери профиль. Если нужны общие настройки, выбери один профиль в нескольких строках.</p>
         <a class="guide" href="https://github.com/lonegore/VSTConnector/blob/main/docs/README.ru.md#обработка-одного-приложения-без-кабеля">Настроить звук приложений <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a>
       </div>
-      <figure><a href="../screenshots/0.6.0/application-profile-ru.png"><img src="../screenshots/0.6.0/application-profile-ru.png" width="1247" height="620" loading="lazy" alt="Пример профиля с плагином Compressor для Discord и ещё одного приложения"></a></figure>
+      <figure><a href="../screenshots/0.6.1/overview-ru.png"><img src="../screenshots/0.6.1/overview-ru.png" width="1247" height="860" loading="lazy" alt="Отдельные профили Discord, Chrome, Spotify и USB-микрофона"></a></figure>
     </section>
     <section class="wrap split" id="demo" hidden>
       <div>
@@ -127,7 +127,7 @@
     <section class="wrap split" id="start">
       <div>
         <h2>Быстрый старт</h2>
-        <p>Используй готовый кабель или <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/CABLES-0.6.0.md">создай свой на вкладке «Виртуальный кабель»</a>. Для создания понадобятся драйвер SAR и служба Windows. Установи нужные 64-битные VST-плагины отдельно.</p>
+        <p>Используй готовый кабель или <a href="https://github.com/lonegore/VSTConnector/blob/main/docs/CABLES.md">создай свой в разделе «Через кабель → Виртуальный кабель»</a>. Для создания понадобятся драйвер SAR и служба Windows. Установи нужные 64-битные VST-плагины отдельно.</p>
         <div class="route" role="group" aria-label="Путь сигнала по шагам" hidden>
           <button><svg aria-hidden="true"><use href="../assets/icons.svg#mic"/></svg>Микрофон</button>
           <i></i>
@@ -157,6 +157,7 @@
     <section class="wrap split" id="updates">
       <div><h2>Что нового</h2><a class="guide" href="https://github.com/lonegore/VSTConnector/releases">Все версии <svg aria-hidden="true"><use href="../assets/icons.svg#arrow"/></svg></a></div>
       <div class="releases">
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.1"><em>v0.6.1</em>Управление кабелями на вкладке «Через кабель»</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.0"><em>v0.6.0</em>Эффекты для приложений и виртуальные кабели</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.5.0"><em>v0.5.0</em>Скорость голоса</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.4.3"><em>v0.4.3</em>Автозапуск после перезагрузки Windows</a>

@@ -78,8 +78,9 @@ private:
     struct Tab final : PushButton
     {
         void paintButton (juce::Graphics&, bool, bool) override;
-    } cableTab, directTab, asioTab, voiceTab, virtualDevices;
-    juce::Component pages;
+    } cableTab, directTab, asioTab, voiceTab;
+    juce::Component pages, cableControls;
+    PushButton virtualDevices { theme::Icon::chevronRight }, startButton, muteButton { theme::Icon::microphoneOff }, sound;
     CablePage cablePage;
     DirectPage directPage;
     AudioPanel audioPanel;

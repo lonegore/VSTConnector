@@ -63,12 +63,12 @@ try {
         if ((Get-Item -LiteralPath $path).Length -gt 32MB) { throw 'ZIP exceeds the updater download limit.' }
         $expected = @(
             'VST Connector.exe', 'README.md', 'README.ru.md', 'ASIO.md', 'LICENSE'
-            'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/CABLES-0.6.0.md', 'docs/CHANGES-0.6.0.md', 'tests/sar/README.md', 'docs/icon.png'
+            'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/CABLES.md', 'docs/GUIDE.md', 'docs/GUIDE.ru.md', 'tests/sar/README.md', 'docs/icon.png'
             'licenses/FST.txt', 'licenses/JUCE.md', 'licenses/VST3-SDK.txt', 'licenses/LV2.txt', 'licenses/ASIO.txt'
             'licenses/HarfBuzz.txt', 'licenses/SheenBidi.txt', 'licenses/libpng.txt', 'licenses/jpeglib.txt', 'licenses/zlib.txt'
             foreach ($lang in 'en', 'ru') {
                 "docs/download-$lang.png"
-                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'voice', 'voice-cable', 'settings', 'import', 'folders', 'application-profile', 'application-group', 'virtual-aligned') { "docs/screenshots/$version/$page-$lang.png" }
+                foreach ($page in 'overview', 'main', 'direct', 'asio', 'asio-mix', 'voice', 'voice-cable', 'settings', 'import', 'folders', 'application-profile', 'application-group', 'virtual-aligned') { "docs/screenshots/$version/$page-$lang.png" }
             }
         )
         Add-Type -AssemblyName System.IO.Compression.FileSystem

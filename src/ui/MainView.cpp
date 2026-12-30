@@ -17,6 +17,11 @@ constexpr int statusRateHz = 2;
 constexpr double pageTurnSeconds = 0.50;
 constexpr int tabLineHeight = 2;
 
+double tabPosition (AppController::Page page)
+{
+    return std::max (0, static_cast<int> (page) - 1); // Both cable views share the first tab.
+}
+
 /** A barely visible dot grid for the work area. */
 juce::Image makeTexture()
 {
@@ -92,10 +97,16 @@ MainView::MainView (AppController& appController)
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
-    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &virtualDevices, &directTab, &asioTab, &voiceTab, &pages, &statusBar })
+    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &directTab, &asioTab, &voiceTab, &pages, &statusBar })
         addAndMakeVisible (child);
 
     pages.addAndMakeVisible (workspace);
+    pages.addAndMakeVisible (cableControls);
+    for (auto* button : { &virtualDevices, &startButton, &muteButton, &sound })
+        cableControls.addAndMakeVisible (button);
+    startButton.onClick = [this] { controller.toggleRunning(); };
+    muteButton.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
+    sound.onClick = openRecordingDevices;
     pages.addChildComponent (cablePage);
     cablePage.onEditor = [this] (std::unique_ptr<Sheet> editor) { openSheet (std::move (editor)); };
     cablePage.onTools = [this] (size_t selected)
@@ -112,6 +123,7 @@ MainView::MainView (AppController& appController)
     pages.addChildComponent (asioWorkspace);
     pages.addChildComponent (voicePanel);
     virtualDevices.onClick = [this] { openVirtualDevices(); };
+    cablePage.back.onClick = [this] { showDirectPage (false); };
     voiceTab.onClick = [this] { showPage (AppController::Page::voice); };
     voicePanel.onSpeedChanged = [this]
     {
@@ -213,10 +225,9 @@ void MainView::showPage (AppController::Page page)
     const auto voice = page == AppController::Page::voice;
     const auto cable = page == AppController::Page::cable;
     const auto devices = page == AppController::Page::virtualCable;
-    virtualDevices.setToggleState (devices, juce::dontSendNotification);
     if (devices)
         cablePage.visit();
-    cableTab.setToggleState (cable, juce::dontSendNotification);
+    cableTab.setToggleState (cable || devices, juce::dontSendNotification);
     voiceTab.setToggleState (voice, juce::dontSendNotification);
     directTab.setToggleState (direct, juce::dontSendNotification);
     asioTab.setToggleState (asio, juce::dontSendNotification);
@@ -227,14 +238,22 @@ void MainView::showPage (AppController::Page page)
     refresh();
     if (isTimerRunning())
         setShowing (true);
-    const auto target = static_cast<double> (page);
+    const auto target = tabPosition (page);
     if (! isShowing() || ! getPeer() || ! theme::animationsAreEnabled() || pagePosition == target)
         return finishPageTurn();
 
     // Reversing mid-turn picks up at the current position.
-    for (auto* child : pages.getChildren())
-        child->setVisible (true);
+    if (devices || cable)
+    {
+        workspace.setVisible (cable);
+        cableControls.setVisible (cable);
+        cablePage.setVisible (devices);
+    }
+    directPage.setVisible (true);
+    asioWorkspace.setVisible (true);
+    voicePanel.setVisible (true);
     workspace.setInterceptsMouseClicks (cable, cable);
+    cableControls.setInterceptsMouseClicks (cable, cable);
     cablePage.setInterceptsMouseClicks (devices, devices);
     voicePanel.setInterceptsMouseClicks (voice, voice);
     directPage.setInterceptsMouseClicks (direct, direct);
@@ -252,7 +271,7 @@ void MainView::showPage (AppController::Page page)
         if (t == 1.0)
             juce::MessageManager::callAsync ([self = SafePointer<MainView> (this), target]
             {
-                if (self && self->pagePosition == target && static_cast<double> (self->activePage) == target)
+                if (self && self->pagePosition == target && tabPosition (self->activePage) == target)
                     self->finishPageTurn();
             });
     });
@@ -262,21 +281,23 @@ void MainView::positionPages()
 {
     const auto width = pages.getWidth();
     const auto x = -juce::roundToInt (pagePosition * width);
-    workspace.setTopLeftPosition (x, 0);
-    cablePage.setTopLeftPosition (x + width, 0);
-    directPage.setTopLeftPosition (x + 2 * width, GroupPanel::titleOverhang - 6);
-    asioWorkspace.setTopLeftPosition (x + 3 * width, 0);
-    voicePanel.setTopLeftPosition (x + 4 * width, 0);
+    cableControls.setTopLeftPosition (x, 0);
+    workspace.setTopLeftPosition (x, cableControls.getHeight());
+    cablePage.setTopLeftPosition (x, 0);
+    directPage.setTopLeftPosition (x + width, GroupPanel::titleOverhang - 6);
+    asioWorkspace.setTopLeftPosition (x + 2 * width, 0);
+    voicePanel.setTopLeftPosition (x + 3 * width, 0);
     repaint (cableTab.getBounds().getUnion (voiceTab.getBounds()).removeFromBottom (tabLineHeight));
 }
 
 void MainView::finishPageTurn()
 {
     pageFrames = {};
-    pagePosition = static_cast<double> (activePage);
+    pagePosition = tabPosition (activePage);
     positionPages();
-    workspace.setVisible (cableTab.getToggleState());
-    cablePage.setVisible (virtualDevices.getToggleState());
+    workspace.setVisible (activePage == AppController::Page::cable);
+    cableControls.setVisible (workspace.isVisible());
+    cablePage.setVisible (activePage == AppController::Page::virtualCable);
     directPage.setVisible (directTab.getToggleState());
     asioWorkspace.setVisible (asioTab.getToggleState());
     voicePanel.setVisible (voiceTab.getToggleState());
@@ -286,13 +307,23 @@ void MainView::finishPageTurn()
 
 void MainView::refresh()
 {
-    if (virtualDevices.getToggleState())
+    if (activePage == AppController::Page::virtualCable)
         cablePage.refresh();
     voiceTab.setButtonText (tr (Text::voiceSpeed));
     const bool warn = controller.hasDefaultCable();
+    const auto warning = warn ? tr (Text::cableDefaultsWarning) : juce::String();
     virtualDevices.setButtonText ((warn ? "! " : "") + tr (Text::virtualDevices));
-    virtualDevices.setTooltip (warn ? tr (Text::cableDefaultsWarning) : juce::String());
-    cableTab.setButtonText (tr (Text::cableTab));
+    virtualDevices.setTooltip (warning);
+    const auto status = controller.status();
+    const auto isActive = status == AppController::Status::running || status == AppController::Status::muted
+                       || status == AppController::Status::waiting;
+    startButton.setButtonText (tr (isActive ? Text::stop : Text::start));
+    muteButton.setButtonText (tr (controller.appSettings().muted ? Text::unmute : Text::mute));
+    muteButton.setToggleState (controller.appSettings().muted, juce::dontSendNotification);
+    sound.setButtonText (tr (Text::openSoundSettings));
+    sound.setTooltip (tr (Text::cableSoundHint));
+    cableTab.setButtonText ((warn ? "! " : "") + tr (Text::cableTab));
+    cableTab.setTooltip (warning);
     directTab.setButtonText (tr (Text::directTab));
     if (directTab.getToggleState())
         directPage.refresh();
@@ -309,9 +340,10 @@ void MainView::refresh()
     if (voiceTab.getToggleState())
         voicePanel.refresh();
     const auto* voice = voiceTab.getToggleState() ? &voicePanel : nullptr;
-    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr, asioTab.getToggleState(), voice, virtualDevices.getToggleState());
+    const auto devices = activePage == AppController::Page::virtualCable;
+    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr, asioTab.getToggleState(), voice, devices);
     updateMeterInput();
-    statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, virtualDevices.getToggleState());
+    statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, devices);
 
     if (sheet != nullptr)
         sheet->refresh();
@@ -328,7 +360,7 @@ void MainView::updateMeterInput()
 {
     auto& routes = controller.directRoutes();
     const auto visible = isTimerRunning() && showingApo();
-    routes.showMeters (visible || (isTimerRunning() && virtualDevices.getToggleState()));
+    routes.showMeters (visible || (isTimerRunning() && activePage == AppController::Page::virtualCable));
     if (visible)
         routes.updateMeterInput (directTab.getToggleState() ? directPage.selectedRoute() : voicePanel.selected());
 }
@@ -370,7 +402,7 @@ void MainView::timerCallback()
         asioPanel.updateMeters (seconds);
     else if (voiceTab.getToggleState())
         voicePanel.updateMeter (seconds);
-    else if (virtualDevices.getToggleState())
+    else if (activePage == AppController::Page::virtualCable)
         cablePage.updateMeters (seconds);
     else
         audioPanel.updateMeters (controller.takePeaks(), seconds);
@@ -384,7 +416,7 @@ void MainView::timerCallback()
         const auto* voice = voiceTab.getToggleState() ? &voicePanel : nullptr;
         if (voice)
             headerBar.showVoiceStatus (*voice);
-        statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, virtualDevices.getToggleState());
+        statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, activePage == AppController::Page::virtualCable);
     }
 }
 
@@ -456,7 +488,7 @@ void MainView::openFolders()
 
 ProfileStore::Entry MainView::selectedProfile() const
 {
-    if (cableTab.getToggleState())
+    if (activePage == AppController::Page::cable)
         return { controller.activeProfileId(), controller.activeProfileName() };
     const auto id = asioTab.getToggleState() ? controller.asioRoute().sourceProfile() : directPage.selectedProfile();
     for (const auto& entry : controller.profiles())
@@ -467,7 +499,7 @@ ProfileStore::Entry MainView::selectedProfile() const
 
 juce::PopupMenu MainView::profileCommands()
 {
-    if (voiceTab.getToggleState() || virtualDevices.getToggleState())
+    if (voiceTab.getToggleState() || activePage == AppController::Page::virtualCable)
         return {};
     const auto direct = directTab.getToggleState();
     const auto profile = selectedProfile();
@@ -490,7 +522,7 @@ juce::PopupMenu MainView::profileCommands()
     menu.addItem (tr (Text::deleteProfile), hasProfile && canChange, false, [this, profile]
     {
         auto question = tr (Text::deleteProfileQuestion, { profile.name });
-        if (! cableTab.getToggleState() && profile.id == controller.activeProfileId())
+        if (activePage != AppController::Page::cable && profile.id == controller.activeProfileId())
             question += "\n" + tr (Text::cableProfileDelete);
         openSheet (std::make_unique<QuestionSheet> (Text::deleteProfile, question, Text::remove,
             [this, profile] { controller.deleteProfile (profile.id); }));
@@ -578,9 +610,16 @@ void MainView::saveProfile (bool asCopy)
 
 bool MainView::keyPressed (const juce::KeyPress& key)
 {
-    if (virtualDevices.getToggleState())
-        return sheet == nullptr && ((key == juce::KeyPress::escapeKey && cablePage.escape())
-               || (key == juce::KeyPress ('m', juce::ModifierKeys::ctrlModifier, 0) && cablePage.toggleMute()));
+    if (activePage == AppController::Page::virtualCable)
+    {
+        if (sheet != nullptr) return false;
+        if (key == juce::KeyPress::escapeKey)
+        {
+            if (! cablePage.escape()) showDirectPage (false);
+            return true;
+        }
+        return key == juce::KeyPress ('m', juce::ModifierKeys::ctrlModifier, 0) && cablePage.toggleMute();
+    }
     if (voiceTab.getToggleState())
         return key == juce::KeyPress::escapeKey && voicePanel.cancelDrag();
     if (key == juce::KeyPress::escapeKey && (workspace.cancelDrag() || directPage.cancelDrag() || asioWorkspace.cancelDrag()))
@@ -624,7 +663,6 @@ void MainView::resized()
     headerBar.setBounds (area.removeFromTop (HeaderBar::height + 2).withTrimmedTop (2));
     auto tabs = area.removeFromTop (32).withTrimmedLeft (theme::gap);
     cableTab.setBounds (tabs.removeFromLeft (122));
-    virtualDevices.setBounds (tabs.removeFromLeft (184));
     directTab.setBounds (tabs.removeFromLeft (122));
     asioTab.setBounds (tabs.removeFromLeft (80));
     voiceTab.setBounds (tabs.removeFromLeft (156));
@@ -635,7 +673,16 @@ void MainView::resized()
     area.setTop (area.getY() - GroupPanel::titleOverhang + 6);
 
     pages.setBounds (area);
-    workspace.setSize (pages.getWidth(), pages.getHeight());
+    cableControls.setSize (pages.getWidth() - Workspace::scrollBarSpace, 44);
+    auto controls = cableControls.getLocalBounds().withTrimmedBottom (4);
+    controls = controls.withSizeKeepingCentre (controls.getWidth(), theme::controlHeight);
+    virtualDevices.setBounds (controls.removeFromLeft (200));
+    sound.setBounds (controls.removeFromRight (226));
+    controls.removeFromRight (10);
+    muteButton.setBounds (controls.removeFromRight (136));
+    controls.removeFromRight (10);
+    startButton.setBounds (controls.removeFromRight (120));
+    workspace.setSize (pages.getWidth(), pages.getHeight() - cableControls.getHeight());
     cablePage.setSize (pages.getWidth(), pages.getHeight());
     asioWorkspace.setSize (pages.getWidth(), pages.getHeight());
     voicePanel.setSize (pages.getWidth(), pages.getHeight());
@@ -668,7 +715,7 @@ void MainView::paint (juce::Graphics& g)
     g.fillRect (work.getX(), cableTab.getBottom() - 1, work.getWidth(), 1);
     g.fillRect (work.getX(), statusBar.getY(), work.getWidth(), 1);
 
-    const Tab* tabs[] = { &cableTab, &virtualDevices, &directTab, &asioTab, &voiceTab };
+    const Tab* tabs[] = { &cableTab, &directTab, &asioTab, &voiceTab };
     const auto index = std::clamp (static_cast<int> (pagePosition), 0, static_cast<int> (std::size (tabs)) - 2);
     const auto& from = *tabs[index];
     const auto& to = *tabs[index + 1];
