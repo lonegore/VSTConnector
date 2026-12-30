@@ -71,33 +71,44 @@ juce::MemoryBlock fetch (const wchar_t* host, const juce::String& path, size_t l
     return {};
 }
 
-bool matchesVersion (const juce::File& file, const Version& version)
+std::optional<Version> programVersion (const juce::File& file, HANDLE input)
 {
-    juce::FileInputStream input (file);
     IMAGE_DOS_HEADER dos {};
     IMAGE_NT_HEADERS64 nt {};
-    if (input.read (&dos, sizeof (dos)) != sizeof (dos) || dos.e_magic != IMAGE_DOS_SIGNATURE
-        || dos.e_lfanew < static_cast<LONG> (sizeof (dos)) || ! input.setPosition (dos.e_lfanew)
-        || input.read (&nt, sizeof (nt)) != sizeof (nt) || nt.Signature != IMAGE_NT_SIGNATURE
+    DWORD read {};
+    if (! ReadFile (input, &dos, sizeof (dos), &read, nullptr) || read != sizeof (dos) || dos.e_magic != IMAGE_DOS_SIGNATURE
+        || dos.e_lfanew < static_cast<LONG> (sizeof (dos)) || SetFilePointer (input, dos.e_lfanew, nullptr, FILE_BEGIN) == INVALID_SET_FILE_POINTER
+        || ! ReadFile (input, &nt, sizeof (nt), &read, nullptr) || read != sizeof (nt) || nt.Signature != IMAGE_NT_SIGNATURE
         || nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 || nt.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC
         || (nt.FileHeader.Characteristics & (IMAGE_FILE_DLL | IMAGE_FILE_EXECUTABLE_IMAGE)) != IMAGE_FILE_EXECUTABLE_IMAGE)
-        return false;
+        return {};
 
     const auto path = file.getFullPathName().toWideCharPointer();
     const auto size = GetFileVersionInfoSizeW (path, nullptr);
     if (size == 0 || size > 1024 * 1024)
-        return false;
+        return {};
     juce::MemoryBlock info (size);
     void* data = nullptr;
     UINT length = 0;
     if (! GetFileVersionInfoW (path, 0, size, info.getData()) || ! VerQueryValueW (info.getData(), L"\\", &data, &length)
         || length < sizeof (VS_FIXEDFILEINFO))
-        return false;
+        return {};
     const auto& fixed = *static_cast<VS_FIXEDFILEINFO*> (data);
     // JUCE's resource omits FILETYPE. The PE header identifies the executable.
-    return fixed.dwSignature == VS_FFI_SIGNATURE && (fixed.dwFileType == VFT_UNKNOWN || fixed.dwFileType == VFT_APP)
-        && fixed.dwFileVersionMS == static_cast<DWORD> (MAKELONG (version[1], version[0]))
-        && fixed.dwFileVersionLS == static_cast<DWORD> (MAKELONG (0, version[2]));
+    if (fixed.dwSignature != VS_FFI_SIGNATURE || (fixed.dwFileType != VFT_UNKNOWN && fixed.dwFileType != VFT_APP)
+        || LOWORD (fixed.dwFileVersionLS) != 0
+        || ! VerQueryValueW (info.getData(), L"\\StringFileInfo\\040904E4\\ProductName", &data, &length)
+        || length != 14 || std::wmemcmp (static_cast<const wchar_t*> (data), L"VST Connector", 14) != 0)
+        return {};
+    return Version { HIWORD (fixed.dwFileVersionMS), LOWORD (fixed.dwFileVersionMS), HIWORD (fixed.dwFileVersionLS) };
+}
+
+using FileHandle = std::unique_ptr<void, decltype (&CloseHandle)>;
+FileHandle openImage (const juce::File& file, DWORD access)
+{
+    const auto handle = CreateFileW (file.getFullPathName().toWideCharPointer(), access, FILE_SHARE_READ, nullptr,
+                                     OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    return FileHandle (handle == INVALID_HANDLE_VALUE ? nullptr : handle, CloseHandle);
 }
 } // namespace
 
@@ -205,7 +216,8 @@ bool install (const Result& result, const juce::File& program, const juce::File&
 
     const juce::TemporaryFile staging (program);
     const auto& file = staging.getFile();
-    if (! file.replaceWithData (result.executable.getData(), result.executable.getSize()) || ! matchesVersion (file, *version))
+    if (! file.replaceWithData (result.executable.getData(), result.executable.getSize())
+        || programVersion (file, openImage (file, GENERIC_READ).get()) != version)
         return false;
 
     // On Windows a running image can be renamed, but cannot be overwritten.
@@ -235,6 +247,43 @@ bool install (const Result& result, const juce::File& program, const juce::File&
     }
     move (backup, program);
     return false;
+}
+
+void cleanPrevious (const juce::File& program)
+{
+    const auto current = parseVersion (VSTC_VERSION);
+    if (! current) return;
+    const auto prefix = program.getFileNameWithoutExtension() + ".";
+    for (const auto& file : program.getParentDirectory().findChildFiles (juce::File::findFiles, false, "*.previous"))
+    {
+        const auto stem = file.getFileNameWithoutExtension();
+        if (! stem.startsWithIgnoreCase (prefix)) continue;
+        const auto suffix = stem.substring (prefix.length());
+        const auto number = suffix.substring (3);
+        const bool numbered = suffix.startsWithIgnoreCase ("exe") && (number.isEmpty()
+            || (number.containsOnly ("0123456789") && ! number.startsWithChar ('0') && number.getLargeIntValue() >= 2));
+        const bool hashed = suffix.length() == 8 && suffix.containsOnly ("0123456789abcdefABCDEF");
+        if (! numbered && ! hashed) continue;
+
+        // Keep the same file locked from inspection through deletion. Busy copies wait until next launch.
+        const auto handle = openImage (file, GENERIC_READ | DELETE);
+        BY_HANDLE_FILE_INFORMATION info {};
+        if (! handle || ! GetFileInformationByHandle (handle.get(), &info) || info.nNumberOfLinks != 1
+            || (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+            || info.nFileSizeHigh || info.nFileSizeLow > maxProgram) continue;
+        const auto version = programVersion (file, handle.get());
+        if (! version || *version > *current) continue;
+        if (hashed)
+        {
+            juce::MemoryBlock bytes (info.nFileSizeLow);
+            DWORD read {};
+            if (SetFilePointer (handle.get(), 0, nullptr, FILE_BEGIN) != 0
+                || ! ReadFile (handle.get(), bytes.getData(), info.nFileSizeLow, &read, nullptr)
+                || read != info.nFileSizeLow || ! sha256 (bytes).startsWithIgnoreCase (suffix)) continue;
+        }
+        FILE_DISPOSITION_INFO remove { TRUE };
+        SetFileInformationByHandle (handle.get(), FileDispositionInfo, &remove, sizeof (remove));
+    }
 }
 
 void waitForPreviousInstance (const juce::StringArray& arguments)

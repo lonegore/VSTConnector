@@ -1,6 +1,5 @@
 #include "ui/ApplicationSheet.h"
 #include "app/AppController.h"
-#include "app/CaptureSetup.h"
 #include "app/Strings.h"
 #include "audio/ApplicationSink.h"
 
@@ -53,7 +52,7 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
     : Sheet (812, 439), app (controller), audio (routes)
 {
     for (auto* child : std::initializer_list<juce::Component*> {
-        &modeLabel, &mode, &setup, &step2, &step3, &mixer, &sourceLabel, &source, &reload, &browse, &sourceInfo,
+        &modeLabel, &mode, &setup, &disconnect, &step2, &step3, &mixer, &sourceLabel, &source, &reload, &browse, &sourceInfo,
         &outputLabel, &profileLabel, &output, &profile, &status, &before, &inputPeak,
         &after, &outputPeak, &remove, &save, &done })
         addAndMakeVisible (child);
@@ -77,7 +76,8 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
         draft.sfx = mode.getSelectedId() == 2;
         refresh();
     };
-    setup.onClick = [this] { changeSfx(); };
+    setup.onClick = [this] { changeSfx (setupAction); };
+    disconnect.onClick = [this] { changeSfx (CaptureSetup::Action::streamOff); };
     save.onClick = [this] { commit (false); };
     remove.onClick = [this]
     {
@@ -119,45 +119,53 @@ void ApplicationSheet::commit (bool erase)
     refresh();
 }
 
-void ApplicationSheet::changeSfx()
+void ApplicationSheet::runSfx (const String& output, CaptureSetup::Action action, std::function<void (CaptureSetup::Outcome)> finished)
+{
+    const auto task = CaptureSetup (CaptureSetup::Places::ofWindows()).changeTask (juce::StringArray (output), action);
+    juce::Thread::launch ([task, finished]
+    {
+        const auto result = task();
+        juce::MessageManager::callAsync ([finished, result] { finished (result); });
+    });
+}
+
+void ApplicationSheet::changeSfx (CaptureSetup::Action action)
 {
     if (changing || ! setup.isEnabled() || ! draft.sfx || app.simulatesCables()) return;
     // Never carry confirmation over to a newly selected Windows default.
     if (selectedOutput.isEmpty() || draft.currentOutput() != selectedOutput) return refresh();
-    if (! confirmingSfx)
+    if (confirmingSfx != action)
     {
+        if (confirmingSfx) return refresh();
         confirming = false;
-        confirmingSfx = true;
-        setupMessage = text ("Звук всех приложений на этом выходе ненадолго прервётся. Продолжить?",
-                             "All audio on this output will stop briefly. Continue?");
-        setup.setButtonText (text ("Подтвердить", "Confirm"));
+        confirmingSfx = action;
+        setupMessage = action == CaptureSetup::Action::streamOnWithEffects
+            ? text ("Включить системные эффекты и SFX? Звук всех приложений на выходе прервётся.",
+                    "Enable system effects and SFX? All audio on this output will pause briefly.")
+            : text ("Звук всех приложений на этом выходе ненадолго прервётся. Продолжить?",
+                    "All audio on this output will stop briefly. Continue?");
+        (action == setupAction ? setup : disconnect).setButtonText (tr (Text::cableConfirm));
         timerCallback();
         return;
     }
     changing = true;
     setEnabled (false);
-    const auto task = CaptureSetup (CaptureSetup::Places::ofWindows()).changeTask (juce::StringArray (selectedOutput),
-        detach ? CaptureSetup::Action::streamOff : CaptureSetup::Action::streamOn);
     setupMessage = text ("Обновляем выход…", "Updating output…");
-    juce::Thread::launch ([self = SafePointer<ApplicationSheet> (this), task]
+    runSfx (selectedOutput, action, [self = SafePointer<ApplicationSheet> (this)] (auto result)
     {
-        const auto result = task();
-        juce::MessageManager::callAsync ([self, result]
-        {
-            if (! self) return;
-            self->changing = false;
-            self->setEnabled (true);
-            self->refresh();
-            if (result.kind != CaptureSetup::Outcome::Kind::done && result.kind != CaptureSetup::Outcome::Kind::cancelled)
-                self->setupMessage = text ("Не удалось изменить SFX. Код Windows: ", "Could not change SFX. Windows error: ") + String (result.code);
-        });
+        if (! self) return;
+        self->changing = false;
+        self->setEnabled (true);
+        self->refresh();
+        if (result.kind != CaptureSetup::Outcome::Kind::done && result.kind != CaptureSetup::Outcome::Kind::cancelled)
+            self->setupMessage = text ("Не удалось изменить SFX. Код Windows: ", "Could not change SFX. Windows error: ") + String (result.code);
     });
 }
 
 void ApplicationSheet::refresh()
 {
     if (changing) return;
-    confirmingSfx = false;
+    confirmingSfx.reset();
     setupMessage.clear();
     confirming = false;
     selectedOutput = draft.resolveOutput (app.endpoints().endpoints());
@@ -172,6 +180,8 @@ void ApplicationSheet::refresh()
     mode.setSelectedId (draft.sfx ? 2 : draft.automatic ? 1 : 3, quiet);
     mode.setEnabled (draft.path.isNotEmpty());
     setup.setVisible (draft.sfx);
+    disconnect.setVisible (false);
+    mixer.setVisible (true);
     const bool linked = draft.path.isNotEmpty() && File (draft.path).getFileName().equalsIgnoreCase ("LiveChanger.exe");
     const bool voice = draft.automatic && appOutputs::communicationsOnly (draft.path);
     step2.setText (draft.automatic ? text ("Выбери приложение, профиль и выход. Нажми «Применить».", "Choose an app, a profile and an output, then click Apply.")
@@ -191,15 +201,24 @@ void ApplicationSheet::refresh()
         using S = CaptureSetup::StreamState;
         const auto state = ! current ? S::unsupported : app.simulatesCables() ? S::available
             : CaptureSetup (CaptureSetup::Places::ofWindows()).streamState (selectedOutput);
-        detach = state == S::installed || state == S::outdated;
-        setup.setEnabled (draft.path.isNotEmpty() && ! app.simulatesCables() && (detach || state == S::available));
-        setup.setButtonText (detach ? text ("Отключить SFX", "Disconnect SFX") : text ("Подключить SFX", "Connect SFX"));
+        const auto connection = CaptureSetup::streamConnection (state);
+        const bool detach = state == S::installed || state == S::outdated;
+        setupAction = connection.value_or (CaptureSetup::Action::streamOff);
+        setup.setEnabled (draft.path.isNotEmpty() && ! app.simulatesCables() && (detach || connection));
+        disconnect.setButtonText (text ("Отключить SFX", "Disconnect SFX"));
+        disconnect.setVisible (state == S::installedEffectsOff);
+        mixer.setVisible (! disconnect.isVisible());
+        setup.setButtonText (detach ? disconnect.getButtonText() : state == S::installedEffectsOff
+            ? text ("Включить эффекты", "Enable effects") : text ("Подключить SFX", "Connect SFX"));
         step2.setText (text ("Направь весь звук EXE прямо на выбранный выход Windows (48 кГц, стерео).",
                              "Send the app directly to this Windows output (48 kHz stereo). SFX covers all sounds from the EXE."), quiet);
         if (draft.followsWindows())
             step2.setText (text ("В самом приложении выбери выход по умолчанию. Подключи SFX отдельно на каждом выходе.",
                                  "Use the default output in the app itself. Connect SFX separately on each output."), quiet);
-        step3.setText (state == S::unsupported ? text ("Выход не поддерживает SFX или системные эффекты отключены.", "Unsupported output or system effects are disabled.")
+        step3.setText (state == S::unsupported ? text ("Выход не поддерживает SFX.", "This output does not support SFX.")
+            : setupAction == CaptureSetup::Action::streamOnWithEffects
+                ? text ("Для SFX программа включит системные эффекты Windows, включая эффекты драйвера.",
+                        "For SFX, the app will enable Windows system effects, including driver effects.")
             : state == S::protectedAudio ? text ("Защищённое аудио Windows не позволяет подключить SFX.", "Windows protected audio prevents SFX setup.")
             : state == S::outdated ? text ("Отключи старую версию SFX и подключи заново.", "Disconnect the old SFX version, then reconnect.")
             : detach ? text ("SFX подключён. Выбери профиль и нажми «Применить».", "SFX connected. Choose a profile and click Apply.")
@@ -325,6 +344,7 @@ void ApplicationSheet::resized()
     auto intro = area.removeFromTop (72);
     auto options = intro.removeFromTop (30);
     mixer.setBounds (options.removeFromRight (162));
+    disconnect.setBounds (mixer.getBounds());
     setup.setBounds (options.removeFromRight (190).reduced (8, 0));
     modeLabel.setBounds (options.removeFromLeft (68));
     mode.setBounds (options.withTrimmedRight (6));

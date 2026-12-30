@@ -106,7 +106,7 @@ The original file stays untouched. Importing does not start audio.
 New rows use [**Cable-free SFX**](#cable-free-sfx) and **Windows default**. Existing rows keep their mode, output and power setting. [Compare routes and latency](#choosing-a-mode-and-understanding-latency)
 
 1. Open **Cable-free → + Add application**. Apps with audio appear first, marked **Playing**. The list also includes saved apps, Windows playback sessions and common running browsers, players and voice clients. Use **Browse for EXE…** for anything missing.
-2. Pick a profile with active effects beside the EXE. Until you select a profile, playback continues unchanged. Open the sliders beside the EXE to connect SFX to a compatible output or select a different mode. Adding an app alone leaves the device unchanged.
+2. On a compatible output, VST Connector offers to connect SFX if needed. Confirm to connect, or cancel to leave the output unchanged. Choose a profile with active effects beside the EXE to start processing. Use the sliders to connect later or change modes.
 3. Keep VST Connector open or in the tray. Selecting a saved app focuses its row and preserves its settings.
 
 Use the **power button in the row** to turn processing on or off. Hover over it or expand the row to check the output and processing status. The meter shows the level after effects. Drag apps and devices by the handle on the left. The order persists across restarts.
@@ -140,7 +140,7 @@ Manual mode requires WASAPI process loopback and a single active output. Switchi
 **Check compatibility first.** Windows normally enables Protected Audio DG. While it is enabled, VST Connector cannot connect its unsigned SFX component. **Connect SFX** leaves this system setting unchanged. If Windows blocks setup, keep its protection enabled and try [Automatic (SAR)](#automatic-sar).
 
 1. Run VST Connector as administrator. On **Cable-free**, use the sliders beside the EXE, choose **Cable-free SFX**, then select an output and a saved profile with active effects.
-2. Click **Connect SFX** once per output and confirm. This briefly interrupts **all audio on that output**. The app appends its effect to the existing driver effects. **Disconnect SFX** removes it for every rule on that output.
+2. Confirm the prompt when adding an app, or click **Connect SFX** in the row settings. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**. **Disconnect SFX** removes SFX for every rule on that output and turns system effects back off if VST Connector enabled them.
 3. Click **Apply**. If the row is off, use its power button. In the source app select that same physical output or its Windows default. For Discord, change any previous **VST Connector - Discord** selection to the headphones. All supported sounds from that EXE on this output share the profile, including notifications.
 
 SFX uses no SAR endpoint. Keep VST Connector open or in the tray. The row power button bypasses processing for that app; it leaves the device component installed. Only shared, non-RAW 48 kHz stereo streams on compatible Windows outputs with an existing CompositeFX stream list are supported. System effects must be enabled. Identification uses Windows events and may take a moment or be unavailable on some systems. Unmatched streams and missed replies pass through unchanged.
@@ -328,8 +328,8 @@ on request. It downloads the ZIP, verifies it against GitHub's SHA-256 digest, s
 and restarts from the same folder. Audio processing pauses during the restart and resumes
 according to your startup settings.
 
-Automatic installation needs a writable folder and updates only the EXE. The previous executable stays
-beside it as a `.previous` backup.
+Automatic installation needs a writable folder and updates only the EXE. After a normal startup,
+VST Connector removes verified `.previous` copies of its executable from that folder. It retries locked files on a later launch.
 
 **If the in-app update fails**, select **Download ZIP**. Save your profile and choose
 **Exit and turn off APO and cables** in the tray (**Stop all processing and exit** in 0.5.0).

@@ -493,24 +493,32 @@ CaptureSetup::StreamState CaptureSetup::streamState (const juce::String& id) con
     const auto list = fx.streamList();
     if (std::ranges::none_of (list, [] (const auto& s) { return ! isStreamId (s); }))
         return StreamState::unsupported;
+    const auto disabled = fx.number (effectsOffValue);
+    const bool compatible = isActive (id) && ! fx.has (effectAt (stream))
+        && fx.texts (modesAt (stream)).contains (juce::String (defaultMode), true)
+        && (! fx.has (effectsOffValue) || (disabled && *disabled <= 1));
     for (const auto& value : list)
         if (isStreamId (value))
         {
             const auto bytes = places.needsElevation ? dllResource (L"STREAM_APO") : dll;
-            return value.equalsIgnoreCase (classForHash (sha256 (bytes), apo::streamClass))
-                 ? StreamState::installed : StreamState::outdated;
+            if (! value.equalsIgnoreCase (classForHash (sha256 (bytes), apo::streamClass))) return StreamState::outdated;
+            if (disabled == DWORD { 1 })
+                return compatible && isProtectedAudioDisabled (places) ? StreamState::installedEffectsOff : StreamState::outdated;
+            return StreamState::installed;
         }
-    if (! isActive (id) || fx.has (effectAt (stream)) || fx.number (effectsOffValue).value_or (0)
-        || ! fx.texts (modesAt (stream)).contains (juce::String (defaultMode), true))
-        return StreamState::unsupported;
-    return isProtectedAudioDisabled (places) ? StreamState::available : StreamState::protectedAudio;
+    if (! compatible) return StreamState::unsupported;
+    if (! isProtectedAudioDisabled (places)) return StreamState::protectedAudio;
+    return disabled == DWORD { 1 } ? StreamState::effectsOff : StreamState::available;
 }
 
-CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, bool enable) const
+CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action action) const
 {
     const auto before = streamState (id);
-    if (enable ? before != StreamState::available
-               : before != StreamState::installed && before != StreamState::outdated)
+    const bool enable = action != Action::streamOff;
+    const bool turnOn = action == Action::streamOnWithEffects;
+    const bool attached = before == StreamState::installedEffectsOff;
+    if (enable ? streamConnection (before) != action
+               : before != StreamState::installed && before != StreamState::outdated && ! attached)
         return { Outcome::Kind::blocked, ERROR_NOT_SUPPORTED };
     Key fx;
     if (fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"),
@@ -520,7 +528,10 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, bool e
     auto next = original;
     for (int i = next.size(); --i >= 0;)
         if (isStreamId (next[i])) next.remove (i);
-    if (next.isEmpty() || (enable != (next == original))) return { Outcome::Kind::failed, ERROR_RETRY };
+    if (next.isEmpty() || ((enable && ! attached) != (next == original))) return { Outcome::Kind::failed, ERROR_RETRY };
+    const auto previous = fx.number (effectsOffValue);
+    if (enable && (turnOn ? previous != DWORD { 1 } : fx.has (effectsOffValue) && previous != DWORD { 0 }))
+        return { Outcome::Kind::failed, ERROR_RETRY };
     const bool active = isActive (id);
     wasapi::ComPtr<IMMDeviceEnumerator> devices;
     wasapi::ComPtr<wasapi::PolicyConfig> policy;
@@ -571,13 +582,51 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, bool e
             }
         return ok;
     };
-    if (enable)
+    // Remember only switches changed by this connection. The endpoint APO has separate ownership records.
+    Key own;
+    const auto note = wide ("SfxEffectsOff:" + id);
+    bool remembered = false;
+    if (turnOn || ! enable)
+    {
+        const auto error = turnOn ? own.create (places.hive, wide (places.own))
+                                  : own.open (places.hive, wide (places.own), KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (error && (turnOn || (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)))
+            return { Outcome::Kind::failed, failed (error) };
+        remembered = ! error && own.number (note) == DWORD { 1 };
+    }
+    const bool restore = ! enable && remembered && previous == DWORD { 0 };
+    const auto switchEffects = [&] (DWORD from, DWORD to)
+    {
+        if (fx.number (effectsOffValue) != from) return false;
+        if (! policy) return fx.set (effectsOffValue, to) == ERROR_SUCCESS;
+        PROPVARIANT value {};
+        value.vt = VT_UI4;
+        value.ulVal = to;
+        constexpr PROPERTYKEY property { { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } }, 5 };
+        return SUCCEEDED (policy->SetPropertyValue (id.toWideCharPointer(), TRUE, property, &value))
+            && fx.number (effectsOffValue) == to;
+    };
+    if (enable && ! attached)
     {
         if (const auto error = registerDll()) return { Outcome::Kind::failed, error };
         next.add (currentClass);
     }
-    const bool changed = apply (original, next) && refresh();
-    if (! changed && apply (next, original)) refresh();
+    else if (enable) next = original;
+    const bool recorded = ! turnOn || remembered || own.set (note, DWORD { 1 }) == ERROR_SUCCESS;
+    const bool listed = recorded && (next == original || apply (original, next));
+    const bool switched = listed && ((turnOn && switchEffects (1, 0)) || (restore && switchEffects (0, 1)));
+    const bool changed = listed && ((! turnOn && ! restore) || switched) && refresh();
+    if (! changed)
+    {
+        if (switched) switchEffects (turnOn ? 0 : 1, turnOn ? 1 : 0);
+        if (listed || fx.streamList() == next)
+        {
+            if (next != original) apply (next, original);
+            refresh();
+        }
+    }
+    if ((changed && ! enable && remembered) || (! changed && turnOn && ! remembered && (! switched || fx.number (effectsOffValue) == DWORD { 1 })))
+        own.removeValue (note);
     const auto cleanup = unregisterUnused();
     if (! changed || cleanup) return { Outcome::Kind::failed, cleanup ? cleanup : ERROR_RETRY };
     return {};
@@ -748,7 +797,7 @@ CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) con
 namespace
 {
 
-const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio", "stream-on", "stream-off" };
+const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio", "stream-on", "stream-off", "stream-on-with-effects" };
 
 /** A separate process can finish re-enabling the endpoint even if the UI closes. */
 CaptureSetup::Outcome runHelper (const std::wstring& program, const std::wstring& parameters, bool elevate)
@@ -808,14 +857,14 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
         || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
         return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
 
-    if (action == Action::streamOn || action == Action::streamOff)
+    if (action == Action::streamOn || action == Action::streamOff || action == Action::streamOnWithEffects)
     {
         if (endpointIds.size() != 1) return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
         auto setup = *this;
         setup.streamDll = true;
         if (places.needsElevation) setup.dll = dllResource (L"STREAM_APO");
         setup.currentClass = classForHash (sha256 (setup.dll), apo::streamClass);
-        return setup.changeStream (endpointIds[0], action == Action::streamOn);
+        return setup.changeStream (endpointIds[0], action);
     }
     if (action == Action::restartEndpoint)
         return restartEndpoint (endpointIds[0]);

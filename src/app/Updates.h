@@ -40,5 +40,6 @@ private:
 };
 
 bool install (const Result&, const juce::File& program, const juce::File& testFolder = {});
+void cleanPrevious (const juce::File& program);
 void waitForPreviousInstance (const juce::StringArray& arguments);
 }

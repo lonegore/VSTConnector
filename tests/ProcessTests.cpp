@@ -1,6 +1,7 @@
 #include "TestSupport.h"
 #include "app/AppController.h"
 #include "app/BackgroundAudio.h"
+#include "app/Sha256.h"
 #include "audio/SarPair.h"
 #include "apo/CaptureSession.h"
 
@@ -173,11 +174,21 @@ private:
 
     void verifyUpdate()
     {
-        beginTest ("Replace a running image, keep the backup and restart in the same folder");
+        beginTest ("Restart in place and clean only verified VST Connector backups");
         const test::TemporaryFolder folder;
         const auto stub = folder.path.getChildFile ("update-stub.exe");
         const auto testExecutable = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
         expect (testExecutable.copyFileTo (stub));
+        const juce::File app (TEST_APP_PATH);
+        juce::MemoryBlock image;
+        expect (app.loadFileAsData (image));
+        const auto numbered = stub.getSiblingFile ("update-stub.exe2.previous");
+        const auto legacy = stub.getSiblingFile ("update-stub." + sha256 (image).substring (0, 8).toUpperCase() + ".previous");
+        const auto wrongHash = stub.getSiblingFile ("update-stub.01234567.previous");
+        const auto unrelated = stub.getSiblingFile ("another.exe.previous");
+        const auto linked = stub.getSiblingFile ("update-stub.exe3.previous");
+        expect (app.copyFileTo (numbered) && app.copyFileTo (legacy) && app.copyFileTo (wrongHash) && app.copyFileTo (unrelated));
+        expect (CreateHardLinkW (linked.getFullPathName().toWideCharPointer(), unrelated.getFullPathName().toWideCharPointer(), nullptr) != 0);
         expect (makeSettings().save (settingsIn (folder.path)).wasOk());
         juce::ChildProcess child;
         expect (child.start (juce::StringArray { stub.getFullPathName(), "--test-self-update" }, 0));
@@ -214,6 +225,9 @@ private:
         }, 5000));
         if (tray != nullptr)
         {
+            expect (test::pumpUntil ([&] { return ! numbered.exists() && ! legacy.exists(); }, 5000));
+            expect (wrongHash.existsAsFile() && unrelated.existsAsFile() && linked.existsAsFile());
+            expect (stub.getSiblingFile ("update-stub.exe.previous").hasIdenticalContentTo (testExecutable));
             PostMessageW (tray, WM_QUERYENDSESSION, 0, 0);
             expect (test::pumpUntil ([&] { return logIn (folder.path).contains ("Exit") && ! IsWindow (tray); }, 5000));
         }

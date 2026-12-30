@@ -19,6 +19,8 @@
 
 ### Обновление с 0.5.0
 
+После обычного запуска программа автоматически удаляет проверенные копии своего EXE с расширением `.previous` из папки установки.
+
 Открой **Настройки → Проверить обновления**. Когда появится версия 0.6.0, нажми **Обновить и перезапустить**. Оставь настройки открытыми до перезапуска. Программа сама скачает и проверит обновление, сохранит профиль и перезапустится. Обработка звука ненадолго прервётся.
 
 **Если обновиться через настройки не удалось**, нажми **Скачать ZIP**. Сохрани профиль и выбери в трее **Остановить обработку и выйти**. Сделай копию папки `%APPDATA%\VST Connector`, распакуй содержимое папки из ZIP в прежнюю папку программы и запусти `VST Connector.exe`.
@@ -27,7 +29,7 @@
 
 ### Перед включением SFX
 
-Запусти VST Connector от администратора. Нужен совместимый выход с включёнными системными эффектами и общим потоком Windows 48 кГц, стерео, без RAW. Подключение подтверждается отдельно для каждого выхода и ненадолго прерывает звук всех приложений на нём. При смене выхода Windows сам плеер тоже должен следовать за Windows.
+Запусти VST Connector от администратора. Нужен совместимый выход с общим потоком Windows 48 кГц, стерео, без RAW. При добавлении приложения можно сразу подтвердить подключение SFX. Если системные эффекты выключены, программа предложит включить их вместе с SFX. Открывать настройки Windows не нужно. Подключение ненадолго прерывает звук всех приложений на этом выходе. При смене выхода Windows сам плеер тоже должен следовать за Windows.
 
 При включённой защите Protected Audio DG подключение неподписанного компонента SFX недоступно. Кнопка **Подключить SFX** эту настройку не меняет. Оставь защиту Windows включённой и попробуй режим **Автоматически (SAR)** с отдельно устанавливаемым подписанным драйвером.
 
@@ -54,6 +56,8 @@ On one Windows 10 PC, median time to receive a packet from the Sony output via W
 
 ### Upgrading from 0.5.0
 
+After a normal startup, VST Connector automatically removes verified `.previous` copies of its executable from the installation folder.
+
 Open **Settings → Check for updates**. When version 0.6.0 appears, select **Update and restart**. Leave Settings open until the app restarts. VST Connector downloads and verifies the update, saves your profile and restarts automatically. Audio processing pauses briefly.
 
 **If the in-app update fails**, select **Download ZIP**. Save your profile and choose **Stop all processing and exit** in the tray. Back up `%APPDATA%\VST Connector`, extract the contents of the folder inside the ZIP into your existing program folder and start `VST Connector.exe`.
@@ -62,7 +66,7 @@ You can keep using your existing cable. To create virtual cables, the app offers
 
 ### Before enabling SFX
 
-Run VST Connector as administrator. Use a compatible output with system effects enabled and a shared 48 kHz stereo Windows stream without RAW mode. Connecting SFX requires confirmation for each output and briefly interrupts all apps playing through it. To follow the Windows default, the player must follow it too.
+Run VST Connector as administrator. Use a compatible output with a shared 48 kHz stereo Windows stream without RAW mode. When adding an app, you can confirm SFX setup immediately. If system effects are off, VST Connector offers to enable them in the same step without opening Windows settings. Connecting SFX briefly interrupts all apps playing through that output. To follow the Windows default, the player must follow it too.
 
 When Protected Audio DG is enabled, the unsigned SFX component cannot be connected. **Connect SFX** leaves that setting unchanged. Keep Windows protection enabled and try **Automatic (SAR)** with the separately installed, signed driver.
 

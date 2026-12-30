@@ -6,6 +6,7 @@
 #include "app/CaptureSetup.h"
 #include "apo/CaptureSession.h"
 #include "app/Strings.h"
+#include "app/Updates.h"
 #include "plugins/ScanProcess.h"
 #include "ui/MainWindow.h"
 #include "ui/Menus.h"
@@ -83,6 +84,8 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
 
         if (! controller->appSettings().startMinimised || ! trayIcon->isAvailable())
             window->showOnTop();
+        if (! controller->safeStartOffer() && (folder == juce::File() || folder == executable.getParentDirectory()))
+            juce::Thread::launch ([executable] { updates::cleanPrevious (executable); });
     }
 
     void anotherInstanceStarted (const juce::String& commandLine) override

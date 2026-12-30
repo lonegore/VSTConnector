@@ -33,7 +33,8 @@ enum class Text
     cableProfileCopy, cableProfileDelete, importLibraryIntro, importLibraryDone,
     deleteProfileQuestion, create, save, rename, remove, close, yes, no,
     // Main pages and the cable-free one
-    cableTab, directTab, applicationAudio, applicationAudioHint, browseApplication, appPlaying, appPlayable, appClosed, appOtherRow, appNoOutput, addApplication, audioSources, appSettings, appRemove,
+    cableTab, directTab, applicationAudio, applicationAudioHint, browseApplication, appPlaying, appPlayable, appClosed, appOtherRow, appNoOutput,
+    appConnectSfx, appEnableEffects, appOutputChanged, addApplication, audioSources, appSettings, appRemove,
     appDraft, appSaveError, appProfileMissing, appProfileConflict,
     appSource, appShort, appEnable, appDisable,
     directMode, directEnabled, directConnected, directHint, directRecovered, directReadFailed, directSaveFailed,

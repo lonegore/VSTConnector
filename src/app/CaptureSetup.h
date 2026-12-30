@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <optional>
 
 struct HKEY__;
 
@@ -46,9 +47,15 @@ public:
         effectsOff      // the user has switched off the effects of this device
     };
 
-    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff };
-    enum class StreamState { unsupported, protectedAudio, available, installed, outdated };
+    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff, streamOnWithEffects };
+    enum class StreamState { unsupported, protectedAudio, available, installed, outdated, effectsOff, installedEffectsOff };
     StreamState streamState (const juce::String& endpointId) const;
+    static std::optional<Action> streamConnection (StreamState state)
+    {
+        if (state == StreamState::available) return Action::streamOn;
+        if (state == StreamState::effectsOff || state == StreamState::installedEffectsOff) return Action::streamOnWithEffects;
+        return {};
+    }
 
     struct State
     {
@@ -105,7 +112,7 @@ public:
 
 private:
     static juce::MemoryBlock embeddedDll();
-    Outcome changeStream (const juce::String&, bool enable) const;
+    Outcome changeStream (const juce::String&, Action) const;
     Outcome changeDirectly (const juce::StringArray& endpointIds, Action, const juce::String& user) const;
     Outcome move (const juce::String& from, const juce::String& to, const juce::String& user) const;
     Outcome install (const juce::String& endpointId, const juce::String& user, bool replaceEqualizer, void* transaction = nullptr) const;

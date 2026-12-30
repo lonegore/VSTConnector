@@ -1092,11 +1092,33 @@ void DirectPage::addApplication (const juce::String& path)
             return;
         }
     const auto rule = ApplicationAudio::Rule::forNewApplication (path);
-    if (rule.resolveOutput (controller.endpoints().endpoints()).isEmpty())
+    const auto outputId = rule.resolveOutput (controller.endpoints().endpoints());
+    if (outputId.isEmpty())
         return controller.report (AppController::Page::direct, tr (Text::appNoOutput));
     if (! applications.save (rule))
         return controller.report (AppController::Page::direct, tr (Text::appSaveError));
     applicationsChanged (path);
+    if (! onQuestion || controller.simulatesCables()) return;
+    const auto* device = controller.endpoints().find (outputId, EndpointDirection::render);
+    if (! device) return;
+    const auto state = CaptureSetup (CaptureSetup::Places::ofWindows()).streamState (outputId);
+    if (const auto action = CaptureSetup::streamConnection (state))
+    {
+        const auto question = *action == CaptureSetup::Action::streamOnWithEffects ? Text::appEnableEffects : Text::appConnectSfx;
+        onQuestion (Text::applicationAudio, tr (question, { device->name }), Text::cableConfirm,
+            [self = SafePointer<DirectPage> (this), rule, outputId, action, name = device->name]
+            {
+                if (! self) return;
+                if (rule.currentOutput() != outputId)
+                    return self->controller.report (AppController::Page::direct, tr (Text::appOutputChanged));
+                ApplicationSheet::runSfx (outputId, *action, [self, name] (auto result)
+                {
+                    using Kind = CaptureSetup::Outcome::Kind;
+                    if (self && result.kind != Kind::done && result.kind != Kind::cancelled)
+                        self->controller.report (AppController::Page::direct, tr (Text::captureSetupFailed, { name, juce::String (result.code) }));
+                });
+            });
+    }
 }
 
 void DirectPage::editApplication (const juce::String& path)

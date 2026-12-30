@@ -1178,9 +1178,10 @@ private:
             const juce::MouseEvent event { juce::Desktop::getInstance().getMainMouseSource(), {}, {}, juce::MouseInputSource::defaultPressure,
                                            0.0f, 0.0f, 0.0f, 0.0f, target, target, now, {}, now, 0, false };
             const juce::MouseWheelDetails delta { 0.0f, amount, false, false, false };
+            const juce::Component::SafePointer<juce::Component> alive (target);
             target->mouseWheelMove (event, delta);
-            // JUCE also notifies the group's recursive listener with the original event.
-            if (target != &group && group.isParentOf (target))
+            // Immediate scrolling can discard the row before JUCE notifies recursive listeners.
+            if (alive && target != &group && group.isParentOf (target))
                 group.mouseWheelMove (event, delta);
         };
         const auto scroll = [&] (juce::Component& area, juce::Viewport& view, const juce::String& label, int steps = 1)

@@ -318,6 +318,36 @@ private:
         expect (change (Action::streamOff) == Kind::done && registry.content() == original);
         refuse = true;
         expect (change (Action::streamOn) == Kind::failed && registry.content() == original);
+
+        beginTest ("Enabling system effects requires explicit consent and restores the endpoint on failure or disconnect");
+        constexpr auto off = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
+        registry.setNumber (fx, off, 1);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto protectedState = registry.content();
+        expect (! CaptureSetup::streamConnection (setup.streamState (speakers)));
+        expect (change (Action::streamOnWithEffects) == Kind::blocked && registry.content() == protectedState);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
+        const auto disabled = registry.content();
+        expect (setup.streamState (speakers) == S::effectsOff);
+        expect (CaptureSetup::streamConnection (S::effectsOff) == Action::streamOnWithEffects);
+        expect (change (Action::streamOn) == Kind::blocked && registry.content() == disabled);
+        expect (change (Action::streamOnWithEffects) == Kind::failed && registry.content() == disabled);
+        refuse = false;
+        expect (change (Action::streamOnWithEffects) == Kind::done && registry.number (fx, off) == DWORD { 0 });
+        const auto installed = registry.content();
+        expect (setup.streamState (speakers) == S::installed && registry.text (fx, slot) == foreign);
+        expect (! CaptureSetup::streamConnection (S::installed));
+        refuse = true;
+        expect (change (Action::streamOff) == Kind::failed && registry.content() == installed);
+        refuse = false;
+        registry.setNumber (fx, off, 1);
+        expect (setup.streamState (speakers) == S::installedEffectsOff);
+        expect (change (Action::streamOnWithEffects) == Kind::done && registry.content() == installed);
+        expect (change (Action::streamOff) == Kind::done && registry.content() == disabled);
+        registry.setNumber (fx, off, 0);
+        expect (change (Action::streamOn) == Kind::done);
+        registry.setNumber (fx, off, 1);
+        expect (change (Action::streamOff) == Kind::done && registry.content() == disabled);
     }
 
     void verifyProtectedAudio()
