@@ -90,6 +90,9 @@ foreach(category IN ITEMS App Asio Capture Import PluginFormats Process Scanner 
     set_tests_properties(${category} PROPERTIES TIMEOUT 120)
 endforeach()
 
+# These suites open native editor windows and can steal keyboard focus from one another.
+set_tests_properties(App PluginFormats Ui PROPERTIES RESOURCE_LOCK desktop_focus)
+
 # A second program instance sends a message to every JUCE window and waits for the answers. Other
 # test programs that are busy would hold it up. Capture also checks timed transfers across seven rings.
 set_tests_properties(Process Capture PROPERTIES RUN_SERIAL TRUE)

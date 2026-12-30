@@ -27,6 +27,7 @@ private:
     void select (const juce::String&);
     void commit (bool erase);
     void changeSfx (CaptureSetup::Action);
+    void showProbeResult (const streamAudio::OutputCheck&);
     void installSar();
     void timerCallback() override;
     AppController& app;
@@ -41,7 +42,12 @@ private:
     LevelMeter inputPeak, outputPeak;
     PushButton mixer, browse, save, remove, done, setup, disconnect, install, useSar, probe;
     PushButton copy;
-    juce::String report;
+    struct OutputProbe
+    {
+        ApplicationAudio::Rule rule;
+        std::optional<streamAudio::OutputCheck> result;
+    };
+    std::optional<OutputProbe> outputProbe;
     IconButton reload { theme::Icon::refresh };
     TextLabel modeLabel;
     juce::String setupMessage, selectedOutput;

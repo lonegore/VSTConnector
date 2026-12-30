@@ -823,9 +823,10 @@ private:
                         expect (probe->isEnabled() && hasResult());
                         expectTextsFit (*sheet, "SFX check " + code);
                     }
+                    controller.sendSynchronousChangeMessage();
                     snapshot (view, "app-check-sfx-" + code);
                     auto* copy = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Скопировать отчёт" : "Copy report"));
-                    expect (copy && copy->isVisible());
+                    expect (copy && copy->isVisible() && hasResult(), "A controller refresh keeps the failed check and its report");
                     if (copy)
                     {
                         copy->onClick();
@@ -841,8 +842,10 @@ private:
                                     && (! button->getButtonText().contains ("SFX") || button == disconnect));
                     snapshot (view, "app-connected-" + code);
                     probe->onClick();
+                    controller.sendSynchronousChangeMessage();
+                    expect (! probe->isEnabled() && copy && ! copy->isVisible(), "A refresh must not cancel an in-flight check");
                     if (result) result ({ P::ready, P::ready, "FX1=ours" });
-                    expect (copy && ! copy->isVisible(), "Do not offer a diagnostic report for a healthy output");
+                    expect (probe->isEnabled() && hasResult() && copy && ! copy->isVisible(), "Do not offer a diagnostic report for a healthy output");
                     expectTextsFit (*sheet, "Legacy LFX " + code);
                     snapshot (view, "app-legacy-" + code);
                     probe->onClick();
@@ -1494,6 +1497,7 @@ private:
         };
         const auto scroll = [&] (juce::Component& area, juce::Viewport& view, const juce::String& label, int steps = 1)
         {
+            const juce::Component::SafePointer<juce::Viewport> viewport (&view);
             const auto bottom = view.getViewedComponent()->getHeight() - view.getViewHeight();
             const auto distance = juce::roundToInt (2.8 * view.getVerticalScrollBar().getSingleStepSize());
             const auto end = juce::jmin (bottom, distance * steps);
@@ -1501,9 +1505,9 @@ private:
             for (int step = 0; step < steps; ++step)
                 wheel (area);
             if (theme::animationsAreEnabled())
-                expect (test::pumpUntil ([&] { return view.getViewPositionY() > 0 && view.getViewPositionY() < end; }, 1200),
+                expect (test::pumpUntil ([&] { return viewport && viewport->getViewPositionY() > 0 && viewport->getViewPositionY() < end; }, 1200),
                         label + ": intermediate frame");
-            expect (test::pumpUntil ([&] { return view.getViewPositionY() == end; }, 1500), label + ": final position");
+            expect (test::pumpUntil ([&] { return viewport && viewport->getViewPositionY() == end; }, 1500), label + ": final position");
         };
         scroll (*list, chain, "inside a long chain", 2);
         expectEquals (devices.getViewPositionY(), 0);
@@ -1556,11 +1560,13 @@ private:
             field.setBounds (20, 40, 260, 30);
             for (int i = 1; i <= 32; ++i) field.addItem ("Output " + juce::String (i), i);
             field.showPopup();
-            auto* popup = juce::Component::getCurrentlyModalComponent();
-            auto* rows = popup ? dynamic_cast<juce::ListBox*> (popup->getChildComponent (0)) : nullptr;
+            const juce::Component::SafePointer<juce::Component> popup (juce::Component::getCurrentlyModalComponent());
+            const juce::Component::SafePointer<juce::ListBox> rows (popup ? dynamic_cast<juce::ListBox*> (popup->getChildComponent (0)) : nullptr);
             if (! rows) return expect (false, "Missing output list");
-            expect (test::pumpUntil ([&] { return popup->getHeight() == rows->getHeight() + 2; }, 1200));
+            if (! test::pumpUntil ([&] { return popup && rows && popup->getHeight() == rows->getHeight() + 2; }, 1200))
+                return expect (false, "Output list did not finish opening");
             scroll (*rows, *rows->getViewport(), "output list", 2);
+            if (! rows) return expect (false, "Output list lost focus while scrolling");
             expectEquals (devices.getViewPositionY(), 0, "The page stays still under the popup");
             const auto selected = rows->getRowContainingPosition (60, 16) + 1;
             expect (selected > 1);

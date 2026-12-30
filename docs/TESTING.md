@@ -20,6 +20,8 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection, notice overlays preserving list sizes and scroll positions. Virtual cable: navigation from Via cable and back by button or Escape, independent panel layout, add, duplicate name, unchanged name, cancel, confirm recreation with a new saved ID, delete, eighth cable, Listen preference and simulated app output controls. |
 | Process | The real program: eight startup combinations, second start, closing to the tray, simulated cable continuity through UI exit and restart, end of session, killed process, replacement and restart of a disposable executable |
 
+`App`, `PluginFormats` and `Ui` share CTest's `desktop_focus` lock because their native windows
+can take keyboard focus from each other. Keep parallel tests in a single CTest invocation.
 Run `Process` without other JUCE test programs, including those from a different build preset.
 The second instance waits for responses from JUCE windows. CTest's `RUN_SERIAL` only applies
 within one CTest invocation.

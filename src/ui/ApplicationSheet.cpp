@@ -125,9 +125,12 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
     setup.onClick = [this] { changeSfx (setupAction); };
     copy.onClick = [this]
     {
-        if (report.isEmpty()) return;
+        if (! outputProbe || ! outputProbe->result) return;
         const auto live = audio.read (draft);
-        auto details = report;
+        String details;
+        details << "VST Connector " << VSTC_VERSION << " / " << juce::SystemStats::getOperatingSystemName()
+                << "\r\nOutput: " << output.getText() << "\r\n" << step3.getText()
+                << "\r\n" << outputProbe->result->diagnostics;
         details << "\r\nEXE: " << File (draft.path).getFileName() << " enabled=" << int (draft.enabled)
                 << " bypass=" << int (draft.bypassed) << " state=" << int (live.state)
                 << " pre=" << String (live.input, 6) << " post=" << String (live.output, 6);
@@ -146,38 +149,15 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
     probe.onClick = [this]
     {
         if (! probeSfx || ! probe.isEnabled() || ! probe.isVisible() || changing) return;
-        if (confirmingSfx || confirming) refresh();
-        probe.setEnabled (false);
-        setup.setEnabled (false);
-        copy.setVisible (false);
-        report.clear();
-        step3.setText (text ("Проверяем выход без воспроизведения…", "Checking the output without playback…"), quiet);
+        outputProbe = OutputProbe { draft, std::nullopt };
+        refresh();
+        if (! outputProbe) return;
         const auto id = selectedOutput;
-        probeSfx (id, [self = SafePointer<ApplicationSheet> (this), generation = probeGeneration, id] (auto check)
+        probeSfx (id, [self = SafePointer<ApplicationSheet> (this), generation = ++probeGeneration] (auto check)
         {
-            if (! self || generation != self->probeGeneration) return;
+            if (! self || ! self->outputProbe || generation != self->probeGeneration) return;
+            self->outputProbe->result = std::move (check);
             self->refresh();
-            if (! self->probe.isVisible() || self->selectedOutput != id) return;
-            self->step3.setText (text ("Обычный режим: ", "Playback: ") + probeResult (check.playback)
-                              + text ("   ·   Связь: ", "   ·   Communications: ") + probeResult (check.communications), quiet);
-            using P = streamAudio::Probe;
-            const auto target = appOutputs::communicationsOnly (self->draft.path) ? check.communications : check.playback;
-            self->step2.setText (check.playback == P::access || check.communications == P::access
-                ? text ("Запусти VST Connector от администратора и повтори проверку.", "Run VST Connector as administrator and try again.")
-                : target == P::format
-                ? text ("Выбери стерео, 48 000 Гц в свойствах выхода Windows.", "Set the Windows output to stereo, 48,000 Hz.")
-                : target == P::ready
-                ? text ("Проверен только выход. Перезапусти приложение и проверь «До VST» при воспроизведении.",
-                        "Only the output was tested. Restart the app and check Pre-VST during playback.")
-                : target == P::noEvents || target == P::unavailable
-                ? text ("Проверка не дала ответа. Скопируй отчёт с данными Windows.", "Inconclusive test. Copy the report for the Windows diagnostics.")
-                : text ("Переподключи SFX для автоматического подбора. Если не поможет, выбери режим SAR.",
-                        "Disconnect and reconnect SFX for automatic setup. If that fails, choose SAR mode."), quiet);
-            self->report << "VST Connector " << VSTC_VERSION << " / " << juce::SystemStats::getOperatingSystemName()
-                         << "\r\nOutput: " << self->output.getText() << "\r\n" << self->step3.getText()
-                         << "\r\n" << check.diagnostics;
-            self->copy.setVisible (check.playback != P::ready || check.communications != P::ready);
-            self->timerCallback();
         });
     };
     checkDriver = [this] { return app.simulatesCables() ? std::optional<ApplicationAudio::State>() : ApplicationAudio::sarProblem(); };
@@ -199,6 +179,26 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
     select (path);
     scan();
     startTimerHz (24);
+}
+
+void ApplicationSheet::showProbeResult (const streamAudio::OutputCheck& check)
+{
+    step3.setText (text ("Обычный режим: ", "Playback: ") + probeResult (check.playback)
+                 + text ("   ·   Связь: ", "   ·   Communications: ") + probeResult (check.communications), quiet);
+    using P = streamAudio::Probe;
+    const auto target = appOutputs::communicationsOnly (draft.path) ? check.communications : check.playback;
+    step2.setText (check.playback == P::access || check.communications == P::access
+        ? text ("Запусти VST Connector от администратора и повтори проверку.", "Run VST Connector as administrator and try again.")
+        : target == P::format
+        ? text ("Выбери стерео, 48 000 Гц в свойствах выхода Windows.", "Set the Windows output to stereo, 48,000 Hz.")
+        : target == P::ready
+        ? text ("Проверен только выход. Перезапусти приложение и проверь «До VST» при воспроизведении.",
+                "Only the output was tested. Restart the app and check Pre-VST during playback.")
+        : target == P::noEvents || target == P::unavailable
+        ? text ("Проверка не дала ответа. Скопируй отчёт с данными Windows.", "Inconclusive test. Copy the report for the Windows diagnostics.")
+        : text ("Переподключи SFX для автоматического подбора. Если не поможет, выбери режим SAR.",
+                "Disconnect and reconnect SFX for automatic setup. If that fails, choose SAR mode."), quiet);
+    copy.setVisible (check.playback != P::ready || check.communications != P::ready);
 }
 
 void ApplicationSheet::scan()
@@ -320,8 +320,7 @@ void ApplicationSheet::changeSfx (CaptureSetup::Action action)
 void ApplicationSheet::refresh()
 {
     if (changing) return;
-    ++probeGeneration;
-    report.clear();
+    const auto previousOutput = selectedOutput;
     copy.setVisible (false);
     copy.setButtonText (text ("Скопировать отчёт", "Copy report"));
     confirmingSfx.reset();
@@ -418,6 +417,19 @@ void ApplicationSheet::refresh()
         if (state == S::unsupported)
             step2.setText (text ("SFX работает только на совместимых выходах Windows (48 кГц, стерео).",
                                  "SFX requires a compatible Windows output (48 kHz stereo)."), quiet);
+    }
+    // A general controller refresh can arrive while a probe is running or its report is open.
+    if (outputProbe && (! probe.isVisible() || selectedOutput != previousOutput || draft != outputProbe->rule))
+        outputProbe.reset();
+    if (outputProbe)
+    {
+        if (outputProbe->result) showProbeResult (*outputProbe->result);
+        else
+        {
+            probe.setEnabled (false);
+            setup.setEnabled (false);
+            step3.setText (text ("Проверяем выход без воспроизведения…", "Checking the output without playback…"), quiet);
+        }
     }
     sourceLabel.setText (text ("Приложение", "Application"), quiet);
     source.setTitle (sourceLabel.getText());
@@ -541,7 +553,7 @@ void ApplicationSheet::timerCallback()
     else
     {
         message = describe (r, draft);
-        if (probe.isVisible() && (report.isNotEmpty() || ! probe.isEnabled()))
+        if (outputProbe)
         {
             if (r.state == ApplicationAudio::State::sfxUnmatched)
                 message = text ("Поток приложения виден, но связи с эффектом пока нет.", "The app stream is visible but has no effect link yet.");
