@@ -401,7 +401,7 @@ Each processing instance has a `liveProfile::Host` with its own `EffectRack`. A 
 
 ### Continuous per-application SFX
 
-The optional `sfx` flag is mutually exclusive with `automatic`. A separate, confirmed setup operation adds the embedded `VstcStreamApo` class to the playback device's existing CompositeFX stream list. The elevated helper checks the original list before writing, refreshes the selected endpoint and restores playback roles. Saving a rule does not install an APO. The driver entries remain in order. Setup requires a compatible existing protected-audio configuration.
+The optional `sfx` flag is mutually exclusive with `automatic`. A separate, confirmed setup operation adds the embedded `VstcStreamApo` class to the playback device's existing CompositeFX stream list. The elevated helper checks the original list before writing, refreshes the selected endpoint and restores playback roles. Saving a rule does not install an APO. The driver entries remain in order. Like APO installation, setup turns off Protected Audio DG if needed and shares its saved value with APO; the previous value returns when the last effect of either kind is removed.
 
 On shared non-RAW stereo render streams at 48 kHz, the stream APO publishes a per-activity exchange with `left` set. Unattached streams bypass the delay line. Each enabled SFX rule with a selected profile runs an administrator observer that correlates the activity with both render buffer methods in a real-time ETW session. This correlation is an observed Windows implementation detail. The observer checks EXE path, session, process birth, the LocalService owner and the exact endpoint. Up to eight streams per rule can each launch a separate `--sfx-profile` process with a restricted token and only the specified inherited handles. The host checks the saved profile and scanned catalogue before attaching. Audio never passes through ETW.
 
@@ -504,9 +504,9 @@ on failure. A restart is attempted on each device only after commit.
 
 An effect of the old kind in place 1 would be ignored as soon as a new place is in use. It is therefore entered as the
 stream effect too, where it goes on working. Removal deletes exactly the values that were added and still
-unchanged, a key that did not exist before, the registration and the DLL. When the last effect is removed, the previous
-value of `DisableProtectedAudioDG` is restored as well, unless another program has changed it meanwhile. Windows Audio
-may keep the file open; then it is deleted at the next restart.
+unchanged, a key that did not exist before, the registration and the DLL. When the last APO or SFX effect is
+removed, the previous value of `DisableProtectedAudioDG` is restored as well, unless another program has changed
+it meanwhile. Windows Audio may keep the file open; then it is deleted at the next restart.
 
 Windows Audio also keeps a class that it has loaded, whatever file is registered later. So six bytes of the class ID come
 from the contents of the DLL. Reproducible linking avoids a new class on every relink. VST Connector 0.4.0
@@ -537,10 +537,10 @@ no other effects have taken their place.
 Ordinary installation and repair never replace conflicting effects. Disabled enhancements block installation.
 
 **Signature.** By default Windows Audio is a protected process and loads only APOs with a Microsoft signature.
-Ours has none. Enabling the effect therefore sets `DisableProtectedAudioDG` to 1 for the whole system, as Equalizer
-APO does, and restores the previous value when the last effect is removed. This affects protected DRM playback but
-does not change driver signature checks, Secure Boot, HVCI or other protections. A restart of Windows may be needed
-for the change to take effect.
+Ours has none. Installing APO or connecting SFX therefore sets `DisableProtectedAudioDG` to 1 for the whole system,
+as Equalizer APO does, and restores the previous value when the last effect is removed. This affects protected DRM
+playback but does not change driver signature checks, Secure Boot, HVCI or other protections. A restart of Windows
+may be needed for the change to take effect.
 
 **Outputs.** The same DLL serves render endpoints. Each endpoint has a separate worker, clock and rack.
 A shared group copies plugin settings and order to the other racks, with independent effect IDs. Muting

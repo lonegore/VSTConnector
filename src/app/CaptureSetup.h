@@ -12,9 +12,9 @@ struct HKEY__;
     An explicit replacement can first save and detach Equalizer APO's legacy pair on one device.
     Only empty places are filled, and every value that was added is noted. Removing
     the effect deletes exactly those values, unless someone else has changed them meanwhile. To let Windows load
-    the unsigned DLL, enabling also turns off the Protected Audio check for the whole system, keeping the previous
-    setting and restoring it when the last effect is removed. Nothing else is ever overwritten and no permission
-    is changed.
+    the unsigned DLL, enabling APO or SFX also turns off the Protected Audio check for the whole system, keeping the
+    previous setting and restoring it when the last effect is removed. Nothing else is ever overwritten and no
+    permission is changed.
 */
 class CaptureSetup
 {
@@ -52,7 +52,7 @@ public:
     StreamState streamState (const juce::String& endpointId) const;
     static std::optional<Action> streamConnection (StreamState state)
     {
-        if (state == StreamState::available) return Action::streamOn;
+        if (state == StreamState::available || state == StreamState::protectedAudio) return Action::streamOn;
         if (state == StreamState::effectsOff || state == StreamState::installedEffectsOff) return Action::streamOnWithEffects;
         return {};
     }

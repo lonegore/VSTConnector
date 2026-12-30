@@ -223,6 +223,7 @@ public:
         const juce::ScopeGuard restoreLook { [] { juce::LookAndFeel::setDefaultLookAndFeel (nullptr); } };
         verifyInstallAndRemove();
         verifyStreamEffect();
+        verifySharedProtection();
         verifyProtectedAudio();
         verifyForeignEffects();
         verifyEqualizerReplacement();
@@ -289,7 +290,7 @@ private:
 
     void verifyStreamEffect()
     {
-        beginTest ("Per-stream setup preserves vendor effects, refuses protected audio and rolls back a failed refresh");
+        beginTest ("Per-stream setup preserves vendor effects, disables protected audio and rolls back a failed refresh");
         using S = CaptureSetup::StreamState;
         const test::TemporaryFolder folder;
         TestRegistry registry (folder.path.getChildFile ("Program"));
@@ -303,13 +304,11 @@ private:
         const auto fx = registry.effects (speakers);
         const auto slot = juce::String (effectName) + "13";
         const auto change = [&] (Action action) { return setup.changeTask (juce::StringArray (speakers), action)().kind; };
+        const auto protection = [&] { return registry.number ("Audio", "DisableProtectedAudioDG"); };
         expect (setup.streamState (firstMicrophone) == S::unsupported);
         expect (change (Action::streamOn) == Kind::blocked);
         registry.setList (fx, slot, foreign);
         registry.setList (fx, juce::String (modesName) + "5", defaultMode);
-        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
-        expect (setup.streamState (speakers) == S::protectedAudio && change (Action::streamOn) == Kind::blocked);
-        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
         const auto original = registry.content();
         expect (setup.streamState (speakers) == S::available);
         expect (change (Action::streamOn) == Kind::done && setup.streamState (speakers) == S::installed);
@@ -319,35 +318,103 @@ private:
         refuse = true;
         expect (change (Action::streamOn) == Kind::failed && registry.content() == original);
 
-        beginTest ("Enabling system effects requires explicit consent and restores the endpoint on failure or disconnect");
+        beginTest ("Connecting SFX turns off Protected Audio and disconnecting restores the previous value");
+        refuse = false;
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto withoutProtection = registry.content();
+        expect (setup.streamState (speakers) == S::protectedAudio);
+        expect (CaptureSetup::streamConnection (S::protectedAudio) == Action::streamOn);
+        expect (CaptureSetup::streamConnection (setup.streamState (speakers)) == Action::streamOn);
+        refuse = true;
+        expect (change (Action::streamOn) == Kind::failed && registry.content() == withoutProtection);
+        refuse = false;
+        expect (change (Action::streamOn) == Kind::done && protection() == DWORD { 1 });
+        expect (setup.streamState (speakers) == S::installed && registry.text (fx, slot) == foreign);
+        expect (registry.number ("Own", "ProtectedAudio") == DWORD { 0 });
+        expect (change (Action::streamOff) == Kind::done);
+        expect (registry.content() == withoutProtection && protection() == DWORD { 0 });
+
+        beginTest ("An absent protection value is restored as absent after SFX");
+        registry.removeValue ("Audio", "DisableProtectedAudioDG");
+        const auto missing = registry.content();
+        expect (! protection().has_value() && setup.streamState (speakers) == S::protectedAudio);
+        expect (change (Action::streamOn) == Kind::done && protection() == DWORD { 1 });
+        expect (registry.number ("Own", "ProtectedAudioMissing") == DWORD { 1 });
+        expect (change (Action::streamOff) == Kind::done && registry.content() == missing && ! protection().has_value());
+
+        beginTest ("An already disabled protection is left alone when SFX is connected");
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
+        const auto already = registry.content();
+        expect (setup.streamState (speakers) == S::available);
+        expect (change (Action::streamOn) == Kind::done);
+        expect (change (Action::streamOff) == Kind::done && registry.content() == already && protection() == DWORD { 1 });
+
+        beginTest ("SFX with Windows system effects turns off Protected Audio and rolls back failures");
         constexpr auto off = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
         registry.setNumber (fx, off, 1);
         registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
-        const auto protectedState = registry.content();
-        expect (! CaptureSetup::streamConnection (setup.streamState (speakers)));
-        expect (change (Action::streamOnWithEffects) == Kind::blocked && registry.content() == protectedState);
-        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
         const auto disabled = registry.content();
         expect (setup.streamState (speakers) == S::effectsOff);
         expect (CaptureSetup::streamConnection (S::effectsOff) == Action::streamOnWithEffects);
         expect (change (Action::streamOn) == Kind::blocked && registry.content() == disabled);
+        refuse = true;
         expect (change (Action::streamOnWithEffects) == Kind::failed && registry.content() == disabled);
         refuse = false;
         expect (change (Action::streamOnWithEffects) == Kind::done && registry.number (fx, off) == DWORD { 0 });
+        expect (protection() == DWORD { 1 });
         const auto installed = registry.content();
         expect (setup.streamState (speakers) == S::installed && registry.text (fx, slot) == foreign);
         expect (! CaptureSetup::streamConnection (S::installed));
         refuse = true;
         expect (change (Action::streamOff) == Kind::failed && registry.content() == installed);
         refuse = false;
+
         registry.setNumber (fx, off, 1);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto heldWithoutProtection = registry.content();
         expect (setup.streamState (speakers) == S::installedEffectsOff);
-        expect (change (Action::streamOnWithEffects) == Kind::done && registry.content() == installed);
+        expect (CaptureSetup::streamConnection (setup.streamState (speakers)) == Action::streamOnWithEffects);
+        refuse = true;
+        expect (change (Action::streamOnWithEffects) == Kind::failed && registry.content() == heldWithoutProtection);
+        refuse = false;
+        expect (change (Action::streamOnWithEffects) == Kind::done && protection() == DWORD { 1 });
+        expect (registry.number (fx, off) == DWORD { 0 } && registry.content() == installed);
         expect (change (Action::streamOff) == Kind::done && registry.content() == disabled);
-        registry.setNumber (fx, off, 0);
-        expect (change (Action::streamOn) == Kind::done);
-        registry.setNumber (fx, off, 1);
-        expect (change (Action::streamOff) == Kind::done && registry.content() == disabled);
+    }
+
+    void verifySharedProtection()
+    {
+        using S = CaptureSetup::StreamState;
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        registry.places.setEndpointEnabled = [] (const juce::String&, bool) { return true; };
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto fx = registry.effects (speakers);
+        registry.setList (fx, juce::String (effectName) + "13", foreign);
+        registry.setList (fx, juce::String (modesName) + "5", defaultMode);
+        const CaptureSetup setup (registry.places, dll ("shared"));
+        const auto slot = juce::String (effectName) + "13";
+        const auto change = [&] (Action action) { return setup.changeTask (juce::StringArray (speakers), action)().kind; };
+        const auto protection = [&] { return registry.number ("Audio", "DisableProtectedAudioDG"); };
+
+        beginTest ("APO and SFX share Protected Audio and restore the original value after the last effect");
+        const auto before = registry.content();
+        expect (setup.change (firstMicrophone, true).kind == Kind::done && protection() == DWORD { 1 });
+        expect (change (Action::streamOn) == Kind::done && protection() == DWORD { 1 });
+        expect (setup.change (firstMicrophone, false).kind == Kind::done);
+        expect (protection() == DWORD { 1 }, "SFX still needs protected audio off");
+        expect (setup.streamState (speakers) == S::installed && registry.text (fx, slot) == foreign);
+        expect (change (Action::streamOff) == Kind::done && protection() == DWORD { 0 });
+        expect (registry.content() == before);
+
+        beginTest ("Protected Audio stays off while APO remains and is restored after SFX is disconnected first");
+        expect (change (Action::streamOn) == Kind::done && protection() == DWORD { 1 });
+        expect (setup.change (firstMicrophone, true).kind == Kind::done && protection() == DWORD { 1 });
+        expect (change (Action::streamOff) == Kind::done);
+        expect (protection() == DWORD { 1 }, "APO still needs protected audio off");
+        expect (setup.state (firstMicrophone).installed);
+        expect (setup.change (firstMicrophone, false).kind == Kind::done && protection() == DWORD { 0 });
+        expect (registry.content() == before);
     }
 
     void verifyProtectedAudio()

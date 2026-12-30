@@ -502,13 +502,11 @@ CaptureSetup::StreamState CaptureSetup::streamState (const juce::String& id) con
         {
             const auto bytes = places.needsElevation ? dllResource (L"STREAM_APO") : dll;
             if (! value.equalsIgnoreCase (classForHash (sha256 (bytes), apo::streamClass))) return StreamState::outdated;
-            if (disabled == DWORD { 1 })
-                return compatible && isProtectedAudioDisabled (places) ? StreamState::installedEffectsOff : StreamState::outdated;
-            return StreamState::installed;
+            return disabled == DWORD { 1 } ? StreamState::installedEffectsOff : StreamState::installed;
         }
     if (! compatible) return StreamState::unsupported;
-    if (! isProtectedAudioDisabled (places)) return StreamState::protectedAudio;
-    return disabled == DWORD { 1 } ? StreamState::effectsOff : StreamState::available;
+    if (disabled == DWORD { 1 }) return StreamState::effectsOff;
+    return isProtectedAudioDisabled (places) ? StreamState::available : StreamState::protectedAudio;
 }
 
 CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action action) const
@@ -586,15 +584,76 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
     Key own;
     const auto note = wide ("SfxEffectsOff:" + id);
     bool remembered = false;
+    bool ownOpen = false;
     if (turnOn || ! enable)
     {
         const auto error = turnOn ? own.create (places.hive, wide (places.own))
                                   : own.open (places.hive, wide (places.own), KEY_QUERY_VALUE | KEY_SET_VALUE);
         if (error && (turnOn || (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)))
             return { Outcome::Kind::failed, failed (error) };
-        remembered = ! error && own.number (note) == DWORD { 1 };
+        ownOpen = error == ERROR_SUCCESS;
+        remembered = ownOpen && own.number (note) == DWORD { 1 };
     }
     const bool restore = ! enable && remembered && previous == DWORD { 0 };
+
+    // SFX and APO share the protected-audio note. A failed change gives the value from before it back.
+    bool protectionChanged = false;
+    bool protectionNoteAdded = false;
+    std::optional<DWORD> protectionBefore;
+    const auto rollbackProtection = [&]() -> juce::uint32
+    {
+        if (! protectionChanged)
+            return 0;
+        juce::uint32 result = 0;
+        bool releaseNote = false;
+        Key audio;
+        auto status = audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE | KEY_SET_VALUE);
+        if (status == ERROR_SUCCESS)
+        {
+            const auto current = audio.number (protectedAudioValue);
+            if (current.has_value() && *current == 1)
+            {
+                status = protectionBefore.has_value() ? audio.set (protectedAudioValue, *protectionBefore)
+                                                      : audio.removeValue (protectedAudioValue);
+                if (status == ERROR_SUCCESS)
+                    releaseNote = true;
+                else
+                    result = failed (status);
+            }
+            else
+                releaseNote = true; // Someone else changed the value after us.
+        }
+        else if (status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND)
+            releaseNote = true;
+        else
+            result = failed (status);
+        if (releaseNote && protectionNoteAdded)
+        {
+            Key ownKey;
+            if (ownKey.open (places.hive, wide (places.own), KEY_QUERY_VALUE | KEY_SET_VALUE) == ERROR_SUCCESS)
+            {
+                ownKey.removeValue (savedProtectedAudio);
+                ownKey.removeValue (savedProtectedAudioMissing);
+            }
+        }
+        return result;
+    };
+    if (enable && ! isProtectedAudioDisabled (places))
+    {
+        Key audioBefore, ownBefore;
+        if (audioBefore.open (places.hive, wide (places.audio), KEY_QUERY_VALUE) == ERROR_SUCCESS)
+            protectionBefore = audioBefore.number (protectedAudioValue);
+        const bool hadNote = ownBefore.open (places.hive, wide (places.own), KEY_QUERY_VALUE) == ERROR_SUCCESS
+            && (ownBefore.has (savedProtectedAudio) || ownBefore.has (savedProtectedAudioMissing));
+        if (const auto error = disableProtectedAudio(); error != 0)
+        {
+            unregisterUnused();
+            return { Outcome::Kind::failed, error };
+        }
+        protectionChanged = true;
+        protectionNoteAdded = ! hadNote;
+    }
+
     const auto switchEffects = [&] (DWORD from, DWORD to)
     {
         if (fx.number (effectsOffValue) != from) return false;
@@ -608,7 +667,12 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
     };
     if (enable && ! attached)
     {
-        if (const auto error = registerDll()) return { Outcome::Kind::failed, error };
+        if (const auto error = registerDll())
+        {
+            const auto rolledBack = rollbackProtection();
+            const auto cleanup = unregisterUnused();
+            return { Outcome::Kind::failed, error != 0 ? error : (cleanup ? cleanup : rolledBack) };
+        }
         next.add (currentClass);
     }
     else if (enable) next = original;
@@ -627,8 +691,12 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
     }
     if ((changed && ! enable && remembered) || (! changed && turnOn && ! remembered && (! switched || fx.number (effectsOffValue) == DWORD { 1 })))
         own.removeValue (note);
+    const auto protectionError = changed ? 0u : rollbackProtection();
+    if (! changed && ownOpen)
+        own.removeIfEmpty();
     const auto cleanup = unregisterUnused();
-    if (! changed || cleanup) return { Outcome::Kind::failed, cleanup ? cleanup : ERROR_RETRY };
+    if (! changed || cleanup || protectionError)
+        return { Outcome::Kind::failed, cleanup ? cleanup : (protectionError ? protectionError : ERROR_RETRY) };
     return {};
 }
 

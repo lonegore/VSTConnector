@@ -140,10 +140,10 @@ void ApplicationSheet::changeSfx (CaptureSetup::Action action)
         confirming = false;
         confirmingSfx = action;
         setupMessage = action == CaptureSetup::Action::streamOnWithEffects
-            ? text ("Включить системные эффекты и SFX? Звук всех приложений на выходе прервётся.",
-                    "Enable system effects and SFX? All audio on this output will pause briefly.")
-            : text ("Звук всех приложений на этом выходе ненадолго прервётся. Продолжить?",
-                    "All audio on this output will stop briefly. Continue?");
+            ? text ("Включить системные эффекты Windows и SFX? Если защита Windows включена, программа отключит Protected Audio DG — это может повлиять на DRM-звук. Звук всех приложений на выходе прервётся.",
+                    "Enable Windows system effects and SFX? If Windows protection is on, the app will turn off Protected Audio DG, which may affect DRM audio. All audio on this output will pause briefly.")
+            : text ("Если защита Windows включена, программа отключит Protected Audio DG — это может повлиять на DRM-звук. Звук всех приложений на этом выходе ненадолго прервётся. Продолжить?",
+                    "If Windows protection is on, the app will turn off Protected Audio DG, which may affect DRM audio. All audio on this output will stop briefly. Continue?");
         (action == setupAction ? setup : disconnect).setButtonText (tr (Text::cableConfirm));
         timerCallback();
         return;
@@ -217,9 +217,9 @@ void ApplicationSheet::refresh()
                                  "Use the default output in the app itself. Connect SFX separately on each output."), quiet);
         step3.setText (state == S::unsupported ? text ("Выход не поддерживает SFX.", "This output does not support SFX.")
             : setupAction == CaptureSetup::Action::streamOnWithEffects
-                ? text ("Для SFX программа включит системные эффекты Windows, включая эффекты драйвера.",
-                        "For SFX, the app will enable Windows system effects, including driver effects.")
-            : state == S::protectedAudio ? text ("Защищённое аудио Windows не позволяет подключить SFX.", "Windows protected audio prevents SFX setup.")
+                ? text ("Для SFX программа включит системные эффекты Windows, включая эффекты драйвера, и отключит общую защиту Protected Audio DG.",
+                        "For SFX, the app will enable Windows system effects, including driver effects, and turn off system-wide Protected Audio DG.")
+            : state == S::protectedAudio ? text ("Для SFX программа отключит общую защиту Windows Protected Audio DG.", "For SFX, the app will turn off system-wide Windows Protected Audio DG.")
             : state == S::outdated ? text ("Отключи старую версию SFX и подключи заново.", "Disconnect the old SFX version, then reconnect.")
             : detach ? text ("SFX подключён. Выбери профиль и нажми «Применить».", "SFX connected. Choose a profile and click Apply.")
                      : text ("Подключи SFX один раз для выхода. Для обработки нужны права администратора.", "Connect SFX once per output. Processing requires administrator rights."), quiet);

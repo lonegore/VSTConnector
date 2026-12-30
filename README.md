@@ -45,17 +45,17 @@ To group apps, click the app name in a row and select the EXEs. A green square m
 
 ### Cable-free SFX
 
-If you skipped setup, click the sliders beside the EXE. Choose **Cable-free SFX**, an output and a profile. Click **Connect SFX**, confirm and click **Apply**. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**.
+If you skipped setup, click the sliders beside the EXE. Choose **Cable-free SFX**, an output and a profile. Click **Connect SFX**, confirm and click **Apply**. Connecting turns off Protected Audio DG if it is on; the prompt warns about DRM audio. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**.
 
-The source app must play through the selected output. For example, switch Discord from **VST Connector - Discord** to your headphones if you previously used that route. Effects also apply to notifications from the same EXE. SFX requires a compatible output with a CompositeFX stream list and shared, non-RAW 48 kHz stereo audio. [What installing APO changes in Windows](#cable-free-apo)
+The source app must play through the selected output. For example, switch Discord from **VST Connector - Discord** to your headphones if you previously used that route. Effects also apply to notifications from the same EXE. SFX requires a compatible output with a CompositeFX stream list and shared, non-RAW 48 kHz stereo audio. [What changes in Windows](#cable-free-apo)
 
-The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output and turns system effects back off if VST Connector enabled them.
+The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output, turns system effects back off if VST Connector enabled them, and restores Protected Audio DG when the last VST Connector effect is gone.
 
 ## Cable-free APO
 
 **Cable-free microphone.** Set up effects on the **Cable-free** tab, then select your usual microphone in Discord or OBS. Every app receiving the microphone signal through APO hears your processed voice. You can create a separate chain for headphones or speakers.
 
-**What changes in Windows.** Installing APO on a device automatically disables system-wide Protected Audio DG (`DisableProtectedAudioDG=1`) so Windows can load the component without a Microsoft signature. This may affect DRM-protected audio. Uninstalling APO from the last device restores the previous value. **Connect SFX** leaves this setting unchanged. SFX cannot connect while protection is enabled.
+**What changes in Windows.** Installing APO on a device or connecting SFX automatically disables system-wide Protected Audio DG (`DisableProtectedAudioDG=1`) so Windows can load the component without a Microsoft signature. This may affect DRM-protected audio. Removing the last APO or SFX restores the previous value, unless another program has changed it meanwhile.
 
 1. Select a microphone or playback device. Add plugins with **+**, drag them into order or copy a profile.
 2. Click **Install APO** and approve the administrator prompt. Windows may briefly disconnect the device.

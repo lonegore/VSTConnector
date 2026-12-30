@@ -29,7 +29,7 @@
 
 ### Перед включением SFX
 
-Запусти VST Connector от администратора. Нужен совместимый выход с общим потоком Windows 48 кГц, стерео, без RAW. При добавлении приложения можно сразу подтвердить подключение SFX. Если системные эффекты выключены, программа предложит включить их вместе с SFX. Открывать настройки Windows не нужно. Подключение ненадолго прерывает звук всех приложений на этом выходе. При смене выхода Windows сам плеер тоже должен следовать за Windows.
+Запусти VST Connector от администратора. Нужен совместимый выход с общим потоком Windows 48 кГц, стерео, без RAW. При добавлении приложения можно сразу подтвердить подключение SFX. Если системные эффекты выключены, программа предложит включить их вместе с SFX. Открывать настройки Windows не нужно. Как и при установке APO, подключение SFX автоматически отключает общесистемную защиту Protected Audio DG (`DisableProtectedAudioDG=1`); это может повлиять на защищённый DRM-звук. После отключения последнего APO или SFX прежнее значение восстанавливается. Подключение ненадолго прерывает звук всех приложений на этом выходе. При смене выхода Windows сам плеер тоже должен следовать за Windows.
 
 Для обработки приложений оставь VST Connector открытым или сверни в трей.
 
@@ -64,7 +64,7 @@ You can keep using your existing cable. To create virtual cables, the app offers
 
 ### Before enabling SFX
 
-Run VST Connector as administrator. Use a compatible output with a shared 48 kHz stereo Windows stream without RAW mode. When adding an app, you can confirm SFX setup immediately. If system effects are off, VST Connector offers to enable them in the same step without opening Windows settings. Connecting SFX briefly interrupts all apps playing through that output. To follow the Windows default, the player must follow it too.
+Run VST Connector as administrator. Use a compatible output with a shared 48 kHz stereo Windows stream without RAW mode. When adding an app, you can confirm SFX setup immediately. If system effects are off, VST Connector offers to enable them in the same step without opening Windows settings. As with APO installation, connecting SFX automatically disables system-wide Protected Audio DG (`DisableProtectedAudioDG=1`), which may affect protected DRM audio. Removing the last APO or SFX restores the previous value. Connecting SFX briefly interrupts all apps playing through that output. To follow the Windows default, the player must follow it too.
 
 Keep VST Connector open or minimized to the tray for application processing.
 
