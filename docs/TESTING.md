@@ -267,7 +267,7 @@ installing owner, then launch the local client. Removing the service disconnects
 
 - Simulate an unavailable output for two automatic rules. Check independent 2/5/30-second retries, a 30-second ceiling and reset after one connected minute. Disable one rule while waiting. The other should resume when its original output returns without rewriting `applications.json`. Verify profile errors and explicit mixer conflicts do not trigger retries.
 
-- Verify automatic routing with LiveChanger and with a source that follows Windows policy. Check the original destination returns on disable, explicit mixer assignments are preserved, only one render endpoint appears, and all six default roles remain unchanged. Check hover across the text and arrow of all selectors.
+- Verify automatic routing with a player that switches outputs directly and with a source that follows Windows policy. Check the original destination returns on disable, explicit mixer assignments are preserved, only one render endpoint appears, and all six default roles remain unchanged. Check hover across the text and arrow of all selectors.
 - At minimum width check the three adjacent add buttons in both languages. Open **+ Add application** during playback. Apps with a signal should appear first. Pause and resume while the list is open: the indicator should change without reordering. A silent active stream should not be marked. Check that unrelated helper processes are hidden and Browse for EXE remains available.
 - Add a silent EXE from the list and another by path. Both should start enabled with **Cable-free SFX** and **Windows default**. Cancel the connection prompt. Verify the row requests a profile, no worker starts and the endpoint remains unchanged. On a previously connected test output, select a profile, start playback and check the meters. Reselect a disabled app and check its saved mode, power and output. Drag an app between devices, cancel with Escape, reorder again and reopen. Check that the editor title contains only the plug-in name, including after reopening a minimized editor.
 - On a compatible test output with system effects off, check the prompt names the output and warns about driver effects and the playback pause. Changing the default while the prompt is open must invalidate confirmation. With permission, confirm and then disconnect. Check the original system effects switch, driver effects and defaults. `Capture` uses an isolated registry to check rollback, explicit consent and Protected Audio refusal.
@@ -707,7 +707,7 @@ by extra VST2 files to scan for this run. Use absolute paths. `check-input <endp
 - WASAPI uses shared mode. The host supports 64-bit effects only; instruments are unsupported.
 - Effects see mono or stereo. Side-chain inputs receive silence.
 - Changing the chain interrupts the sound for a few milliseconds, or for as long as a plugin needs.
-- The state of a plugin is saved during pauses in speech. If the program is killed while you speak, the
-  last seconds of adjustments can be missing.
+- In **Via cable**, continuous input above the quiet threshold can delay autosaving plugin parameters.
+  Forcing the program to quit can discard changes made since the last save.
 - VST2 support relies on FST, an independent description of the interface. Rare functions of some
   plugins may be missing.

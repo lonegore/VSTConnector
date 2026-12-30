@@ -13,97 +13,19 @@
 
 **[What's new in 0.6.0 and how to upgrade](docs/CHANGES-0.6.0.md#english)**
 
-- [**Application audio**](#process-one-application-without-a-cable) (0.6.0): Apply a profile to one app or share it across a group. Choose SFX on a compatible output or route the app through SAR.
-- [**Virtual cable**](docs/CABLES-0.6.0.md#english) (0.6.0): Create named playback and recording pairs with the optional SAR driver. Route apps to a cable and monitor it on headphones.
-- **Through a cable:** Send your processed microphone to Discord or OBS using an existing virtual cable.
-- [**Cable-free APO**](#cable-free-apo): On compatible systems, give each microphone and playback device its own chain of effects.
-- [**ASIO guitar input**](#guitar-through-asio): Play through a virtual amp and mix the guitar with your voice.
-- [**Voice speed**](#voice-speed): Slow down or speed up speech from 0.75× to 1.25×. Slower speech sounds lower, and faster speech sounds higher.
+- [**Cable-free app audio**](#process-one-application-without-a-cable): Choose effects for one app or a group.
+- [**Cable-free microphone**](#cable-free-apo): Process your voice directly on the microphone input for Discord, OBS and other apps.
+- [**Latency tests**](#choosing-a-mode-and-understanding-latency): Compare SFX, automatic SAR routing and virtual cables.
+- [**Voice speed**](#voice-speed): Change speed and pitch without plugins.
+- [**Automatic (SAR)**](#automatic-sar): Route an app to a dedicated output.
+- [**Via cable**](#via-cable): Send your processed voice to Discord or OBS. [Create a virtual cable](#virtual-cable)
+- [**Guitar through ASIO**](#guitar-through-asio): Play through a virtual amp and mix the guitar with your voice.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.6.0/main-en.png)
-
-*Screenshots use example devices and effects. Supply your own 64-bit plugins. The optional SAR driver is downloaded separately.*
-
-## Virtual cable quick start
-
-1. Extract the archive and run `VST Connector.exe`.
-   Using an existing cable needs no installer or administrator rights. To [create a cable](docs/CABLES-0.6.0.md#english), approve the driver and service setup in Windows.
-2. Set **Input** to your microphone and **Output** to the **playback** end of the cable.
-   Set both devices to the same sample rate in Windows, for example 48 kHz.
-3. Press **Scan**. Find an effect by name or maker and click **+** to add it.
-4. Press **Start** and speak. Check both meters. To hear yourself, select headphones under
-   **Monitoring** and press **Listen**. Using speakers can cause feedback.
-5. In Discord, open **Settings → Voice & Video** and choose the **recording** end of the cable
-   as your input. In OBS, select that same device as an audio input source.
-
-If you hear a doubled voice, check whether another host is sending the microphone to the same cable.
-If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
-the corresponding options in Discord.
-
-## Guitar through ASIO
-
-Use the **ASIO** tab to play through a virtual amp and hear it in your headphones without opening
-FL Studio or another DAW. Guitar has its own effect chain and profiles.
-
-Plug your guitar and headphones into the same interface. Turn off direct monitoring, select the
-interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz and 128 samples
-if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
-**Send to microphone** off. You won't need APO or a virtual cable.
-
-![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.6.0/asio-en.png)
-
-### Share guitar and voice in Discord or OBS
-
-1. Enable your voice microphone under **Cable-free**. A separate USB microphone works too.
-2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
-3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
-
-![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.6.0/asio-mix-en.png)
-
-The guitar goes through its VST chain to your headphones. The background APO engine receives
-a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
-This keeps your voice gate from cutting off guitar notes. The slider changes only that copy.
-
-**Every app using this microphone through APO receives the mix.** Mute ASIO to keep speaking
-without sharing the guitar. Muting the microphone silences both signals for those apps.
-See the [ASIO guide](docs/ASIO.md#guitar-through-asio) for levels, latency and diagnostics.
-
-## Working with effects
-
-- **Chain:** mix VST2 and VST3, drag rows to reorder them and open each plugin's editor with
-  **Edit**. Use the switch beside an effect or **Bypass all** to compare the sound.
-- **Unload.** Bypass a plugin and click **Unload** to free memory. Its settings and chain position
-  survive a restart. **Load** brings it back in bypass. Checking the box loads and enables it.
-- **Profiles:** save a different chain for each use. Changes are saved during pauses in speech.
-  Press `Ctrl+S` to save immediately.
-- **Folders:** standard VST locations are preselected when present. Add custom folders and check
-  the scan report for skipped files. Scanning runs plugin code in a separate process. Only scan
-  trusted folders.
-- **Audio:** choose a buffer size and watch the dropout counter. At 48 kHz, 480 samples represent
-  10 ms of audio. Devices and plugins add their own latency. The host compensates for clock drift
-  between devices.
-
-### Moving from Light Host
-
-Scan your plugin folders first. Open **Profiles → Import from Light Host** and select
-`%APPDATA%\Light Host\Light Host.settings`. Review the order, bypass switches, saved settings
-and matching versions. Confirm any substitutions before creating a new profile.
-The original file stays untouched. Importing does not start audio.
-
-<details>
-<summary>View the import preview, plugin folders and startup settings</summary>
-
-![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.6.0/import-en.png)
-
-![Plugin folders and scan report](docs/screenshots/0.6.0/folders-en.png)
-
-![Startup options, audio channels, language and updates](docs/screenshots/0.6.0/settings-en.png)
-
-</details>
+Extract the ZIP and run `VST Connector.exe`. For SFX, run it as administrator. Install your own 64-bit plugins and click **Scan**. The screenshots show example devices and effects.
 
 ## Process one application without a cable
 
-New rows use [**Cable-free SFX**](#cable-free-sfx) and **Windows default**. Existing rows keep their mode, output and power setting. [Compare routes and latency](#choosing-a-mode-and-understanding-latency)
+With [**Cable-free SFX**](#cable-free-sfx), you can add a compressor to voice chat and leave music playing through the same headphones unchanged.
 
 1. Open **Cable-free → + Add application**. Apps with audio appear first, marked **Playing**. The list also includes saved apps, Windows playback sessions and common running browsers, players and voice clients. Use **Browse for EXE…** for anything missing.
 2. On a compatible output, VST Connector offers to connect SFX if needed. Confirm to connect, or cancel to leave the output unchanged. Choose a profile with active effects beside the EXE to start processing. Use the sliders to connect later or change modes.
@@ -111,80 +33,29 @@ New rows use [**Cable-free SFX**](#cable-free-sfx) and **Windows default**. Exis
 
 Use the **power button in the row** to turn processing on or off. Hover over it or expand the row to check the output and processing status. The meter shows the level after effects. Drag apps and devices by the handle on the left. The order persists across restarts.
 
-To group apps, click the app name in a row and select the EXEs. A green square means selected, a grey square means unselected. The status on the right shows which apps are **Playing**, can play audio or are closed. Click a selected app again to remove it. Each row keeps at least one app. You can select up to 16 EXEs across all rows, with each EXE in just one row. The apps in a row share the profile, output and mode. Each app has its own audio processing chain.
-
-Rows using the same profile share the effect list, order, individual bypass switches and plug-in settings. Each row keeps its own output, power and whole-chain bypass. Editing the chain saves it automatically. While playing, the editor opens on the loudest live stream. Close it to share parameter changes with the other instances. Opening and closing it without changes leaves the profile alone. Use **Ctrl+Shift+S** for a separate copy or **+** for an empty profile.
-
-New app rows use **Windows default**. You can also pin an output such as Sony. In automatic SAR mode, switching the Windows playback device moves the processed audio, with a possible brief pause. In SFX mode the source app must also follow Windows. Connect SFX separately on each compatible output. A player pinned to Sony will keep playing there.
-
 ![Compressor in a shared application profile](docs/screenshots/0.6.0/application-profile-en.png)
+
+To group apps, click the app name in a row and select the EXEs. A green square means selected, a grey square means unselected. The status on the right shows which apps are **Playing**, can play audio or are closed. Click a selected app again to remove it. Each row keeps at least one app. You can select up to 16 EXEs across all rows, with each EXE in just one row. The apps in a row share the profile, output and mode. Each app has its own audio processing chain.
 
 ![Adding and removing apps from a group](docs/screenshots/0.6.0/application-group-en.png)
 
-### Automatic (SAR)
+**Shared profiles.** Rows using the same profile share the effects, their order, individual bypass switches and plugin settings. Each row keeps its own output, power and whole-chain bypass. Chain edits save automatically. Close the plugin editor to pass parameter changes to the other instances. Choose **Profiles… → Save as…** for an independent copy. Use **+** beside the profile for an empty profile.
 
-Choose this mode if SFX is unavailable or you want to process Discord voice separately. It requires the SAR driver and creates a dedicated playback device in Windows. Compatible LiveChanger builds temporarily switch their player while keeping your saved headphones. For other apps, select Default in the app and Windows mixer. VST Connector sets the app's mixer assignment and clears its own assignment on normal shutdown while the app is running. Some apps need a restart. If the source has already closed or a crash occurs, check the mixer the next time it starts.
-
-**Discord.** Automatic routing switches only the communications output. Sounds on the main output bypass VST. If voice chat bypasses VST, open Voice & Video in Discord and select **VST Connector - Discord** as the output. Effects apply to everything on that output, including streams or notifications if Discord sends them there too. Keep this output reserved for Discord.
-
-If the headphones, dedicated output or LiveChanger link temporarily disconnect, VST Connector retries automatically after 2 seconds, then 5 seconds, then every 30 seconds. You can stop retries with the power button in the app's row.
-
-### Manual · spare output
-
-Send the original audio to a spare device and mute that device in Windows. This silences every app on it. Keep the application itself unmuted.
-
-Manual mode requires WASAPI process loopback and a single active output. Switching can briefly interrupt playback. Select a new EXE path after an update that moves the app. This processes playback only; it does not create a microphone.
+**Output.** New rows use SFX and **Windows default**. Select the default output in the player too so it follows Windows. Connect SFX separately on each output you use. A player pinned to specific headphones will keep playing through them. Saved rows keep their mode, output and power setting.
 
 ### Cable-free SFX
 
-**Check compatibility first.** Windows normally enables Protected Audio DG. While it is enabled, VST Connector cannot connect its unsigned SFX component. **Connect SFX** leaves this system setting unchanged. If Windows blocks setup, keep its protection enabled and try [Automatic (SAR)](#automatic-sar).
+If you skipped setup, click the sliders beside the EXE. Choose **Cable-free SFX**, an output and a profile. Click **Connect SFX**, confirm and click **Apply**. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**.
 
-1. Run VST Connector as administrator. On **Cable-free**, use the sliders beside the EXE, choose **Cable-free SFX**, then select an output and a saved profile with active effects.
-2. Confirm the prompt when adding an app, or click **Connect SFX** in the row settings. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**. **Disconnect SFX** removes SFX for every rule on that output and turns system effects back off if VST Connector enabled them.
-3. Click **Apply**. If the row is off, use its power button. In the source app select that same physical output or its Windows default. For Discord, change any previous **VST Connector - Discord** selection to the headphones. All supported sounds from that EXE on this output share the profile, including notifications.
+The source app must play through the selected output. For example, switch Discord from **VST Connector - Discord** to your headphones if you previously used that route. Effects also apply to notifications from the same EXE. SFX requires a compatible output with a CompositeFX stream list and shared, non-RAW 48 kHz stereo audio. [What installing APO changes in Windows](#cable-free-apo)
 
-SFX uses no SAR endpoint. Keep VST Connector open or in the tray. The row power button bypasses processing for that app; it leaves the device component installed. Only shared, non-RAW 48 kHz stereo streams on compatible Windows outputs with an existing CompositeFX stream list are supported. System effects must be enabled. Identification uses Windows events and may take a moment or be unavailable on some systems. Unmatched streams and missed replies pass through unchanged.
-
-### Choosing a mode and understanding latency
-
-| Goal | Mode | Trade-off |
-|---|---|---|
-| Listen to an app with effects on headphones | Cable-free SFX | The app plays directly to a compatible output. Notifications from the same EXE also get processed. |
-| Isolate Discord voice or use an output without SFX | Automatic (SAR) | Requires the SAR driver and an app that can play to the dedicated output. |
-| Send audio to OBS or voice chat as a microphone | SAR virtual cable | Provides a recording input. Hearing it yourself requires monitoring, which adds latency. |
-
-**Playback on Sony headphones.** On one Windows 10 PC at 48 kHz stereo, we timed nine markers per mode from submission by the app to delivery of the WASAPI loopback packet containing the marker on the Sony output. SFX and SAR used the same VST2 and VST3 chain with zero plug-in latency. These times exclude latency inside the headphones.
-
-| Path | Median | Min–max |
-|---|---:|---:|
-| Direct, no VST | 30.00 ms | 29.96–30.05 ms |
-| Cable-free SFX with VST | 40.00 ms | 39.96–40.03 ms |
-| Automatic (SAR) with VST | 90.91 ms | 90.73–91.17 ms |
-
-On this PC, packets arrived about **51 ms earlier** with SFX than with Automatic (SAR). Compared with direct playback, the SFX packet arrived 10 ms later and the marker started 1 ms further into the packet. The signal itself shifted by **11 ms** (528 frames). Results may vary on other systems.
-
-**Time to the cable's recording input.** This test ended when the recording input delivered the packet. It excludes monitoring through the Sony output, so the numbers cannot be compared directly with the playback table. Each entry is the median of nine markers on Windows 10 at 48 kHz stereo. Discord and Browser are cable names.
-
-| Cable | No VST | VST, Auto (10 ms) | VST, 5 ms |
-|---|---:|---:|---:|
-| VAC Full | 24.41 ms | — | — |
-| SAR · Discord | 23.83 ms | 35.36 ms | 27.82 ms |
-| SAR · Browser | 24.56 ms | 34.56 ms | 24.01 ms |
-
-The cables performed similarly without effects. Switching from 10 to 5 ms saved about 5 ms after accounting for the marker's position within the packet. Sustained operation under load at 5 ms still needs testing.
-
-**Plug-in latency.** In a separate SFX test on EarPods, a VST2 and VST3 chain shifted the signal by **11 ms** relative to direct playback. Adding 5 ms of latency in the VST3 plug-in brought the shift to **16 ms**. The second, untreated stream stayed in sync with its baseline.
+The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output and turns system effects back off if VST Connector enabled them.
 
 ## Cable-free APO
 
-This tab processes microphones, headphones and other playback devices. Select your normal microphone
-in Discord or OBS: its sound comes through your chain without a virtual cable.
+**Cable-free microphone.** Set up effects on the **Cable-free** tab, then select your usual microphone in Discord or OBS. Every app receiving the microphone signal through APO hears your processed voice. You can create a separate chain for headphones or speakers.
 
-**Check first whether your computer qualifies.** By default Windows loads only audio components with a
-Microsoft signature, and VST Connector has none. Enabling a device therefore turns off system-wide Protected
-Audio DG protection (`DisableProtectedAudioDG=1`), as Equalizer APO does. This may affect playback of protected
-DRM audio. Uninstalling the APO from the last device restores the previous value. If the component does not load
-right away, restart Windows.
+**What changes in Windows.** Installing APO on a device automatically disables system-wide Protected Audio DG (`DisableProtectedAudioDG=1`) so Windows can load the component without a Microsoft signature. This may affect DRM-protected audio. Uninstalling APO from the last device restores the previous value. **Connect SFX** leaves this setting unchanged. SFX cannot connect while protection is enabled.
 
 1. Select a microphone or playback device. Add plugins with **+**, drag them into order or copy a profile.
 2. Click **Install APO** and approve the administrator prompt. Windows may briefly disconnect the device.
@@ -194,7 +65,12 @@ right away, restart Windows.
 3. Use the device and check for **Running** in the header. The latency estimate includes plugins and one Windows packet.
    Load shows the share of packet time spent processing, not total CPU usage.
 
-- Cable-free effects keep running after **Exit**. A separate instance of `VST Connector.exe` starts at
+![Microphone level, per-device power switch and a collapsed output group](docs/screenshots/0.6.0/direct-en.png)
+
+<details>
+<summary>Device settings, monitoring and troubleshooting</summary>
+
+- Device APO effects keep running after **Exit**. A separate instance of `VST Connector.exe` starts at
   Windows sign-in while any device is enabled. Reopen the app to control the same plugins.
 - **Mute** silences microphone routes on the cable and APO tabs. ASIO has its own mute. Playback continues. Cable-free microphones stay
   muted after **Exit**. Reopen the app to unmute them.
@@ -259,7 +135,37 @@ Import adds disabled routes and leaves the original file alone. Check the settin
 An occupied effects slot can prevent activation. To undo, disable the new routes and remove them.
 Chains are stored in `%APPDATA%\VST Connector\apo-drafts.json`, separate from profiles.
 
-![Microphone level, per-device power switch and a collapsed output group](docs/screenshots/0.6.0/direct-en.png)
+</details>
+
+## Choosing a mode and understanding latency
+
+| Goal | Mode | Trade-off |
+|---|---|---|
+| Listen to an app with effects on headphones | Cable-free SFX | The app plays directly to a compatible output. Notifications from the same EXE also get processed. |
+| Isolate Discord voice or use an output without SFX | Automatic (SAR) | Requires the SAR driver and an app that can play to the dedicated output. |
+| Send audio to OBS or voice chat as a microphone | SAR virtual cable | Provides a recording input. Hearing it yourself requires monitoring, which adds latency. |
+
+**Playback on Sony headphones.** On one Windows 10 PC at 48 kHz stereo, we timed nine markers per mode from submission by the app to delivery of the WASAPI loopback packet containing the marker on the Sony output. SFX and SAR used the same VST2 and VST3 chain with zero plug-in latency. These times exclude latency inside the headphones.
+
+| Path | Median | Min–max |
+|---|---:|---:|
+| Direct, no VST | 30.00 ms | 29.96–30.05 ms |
+| Cable-free SFX with VST | 40.00 ms | 39.96–40.03 ms |
+| Automatic (SAR) with VST | 90.91 ms | 90.73–91.17 ms |
+
+On this PC, packets arrived about **51 ms earlier** with SFX than with Automatic (SAR). Compared with direct playback, the SFX packet arrived 10 ms later and the marker started 1 ms further into the packet. The signal itself shifted by **11 ms** (528 frames). Results may vary on other systems.
+
+**Time to the cable's recording input.** This test ended when the recording input delivered the packet. It excludes monitoring through the Sony output, so the numbers cannot be compared directly with the playback table. Each entry is the median of nine markers on Windows 10 at 48 kHz stereo. Discord and Browser are cable names.
+
+| Cable | No VST | VST, Auto (10 ms) | VST, 5 ms |
+|---|---:|---:|---:|
+| VAC Full | 24.41 ms | — | — |
+| SAR · Discord | 23.83 ms | 35.36 ms | 27.82 ms |
+| SAR · Browser | 24.56 ms | 34.56 ms | 24.01 ms |
+
+The cables performed similarly without effects. Switching from 10 to 5 ms saved about 5 ms after accounting for the marker's position within the packet. Sustained operation under load at 5 ms still needs testing.
+
+**Plug-in latency.** In a separate SFX test on EarPods, a VST2 and VST3 chain shifted the signal by **11 ms** relative to direct playback. Adding 5 ms of latency in the VST3 plug-in brought the shift to **16 ms**. The second, untreated stream stayed in sync with its baseline.
 
 ## Voice speed
 
@@ -290,6 +196,105 @@ excluding the roughly 30 ms used to detect pauses when changing speed.
 
 The app remembers your last source, panel layout and each source's controls. The effect starts off
 in a new audio engine session. Reopening the window reconnects to an APO effect already running in the background.
+
+## Automatic (SAR)
+
+To process Discord voice separately, click the sliders in the app row and select **Automatic (SAR)**. This mode requires the SAR driver and creates a dedicated playback device in Windows. Select Default in the app and Windows mixer. VST Connector assigns the app to the dedicated output and sends processed audio to your headphones. With **Windows default**, audio follows device changes with a possible brief pause.
+
+Some apps need a restart. VST Connector clears its own mixer assignment on normal shutdown while the source app is running. If the app has already closed or a crash occurs, check the mixer the next time it starts.
+
+**Discord.** Automatic routing switches only the communications output. Sounds on the main output bypass VST. If voice chat bypasses VST, open Voice & Video in Discord and select **VST Connector - Discord** as the output. Effects apply to everything on that output, including streams or notifications if Discord sends them there too. Keep this output reserved for Discord.
+
+If the headphones or dedicated output disconnect, VST Connector retries after 2 seconds, then 5 seconds, then every 30 seconds. Stop retries with the power button in the app's row.
+
+### Manual · spare output
+
+Send the original audio to a spare device and mute that device in Windows. This silences every app on it. Keep the application itself unmuted.
+
+Manual mode requires WASAPI process loopback and a single active output. Switching can briefly interrupt playback. Select a new EXE path after an update that moves the app. This processes playback only; it does not create a microphone.
+
+## Via cable
+
+1. Open **Via cable**. Using an existing cable requires no administrator rights. If you need a cable, [create one](#virtual-cable).
+2. Set **Input** to your microphone and **Output** to the **playback** end of the cable.
+   Set both devices to the same sample rate in Windows, for example 48 kHz.
+3. Press **Scan**. Find an effect by name or maker and click **+** to add it.
+4. Press **Start** and speak. Check both meters. To hear yourself, select headphones under
+   **Monitoring** and press **Listen**. Using speakers can cause feedback.
+5. In Discord, open **Settings → Voice & Video** and choose the **recording** end of the cable
+   as your input. In OBS, select that same device as an audio input source.
+
+If you hear a doubled voice, check whether another host is sending the microphone to the same cable.
+If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
+the corresponding options in Discord.
+
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](docs/screenshots/0.6.0/main-en.png)
+
+## Virtual cable
+
+Open **Virtual cable → Add cable**, give the cable a name and choose a monitoring output. During initial setup, VST Connector offers to install the SAR driver and service if needed.
+
+Windows shows two devices with the same name. Send the app's audio to the playback device and choose the matching recording device in OBS or voice chat. [Set up cables, monitoring and effects](docs/CABLES-0.6.0.md#english)
+
+## Guitar through ASIO
+
+Use the **ASIO** tab to play through a virtual amp and hear it in your headphones without opening
+FL Studio or another DAW. Guitar has its own effect chain and profiles.
+
+Plug your guitar and headphones into the same interface. Turn off direct monitoring, select the
+interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz and 128 samples
+if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
+**Send to microphone** off. You won't need APO or a virtual cable.
+
+![ASIO driver, mono input, headphone pair, meters and effects](docs/screenshots/0.6.0/asio-en.png)
+
+### Share guitar and voice in Discord or OBS
+
+1. Enable your voice microphone under **Cable-free**. A separate USB microphone works too.
+2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
+3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
+
+![Sending guitar to Studio USB Microphone at −6 dB](docs/screenshots/0.6.0/asio-mix-en.png)
+
+The guitar goes through its VST chain to your headphones. The background APO engine receives
+a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
+This keeps your voice gate from cutting off guitar notes. The slider changes only that copy.
+
+**Every app using this microphone through APO receives the mix.** Mute ASIO to keep speaking
+without sharing the guitar. Muting the microphone silences both signals for those apps.
+See the [ASIO guide](docs/ASIO.md#guitar-through-asio) for levels, latency and diagnostics.
+
+## Working with effects
+
+- **Chain:** mix VST2 and VST3, drag rows to reorder them and open each plugin's editor with
+  **Edit**. Use the switch beside an effect or **Bypass all** to compare the sound.
+- **Unload.** Bypass a plugin and click **Unload** to free memory. Its settings and chain position
+  survive a restart. **Load** brings it back in bypass. Checking the box loads and enables it.
+- **Profiles:** to set up a separate chain for streaming, choose **Profiles… → Save as…** and name the copy. Your voice chat profile keeps its original settings.
+- **Folders:** standard VST locations are preselected when present. Add custom folders and check
+  the scan report for skipped files. Scanning runs plugin code in a separate process. Only scan
+  trusted folders.
+- **Audio:** choose a buffer size and watch the dropout counter. At 48 kHz, 480 samples represent
+  10 ms of audio. Devices and plugins add their own latency. The host compensates for clock drift
+  between devices.
+
+### Moving from Light Host
+
+Scan your plugin folders first. Open **Profiles → Import from Light Host** and select
+`%APPDATA%\Light Host\Light Host.settings`. Review the order, bypass switches, saved settings
+and matching versions. Confirm any substitutions before creating a new profile.
+The original file stays untouched. Importing does not start audio.
+
+<details>
+<summary>View the import preview, plugin folders and startup settings</summary>
+
+![Light Host import preview with plugin versions and saved settings](docs/screenshots/0.6.0/import-en.png)
+
+![Plugin folders and scan report](docs/screenshots/0.6.0/folders-en.png)
+
+![Startup options, audio channels, language and updates](docs/screenshots/0.6.0/settings-en.png)
+
+</details>
 
 ## Running in the background
 

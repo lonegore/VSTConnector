@@ -369,8 +369,10 @@ does not return within two seconds, the edit is refused and nothing changes.
 **Clocks.** Two devices at "48 kHz" differ slightly. `ClockBridge` keeps the fill level between them
 constant by resampling with a tiny, slowly changing ratio. With equal clocks it is bit-transparent.
 
-**States.** Plugin listeners only set an atomic flag. The state is read during a pause in speech, when
-muted or stopped, after closing an editor and before switching profiles or exiting.
+**Plugin state in Via cable.** Plugin listeners set an atomic flag. During playback, autosave reads
+changed parameters after about 0.7 seconds of quiet input. It can also read them while muted or
+stopped, when an editor closes, before switching profiles and on exit. The host can save changes
+to plugin order and bypass independently.
 
 **Switching profiles.** Plugins have to be created on the message thread, and some need seconds for it.
 A plugin that the next profile uses too is therefore taken over and only receives its new state.
@@ -387,9 +389,9 @@ second, then every two seconds; the user is told once and the notice goes away w
 
 The interface owns `ApplicationAudio` for its lifetime, including time in the tray. `applications.json` accepts up to 16 unique EXE paths across all rows. Each row has a primary path and optional `others`, one output endpoint, optional profile ID, enable flag, chain bypass and routing mode. New rows start enabled in SFX mode on the Windows default output. Loading an existing rule preserves its settings. The row power button controls the enable flag. Safe start pauses workers. Each enabled EXE gets a separate `--app-audio` child once its mode's requirements are met. SFX waits for a profile selection; automatic and manual routes allow pass-through. A local mapping carries stop, heartbeat, state, peaks and dropouts. The child monitors the parent handle.
 
-On loss of a device, SAR output or LiveChanger link, the automatic worker releases its route and retries after 2 seconds, then 5 seconds, then every 30 seconds. Each attempt rechecks the EXE, session and destination. A minute of connected operation resets the delay. Stop and safe start still take effect during the wait. Profile errors, conflicting explicit mixer assignments and worker crashes require manual intervention.
+If the destination, the SAR output or the connection to the source app becomes unavailable, the automatic worker releases its route and retries after 2 seconds, then 5 seconds, then every 30 seconds. Each attempt rechecks the EXE, session and destination. A minute of connected operation resets the delay. Stop and safe start still take effect during the wait. Profile errors, conflicting explicit mixer assignments and worker crashes require manual intervention.
 
-Automatic rules own a render-only SAR endpoint. The worker starts muted and enables playback only after observing the process on that endpoint. LiveChanger reads an endpoint ID and a heartbeat from a per-PID local mapping, checks the SAR identity and switches its player. Discord, PTB and Canary use only the per-app communications role and WASAPI loopback of their dedicated SAR endpoint. A concurrent ordinary session on speakers is allowed. Windows cannot separate individual sounds mixed on that endpoint. Other apps use checked per-app console, multimedia and available communications roles. Explicit mixer assignments are preserved. Cleanup can reset a matching assignment only while the same process is alive. Manual rules retain the separate muted source requirement.
+Automatic rules own a render-only SAR endpoint. The worker starts muted and enables playback only after observing the process on that endpoint. For a player that supports direct switching, the worker shares the endpoint ID and a heartbeat through a per-PID local mapping. The player verifies the SAR identity before switching. Discord, PTB and Canary use only the per-app communications role and WASAPI loopback of their dedicated SAR endpoint. A concurrent ordinary session on speakers is allowed. Windows cannot separate individual sounds mixed on that endpoint. Other apps use checked per-app console, multimedia and available communications roles. Explicit mixer assignments are preserved. Cleanup can reset a matching assignment only while the same process is alive. Manual rules retain the separate muted source requirement.
 
 Automatic workers can prepare before playback by locating a unique same-EXE process tree in the current Windows session. The child checks creation time, excludes its own ancestors and rechecks after activation and periodically while running. Detection is asynchronous: brief transitions and lost initial audio are possible. Outside the Discord exception, WASAPI captures the PID **and its descendants** via `ActivateAudioInterfaceAsync` at 48 kHz float stereo. `AudioEngine` uses the normal output clock bridge.
 
