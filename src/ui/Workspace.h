@@ -37,6 +37,7 @@ public:
     void setArrangement (const juce::String& text);
     juce::String arrangement() const { return toText (columns); }
     void restoreStandard();
+    void setPanelHeight (GroupPanel&, int);
 
     /** Puts the panel that is being dragged back. False if there is none. */
     bool cancelDrag();
@@ -82,13 +83,14 @@ private:
     void setScroll (int column, int offset);
     void scrollBarMoved (juce::ScrollBar* bar, double start) override;
 
-    const std::vector<Item> items;
+    std::vector<Item> items;
     const size_t columnLimit;
     const Columns standard;
     Columns columns;
     Geometry geometry;
     std::array<int, maxColumns> scroll {};
-    std::array<juce::ScrollBar, maxColumns> scrollBars { juce::ScrollBar (true), juce::ScrollBar (true), juce::ScrollBar (true) };
+    std::array<PanelScrollBar, maxColumns> scrollBars;
+    std::array<std::optional<WheelScroll>, maxColumns> wheels;
     std::vector<juce::Rectangle<float>> shown; // where each panel is now, on its way to its slot
     std::optional<Drag> drag;
 

@@ -20,6 +20,9 @@ public:
 
     const EndpointDirection direction;
     const DeviceChoice& device() const noexcept { return choice; }
+    const DeviceChoice& liveDevice() const noexcept { return followsCable() ? replacement : choice; }
+    bool followsCable() const noexcept { return replacement.isSet(); }
+    bool needsRebind() const noexcept { return alternate && ! followsCable(); }
     const juce::String& sourceProfile() const noexcept { return profileId; }
     bool isExpanded() const noexcept { return expanded; }
     const juce::String& group() const noexcept { return groupId; }
@@ -56,6 +59,8 @@ public:
     float outputPeak() noexcept;
     VoiceSpeed::Status voiceStatus() const noexcept { return isActive() ? host.voiceSpeed().status() : remote.voice; }
     juce::String metrics() const;
+    double workerCpu() const noexcept { return remote.cpu; }
+    ProcessorUsage hostUsage() const noexcept { return remote.usage; }
 
     /** Another chain comes first for the same device. */
     bool isDuplicate() const noexcept { return duplicate; }
@@ -83,12 +88,15 @@ private:
 
     DirectRoutes& owner;
     DeviceChoice choice, moveTarget;
+    DeviceChoice replacement;
+    bool alternate = false;
     juce::String profileId, groupId;
     bool expanded = true;
     bool effectsOn = true;
     bool duplicate = false;
     CaptureSetup::State setupState;
     CaptureHost host;
+    UsageSampler workerSampler;
     double sampleRate = 0;
     int maximumFrames = 0;
     EffectRack rack { host };
@@ -102,6 +110,10 @@ private:
         juce::uint32 peakTime = 0;
         bool receiving = false;
         VoiceSpeed::Status voice;
+        bool fromCable = false;
+        double cpu = -1;
+        ProcessorUsage usage;
+        int bufferedFrames (int maximum) const noexcept { return fromCable ? 2 * maximum : maximum; }
     };
     Statistics statistics() const;
     Statistics remote;
@@ -128,6 +140,7 @@ public:
     juce::String loadingEffect() const;
     void setEffectsStopped (bool stopped);
     bool stopBackground();
+    bool stopForExit (bool stopCables);
     bool uses (const juce::String& id) const;
     const Endpoint* monitorInput (const juce::String& preferredId) const;
 
@@ -179,6 +192,7 @@ public:
     /** Also microphones without a chain or of another user. For the time before the program is deleted. */
     void disableAll();
     juce::StringArray namesEnabled() const;
+    juce::String apoBuild() const { return setup.installedBuild(); }
 
     /** Asks the plugins for their settings and writes the file. A running chain pauses for that. False if that failed. */
     bool save();
@@ -226,7 +240,7 @@ private:
     bool metersVisible = false;
     bool meterStarted = false;
     DirectDrafts::Status fileStatus = DirectDrafts::Status::missing;
-    bool dirty = false, paused = true, effectsStopped = false;
+    bool dirty = false, paused = true, effectsStopped = false, cablesOnly = false;
     juce::String lastSaveError;
     int loadingTicket = 0;
     size_t nextRoute = 0;

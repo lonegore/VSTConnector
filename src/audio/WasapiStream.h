@@ -49,7 +49,8 @@ public:
     static std::unique_ptr<Client> openMeter (const juce::String& endpointId);
 
     /** Prepares the device without starting it, so the caller can size its buffers. */
-    juce::Result open (const juce::String& endpointId, int periodFrames);
+    juce::Result open (const juce::String& endpointId, int periodFrames, bool loopback = false);
+    juce::Result openProcess (unsigned pid);
     juce::Result start();
 
     /** Stops the thread and releases the device. */

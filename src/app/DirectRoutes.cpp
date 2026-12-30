@@ -2,6 +2,7 @@
 
 #include "app/BackgroundAudio.h"
 #include "app/Strings.h"
+#include "audio/CableService.h"
 #include "audio/Wasapi.h"
 
 namespace
@@ -325,7 +326,7 @@ AppController::Status DirectRoute::status() const
         const auto frames = isActive() ? host.packetFrames() : remote.frames;
         return frames > 0 ? Status::running : Status::ready;
     }
-    if (owner.controller.endpoints().find (choice.id, direction) == nullptr)
+    if (owner.controller.endpoints().find (liveDevice().id, direction) == nullptr)
         return Status::waiting;
     if (setupState.outdated || setupState.obstacle != CaptureSetup::Obstacle::none)
         return Status::error; // Windows may not load the effect, or an old one that does not understand us
@@ -442,11 +443,17 @@ void DirectRoutes::updateMeterInput (const DirectRoute* selected)
 
 DirectRoute::Statistics DirectRoute::statistics() const
 {
-    if (effectsStopped())
-        return { link(), isActive() ? host.packetFrames() : remote.frames, lostPackets() };
-    if (owner.background && ! owner.background->isEngine())
+    if (! effectsStopped() && owner.background && ! owner.background->isEngine())
         return remote;
-    return { host.link(), host.packetFrames(), host.lostPackets(), rack.latencySamples(), rack.activeCount(), host.loadPercent() };
+    Statistics stats { link(), isActive() ? host.packetFrames() : remote.frames, lostPackets() };
+    stats.fromCable = isActive() ? host.usingCable() : remote.fromCable;
+    if (! effectsStopped())
+    {
+        stats.latency = rack.latencySamples();
+        stats.active = rack.activeCount();
+        stats.load = host.loadPercent();
+    }
+    return stats;
 }
 
 juce::String DirectRoute::metrics() const
@@ -455,9 +462,10 @@ juce::String DirectRoute::metrics() const
     if (stats.link != CaptureHost::Link::connected || sampleRate <= 0 || ! stats.frames)
         return {};
     const auto plugins = stats.latency * 1000.0 / sampleRate;
-    return tr (Text::directMetrics, { juce::String (sampleRate, 0), juce::String (stats.frames),
-                                     juce::String (plugins, 1), juce::String (plugins + maximumFrames * 1000.0 / sampleRate, 1),
-                                     juce::String (stats.load, 1), juce::String (stats.lost) });
+    const auto delay = stats.bufferedFrames (maximumFrames) * 1000.0 / sampleRate;
+    return tr (stats.fromCable ? Text::cableMetrics : Text::directMetrics,
+               { juce::String (sampleRate, 0), juce::String (stats.frames), juce::String (plugins, 1),
+                 juce::String (plugins + delay, 1), juce::String (stats.load, 1), juce::String (stats.lost) });
 }
 
 DirectRoutes::Summary DirectRoutes::summary() const
@@ -491,7 +499,7 @@ DirectRoutes::Summary DirectRoutes::summary() const
         result.highestRate = std::max (result.highestRate, rate);
         result.longestPacketMs = std::max (result.longestPacketMs, frames * msPerFrame);
         result.maxPluginMs = std::max (result.maxPluginMs, pluginMs);
-        result.maxTotalMs = std::max (result.maxTotalMs, pluginMs + route->maximumFrames * msPerFrame);
+        result.maxTotalMs = std::max (result.maxTotalMs, pluginMs + stats.bufferedFrames (route->maximumFrames) * msPerFrame);
         result.maxLoadPercent = std::max (result.maxLoadPercent, stats.load);
     }
     return result;
@@ -530,7 +538,7 @@ const Endpoint* DirectRoutes::monitorInput (const juce::String& preferredId) con
 bool DirectRoutes::uses (const juce::String& id) const
 {
     return id.isNotEmpty() && std::any_of (routes.begin(), routes.end(), [&] (const auto& route)
-        { return route->isEnabled() && route->device().id.equalsIgnoreCase (id); });
+        { return route->isEnabled() && route->liveDevice().id.equalsIgnoreCase (id); });
 }
 
 bool DirectRoutes::hasEnabled() const
@@ -546,6 +554,23 @@ bool DirectRoutes::hasDevices() const
 bool DirectRoutes::stopBackground()
 {
     return ! background || background->flush (true, true);
+}
+
+bool DirectRoutes::stopForExit (bool stopCables)
+{
+    const bool service = ! controller.simulatesCables() && cableService::installed();
+    // Without a service, the background process itself owns the active SAR pairs.
+    if (! stopCables && controller.needsCables() && ! service)
+        return ! background || background->flush (true, false, true);
+    if (! stopBackground())
+        return false;
+    if (stopCables && service && ! cableService::pauseCables (true))
+    {
+        controller.report (AppController::Page::virtualCable, tr (Text::cablePauseFailed));
+        refresh();
+        return false;
+    }
+    return true;
 }
 
 AppController::Status DirectRoutes::status() const
@@ -748,6 +773,34 @@ void DirectRoutes::refresh()
         const auto valid = id.isNotEmpty() && route->direction == directionOf (id);
         route->setupState = valid ? setup.state (id) : CaptureSetup::State();
         route->duplicate = valid && ! served.addIfNotAlreadyThere (id, true);
+        // Keep APO ownership and the saved chain on the original ID. Only the cable insert follows SAR.
+        const auto previous = route->replacement.id;
+        route->replacement = {};
+        route->alternate = false;
+        const auto& catalog = controller.endpoints();
+        if (route->isEnabled() && route->direction == EndpointDirection::render && ! catalog.find (id, route->direction)
+            && ! controller.simulatesCables())
+        {
+            const auto identity = EndpointCatalog::savedOutputIdentity (id);
+            if (const auto* target = catalog.replacementOutput (id, identity))
+            {
+                route->alternate = true;
+                const auto allowed = std::ranges::any_of (controller.virtualCables(), [&] (const auto& c)
+                {
+                    return c.enabled && identity.equalsIgnoreCase ("VstcOut" + c.id) && c.range.selected().count <= 2;
+                });
+                if (allowed && route->setupState.installed && ! route->setupState.outdated
+                    && ! setup.state (target->id).enabled && ! std::ranges::any_of (routes, [&] (const auto& other)
+                    {
+                        return other->choice.id.equalsIgnoreCase (target->id)
+                            || (other != route && other->direction == route->direction
+                                && EndpointCatalog::savedOutputIdentity (other->choice.id).equalsIgnoreCase (identity));
+                    }))
+                    route->replacement = { target->id, target->name };
+            }
+        }
+        if (previous != route->replacement.id && route->followsCable())
+            controller.log.write ("SAR: " + id + " -> " + route->replacement.id + " (cable insert)");
 
         if (remote)
         {
@@ -765,7 +818,7 @@ void DirectRoutes::refresh()
                 continue;
             }
         }
-        if (route->isEnabled() && (! paused || (route->direction == EndpointDirection::capture && controller.appSettings().muted)))
+        if (! cablesOnly && route->isEnabled() && (! paused || (route->direction == EndpointDirection::capture && controller.appSettings().muted)))
         {
             route->host.setEffectsStopped (route->effectsStopped());
             if (! route->isActive())

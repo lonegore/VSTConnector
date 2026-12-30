@@ -27,7 +27,7 @@ VoicePanel::VoicePanel (AppController& controller)
     sensitivity.setDoubleClickReturnValue (true, 0);
     for (auto* slider : { &speed, &limit, &sensitivity })
     {
-        slider->onValueChange = [this]
+        slider->onValueChange = [this, slider]
         {
             auto value = app.appSettings().voice (sourceId);
             value.percent = juce::roundToInt (speed.getValue());
@@ -35,6 +35,8 @@ VoicePanel::VoicePanel (AppController& controller)
             value.sensitivityDb = juce::roundToInt (sensitivity.getValue());
             app.setVoice (sourceId, value);
             updateControls();
+            if (slider == &speed && onSpeedChanged)
+                onSpeedChanged();
         };
     }
     source.onChange = [this]
@@ -151,7 +153,6 @@ void VoicePanel::updateControls()
     const auto reserve = tr (Text::voiceSeconds, { formatNumber (10.0 - 1000.0 / value.percent, 2) });
     hint.setText (value.percent > 100 ? tr (Text::voiceFastHint, { reserve })
                                       : tr (value.percent < 100 ? Text::voiceSlowHint : Text::voiceNormalHint), juce::dontSendNotification);
-    speed.setTooltip (hint.getText());
     enable.setButtonText (tr (usesApo() ? (value.enabled ? Text::voiceOff : Text::voiceOn)
                                          : (value.enabled ? Text::stop : Text::start)));
     enable.setToggleState (value.enabled, juce::dontSendNotification);
@@ -165,6 +166,20 @@ void VoicePanel::updateMeter (double seconds)
     auto* route = selected();
     meter.setPeak (route ? route->outputPeak() : app.takeVoicePeak(), seconds);
     updateStatus();
+}
+
+AppController::Status VoicePanel::effectStatus() const
+{
+    using Status = AppController::Status;
+    const auto* route = selected();
+    const auto draining = route ? route->voiceStatus().draining : app.voiceCable().voiceSpeed().status().draining;
+    if (! app.appSettings().voice (sourceId).enabled && ! draining)
+        return Status::stopped;
+    if (usesApo() ? ! route || route->effectsStopped() : ! app.voiceCable().isRunning())
+        return Status::stopped;
+    if (route && route->link() != CaptureHost::Link::connected)
+        return Status::waiting;
+    return app.appSettings().muted ? Status::muted : Status::running;
 }
 
 void VoicePanel::updateStatus()

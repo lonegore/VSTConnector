@@ -89,6 +89,10 @@ public:
         returns it, the rejected data is not overwritten. */
     juce::MemoryBlock factoryState;
 
+    // The state returned by a freshly loaded plug-in can differ from the saved chunk.
+    juce::MemoryBlock editorBaseline;
+    bool refreshAfterClose = false;
+
     /** Belongs to the plugin and is destroyed before it. */
     std::unique_ptr<juce::Component> editorWindow;
 

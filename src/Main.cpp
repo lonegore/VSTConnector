@@ -1,5 +1,8 @@
 #include "app/AppController.h"
 #include "app/BackgroundAudio.h"
+#include "audio/CableService.h"
+#include "audio/ApplicationAudio.h"
+#include "audio/StreamAudio.h"
 #include "app/CaptureSetup.h"
 #include "apo/CaptureSession.h"
 #include "app/Strings.h"
@@ -101,7 +104,7 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
 
         if (! controller->appSettings().trayHintShown)
         {
-            trayIcon->showMessage (tr (Text::trayHintTitle), tr (Text::trayHint));
+            trayIcon->showMessage (tr (Text::trayHintTitle), tr (controller->needsCables() ? Text::trayCableHint : Text::trayHint));
             controller->setTrayHintShown();
         }
     }
@@ -118,6 +121,10 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
             if (! window->isShown())
                 trayIcon->showMessage ("VST Connector", notice->text);
         }
+        const bool blocked = controller->hasDefaultCable();
+        if (blocked && ! defaultCableWarning && ! window->isShown())
+            trayIcon->showMessage ("VST Connector", tr (Text::cableDefaultsWarning));
+        defaultCableWarning = blocked;
     }
 
     void systemRequestedQuit() override { quit(); }
@@ -132,7 +139,17 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
 
         trayIcon.reset();
         window.reset();
+        auto restore = controller ? std::move (controller->restoreOnExit) : nullptr;
         controller.reset();
+        if (restore && testFolder() == juce::File() && ! isEngine())
+        {
+            if (! restore->restore (AppPaths::forCurrentUser()))
+                MessageBoxW (nullptr, L"Не удалось восстановить копию. Проверь папку restore-backups.\n"
+                                      L"Restore failed. Check the restore-backups folder.", L"VST Connector", MB_OK | MB_ICONERROR);
+            if (! juce::File::getSpecialLocation (juce::File::currentExecutableFile).startAsProcess (
+                    "--wait-for-update=" + juce::String (GetCurrentProcessId())))
+                MessageBoxW (nullptr, L"Запусти VST Connector вручную.\nStart VST Connector manually.", L"VST Connector", MB_OK);
+        }
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
@@ -141,6 +158,7 @@ class Application final : public juce::JUCEApplication, private juce::ChangeList
     std::unique_ptr<MainWindow> window;
     std::unique_ptr<TrayIcon> trayIcon;
     int lastNotice = 0;
+    bool defaultCableWarning = false;
 };
 
 JUCE_CREATE_APPLICATION_DEFINE (Application)
@@ -149,6 +167,12 @@ JUCE_MAIN_FUNCTION
 {
     // Scanning must not depend on the application object or its single-instance check.
     const auto arguments = juce::JUCEApplicationBase::getCommandLineParameterArray();
+    if (arguments[0] == cableService::processor)
+        return cableService::runProfile (arguments);
+    if (arguments[0] == cableService::command && arguments.size() == 2)
+        return cableService::dispatch (arguments[1]);
+    if (arguments[0] == cableService::agent && arguments.size() == 2 && cableService::installed())
+        return cableService::monitor (static_cast<DWORD> (arguments[1].getLargeIntValue()));
     if (arguments[0] == scanprocess::commandLineSwitch)
         return scanprocess::runChild (arguments);
 
@@ -156,15 +180,31 @@ JUCE_MAIN_FUNCTION
     if (arguments.joinIntoString (" ").contains (testFolderSwitch) && testFolder() == juce::File())
         return 1;
 
+    if (arguments[0] == streamAudio::command)
+        return streamAudio::host (arguments);
+    if (arguments[0] == ApplicationAudio::command)
+        return ApplicationAudio::run (arguments, testFolder() == juce::File() ? AppPaths::forCurrentUser()
+                                      : AppPaths { testFolder().getChildFile ("data") });
     if (arguments[0] == CaptureSetup::commandLineSwitch)
         return CaptureSetup::runSetup (arguments);
 
     updates::waitForPreviousInstance (arguments);
+    if (arguments[0].startsWith ("--wait-for-update=") && ! isEngine() && testFolder() == juce::File()
+        && cableService::installed() && cableService::build() != cableService::applicationBuild()
+        && ! cableService::maintain (false))
+        MessageBoxW (nullptr, L"VST Connector: не удалось обновить службу кабелей. Открой «Инструменты → Служба».\n"
+                              L"Cable service update failed. Open Tools → Service to repair it.",
+                     L"VST Connector", MB_OK | MB_ICONWARNING);
     // An unattended start must not retry the plugin that crashed the engine.
     if (isEngine())
     {
         const auto folder = testFolder();
         const auto paths = folder == juce::File() ? AppPaths::forCurrentUser() : AppPaths { folder.getChildFile ("data") };
+        if (folder == juce::File() && cableService::installed())
+        {
+            cableService::pauseCables (false);
+            cableService::ensureAgent();
+        }
         if (SessionGuard (paths.engineSession()).previousInterruption())
             return 0;
     }

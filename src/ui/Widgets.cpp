@@ -6,7 +6,7 @@
 
 #include <cmath>
 
-void RowMotion::paint (juce::Graphics& g, juce::Rectangle<int> bounds, bool selected)
+void RowMotion::paint (juce::Graphics& g, juce::Rectangle<int> bounds, bool selected, bool draggable)
 {
     const auto header = bounds.withHeight (height);
     g.fillAll (theme::panel);
@@ -17,7 +17,8 @@ void RowMotion::paint (juce::Graphics& g, juce::Rectangle<int> bounds, bool sele
         g.setColour (theme::accent);
         g.fillRect (header.withWidth (2));
     }
-    theme::drawIcon (g, theme::Icon::dragHandle, { 3.0f, height * 0.5f - 8.0f, 16.0f, 16.0f }, theme::secondaryText);
+    if (draggable)
+        theme::drawIcon (g, theme::Icon::dragHandle, { 3.0f, height * 0.5f - 8.0f, 16.0f, 16.0f }, theme::secondaryText);
     g.setColour (theme::separator);
     g.fillRect (bounds.removeFromBottom (1));
 }
@@ -90,7 +91,14 @@ void RowMotion::handleAsyncUpdate()
 
 TrackSlider::TrackSlider() : Slider (LinearHorizontal, NoTextBox)
 {
-    setScrollWheelEnabled (false);
+}
+
+void TrackSlider::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
+{
+    if (! isEnabled() || wheel.deltaY == 0)
+        return Component::mouseWheelMove (event, wheel);
+    if (! wheel.isInertial && ! event.mods.isAnyMouseButtonDown())
+        setValue (getValue() + (wheel.deltaY > 0 ? getInterval() : -getInterval()), juce::sendNotificationSync);
 }
 
 void TrackSlider::valueChanged()
@@ -136,12 +144,11 @@ void TrackSlider::paint (juce::Graphics& g)
 
 bool WheelScroll::move (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    const auto& bar = viewport.getVerticalScrollBar();
     if (! bar.isVisible() || juce::approximatelyEqual (wheel.deltaY, 0.0f)
         || event.mods.isAltDown() || event.mods.isCommandDown() || event.mods.isCtrlDown())
         return false;
 
-    const auto current = viewport.getViewPositionY();
+    const auto current = juce::roundToInt (bar.getCurrentRangeStart());
     if (! motion.active() || current != juce::roundToInt (position))
         position = target = current;
 
@@ -159,10 +166,11 @@ bool WheelScroll::move (const juce::MouseEvent& event, const juce::MouseWheelDet
 
 bool WheelScroll::advance (double share)
 {
-    if (viewport.getViewPositionY() != juce::roundToInt (position) || ! viewport.getVerticalScrollBar().isVisible())
+    if (! bar.isVisible() || juce::roundToInt (bar.getCurrentRangeStart()) != juce::roundToInt (position))
         return false;
     const auto moving = RowMotion::approach (position, target, share);
-    viewport.setViewPosition (viewport.getViewPositionX(), juce::roundToInt (position));
+    if (juce::roundToInt (position) != juce::roundToInt (bar.getCurrentRangeStart()))
+        setPosition (juce::roundToInt (position));
     return moving;
 }
 
@@ -307,12 +315,18 @@ void LevelMeter::reset()
     holdSeconds = 0;
     shownSegments = 0;
     peakSegment = 0;
-    hasClipped = false;
+    clipSeconds = 0.0;
     updateText();
     repaint();
 }
 
-void LevelMeter::setPeak (float peak, double seconds)
+void LevelMeter::visibilityChanged()
+{
+    if (! isShowing())
+        clipSeconds = 0.0;
+}
+
+void LevelMeter::setPeak (float peak, double seconds, bool clippedBeforePacking)
 {
     constexpr auto peakHoldSeconds = 0.4;
     const auto compact = layout == Layout::deviceHeader;
@@ -334,11 +348,13 @@ void LevelMeter::setPeak (float peak, double seconds)
     shownDb = current > shownDb ? shownDb + (current - shownDb) * static_cast<float> (1.0 - std::exp (-seconds / riseSeconds))
                                 : juce::jmax (current, shownDb - fallDbPerSecond * static_cast<float> (seconds));
     // Device readouts follow the bar. The peak marker and clip warning still use the raw peak.
-    textPeak = compact ? shownDb : juce::jmax (textPeak, current);
-    secondsSinceText += seconds;
-
-    if (secondsSinceText >= (compact ? 0.14 : 0.11))
-        updateText();
+    if (layout != Layout::barOnly)
+    {
+        textPeak = compact ? shownDb : juce::jmax (textPeak, current);
+        secondsSinceText += seconds;
+        if (secondsSinceText >= (compact ? 0.14 : 0.11))
+            updateText();
+    }
 
     const auto segments = litSegments (shownDb);
     const auto marker = juce::roundToInt (litSegments (peakDb));
@@ -349,15 +365,17 @@ void LevelMeter::setPeak (float peak, double seconds)
         repaint();
     }
 
-    if (peak >= 1.0f && ! hasClipped)
-    {
-        hasClipped = true;
+    // A full-scale sample is valid. PCM packing can also hide a genuine overshoot.
+    const auto wasClipped = clipSeconds > 0;
+    clipSeconds = peak > 1.0f || clippedBeforePacking ? 2.0 : juce::jmax (0.0, clipSeconds - seconds);
+    if (wasClipped != (clipSeconds > 0))
         repaint();
-    }
 }
 
 void LevelMeter::updateText()
 {
+    if (layout == Layout::barOnly)
+        return;
     const auto minus = juce::String::charToString (0x2212);
     const auto text = (textPeak <= silence ? minus + juce::String::charToString (0x221e) : juce::String (textPeak, 1).replace ("-", minus))
                     + (layout == Layout::deviceHeader ? " dB" : " dBFS");
@@ -380,13 +398,13 @@ void LevelMeter::resized()
 
 void LevelMeter::mouseDown (const juce::MouseEvent&)
 {
-    hasClipped = false;
+    clipSeconds = 0.0;
     repaint();
 }
 
 juce::String LevelMeter::getTooltip()
 {
-    if (hasClipped)
+    if (clipSeconds > 0)
         return tr (Text::clipping);
     const auto hint = juce::SettableTooltipClient::getTooltip();
     if (layout == Layout::deviceHeader)
@@ -397,8 +415,8 @@ juce::String LevelMeter::getTooltip()
 juce::Rectangle<int> LevelMeter::barArea() const
 {
     if (layout == Layout::deviceHeader)
-        return getLocalBounds().withTrimmedLeft (deviceLabelWidth).removeFromBottom (deviceBarHeight);
-    constexpr auto valueWidth = 88;
+        return getLocalBounds().withTrimmedLeft (labelWidth).removeFromBottom (deviceBarHeight);
+    const auto valueWidth = layout == Layout::barOnly ? 0 : 88;
     const auto area = getLocalBounds().withTrimmedRight (valueWidth);
     return area.withSizeKeepingCentre (area.getWidth(), 10);
 }
@@ -414,6 +432,7 @@ float LevelMeter::litSegments (float db) const
 
 void LevelMeter::paint (juce::Graphics& g)
 {
+    const bool hasClipped = clipSeconds > 0;
     const auto bars = barArea();
     const auto count = bars.getWidth() / segmentPitch;
     constexpr auto gap = segmentPitch - segmentWidth;
@@ -432,11 +451,20 @@ void LevelMeter::paint (juce::Graphics& g)
         g.fillRect (bars.getX() + x, bars.getY(), end - x, bars.getHeight());
     }
 
+    if (layout == Layout::barOnly)
+    {
+        if (hasClipped)
+        {
+            g.setColour (theme::danger);
+            g.fillRect (bars.withTrimmedLeft (juce::jmax (0, bars.getWidth() - segmentWidth)));
+        }
+        return;
+    }
     g.setColour (hasClipped ? theme::danger : theme::secondaryText);
     if (layout == Layout::deviceHeader)
     {
         g.setFont (theme::font (11.0f, hasClipped));
-        g.drawText (shownText, getLocalBounds().withWidth (deviceLabelWidth).withTrimmedBottom (deviceBarSpace), juce::Justification::centred, false);
+        g.drawText (shownText, getLocalBounds().withWidth (labelWidth).withTrimmedBottom (deviceBarSpace), juce::Justification::centred, false);
         return;
     }
     g.setFont (theme::font (13.0f, hasClipped));

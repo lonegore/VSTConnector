@@ -1,4 +1,5 @@
 #include "ui/DropDown.h"
+#include "ui/Sheet.h"
 #include "app/AppController.h"
 #include "app/Strings.h"
 
@@ -30,24 +31,34 @@ juce::Component& layerFor (juce::Component& component)
 
 } // namespace
 
-class DropDown::List final : public juce::Component, private juce::ListBoxModel
+class DropDown::List final : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
 public:
     explicit List (DropDown& field) : owner (field)
     {
-        for (int index = 0; index < field.getNumItems(); ++index)
+        if (field.extraActions) append (field.extraActions());
+        else for (int index = 0; index < field.getNumItems(); ++index)
         {
             const auto id = field.getItemId (index);
-            items.push_back ({ id, field.getItemText (index), field.isItemEnabled (id) });
+            items.push_back ({ id, field.getItemText (index), field.isItemEnabled (id), {} });
         }
-
         if (items.empty())
-            items.push_back ({ 0, field.getTextWhenNoChoicesAvailable(), false });
+            items.push_back ({ 0, field.getTextWhenNoChoicesAvailable(), false, {} });
+        initialise (field.getTitle());
+    }
 
+    explicit List (ActionButton& button) : owner (button)
+    {
+        append (button.actions());
+        initialise (button.getButtonText());
+    }
+
+    void initialise (const juce::String& title)
+    {
         setOpaque (true);
         rows.setModel (this);
         rows.setRowHeight (rowHeight);
-        rows.setTitle (field.getTitle());
+        rows.setTitle (title);
         rows.addMouseListener (this, true);
         addAndMakeVisible (rows);
     }
@@ -61,7 +72,8 @@ public:
         rows.setSize (finalBounds.getWidth() - 2 * borderWidth, finalBounds.getHeight() - 2 * borderWidth);
         rows.updateContent();
 
-        if (const auto selected = owner.getSelectedItemIndex(); selected >= 0)
+        const auto* field = dynamic_cast<DropDown*> (&owner);
+        if (const auto selected = field ? field->getSelectedItemIndex() : -1; selected >= 0)
         {
             rows.selectRow (selected, true);
             rows.getViewport()->setViewPosition (0, selected * rowHeight - (rows.getHeight() - rowHeight) / 2);
@@ -95,7 +107,7 @@ public:
         if (key != juce::KeyPress::escapeKey && key != juce::KeyPress::tabKey)
             return false;
 
-        finish (-1);
+        finish (-1, true);
         return true;
     }
 
@@ -121,7 +133,39 @@ private:
         int id = 0;
         juce::String text;
         bool isEnabled = true;
+        std::function<void()> invoke;
+        std::function<bool()> hasSignal;
+        std::function<bool()> checked;
+        juce::String status;
+        int hold = 0;
     };
+
+    void append (std::vector<Action> actions)
+    {
+        bool metered = false;
+        for (auto& action : actions)
+        {
+            metered |= static_cast<bool> (action.hasSignal);
+            items.push_back ({ 0, action.label, static_cast<bool> (action.invoke), std::move (action.invoke),
+                               std::move (action.hasSignal), std::move (action.checked), action.status });
+        }
+        if (metered)
+        {
+            timerCallback();
+            startTimer (80);
+        }
+    }
+
+    void timerCallback() override
+    {
+        for (auto& item : items)
+            if (item.hasSignal)
+            {
+                const bool before = item.hold > 0;
+                item.hold = item.hasSignal() ? 6 : juce::jmax (0, item.hold - 1);
+                if (before != (item.hold > 0)) rows.repaint();
+            }
+    }
 
     void place (juce::Rectangle<int> field, juce::Rectangle<int> area)
     {
@@ -131,6 +175,7 @@ private:
         {
             auto itemWidth = 0, itemHeight = 0;
             getLookAndFeel().getIdealPopupMenuItemSize (item.text, false, rowHeight, itemWidth, itemHeight);
+            if (item.status.isNotEmpty() || item.hasSignal) itemWidth += 190;
             width = juce::jmax (width, itemWidth);
         }
 
@@ -165,27 +210,45 @@ private:
     }
 
     /** The row may be in the middle of a mouse callback, so the list is destroyed later. */
-    void finish (int row)
+    void finish (int row, bool fromKeyboard = false)
     {
         if (isFinished)
             return;
 
         isFinished = true;
         const auto item = juce::isPositiveAndBelow (row, items.size()) ? items[static_cast<size_t> (row)] : Item();
-        juce::MessageManager::callAsync ([field = juce::Component::SafePointer<DropDown> (&owner), item]
+        juce::MessageManager::callAsync ([anchor = juce::Component::SafePointer<juce::Component> (&owner), item, fromKeyboard]
         {
-            if (field != nullptr)
-                field->listFinished (item.id, item.text);
+            if (auto* field = dynamic_cast<DropDown*> (anchor.getComponent()))
+                field->listFinished (item.id, item.text, fromKeyboard);
+            else if (auto* button = dynamic_cast<ActionButton*> (anchor.getComponent()))
+            {
+                if (button->list && button->list->isShowing() && theme::animationsAreEnabled())
+                    juce::Desktop::getInstance().getAnimator().fadeOut (button->list.get(), fadeOutMs);
+                button->list.reset();
+                if (fromKeyboard) button->grabKeyboardFocus();
+            }
+            if (anchor && item.invoke)
+                item.invoke();
         });
     }
 
-    void choose (int row)
+    void choose (int row, bool fromKeyboard)
     {
-        if (juce::isPositiveAndBelow (row, items.size()) && items[static_cast<size_t> (row)].isEnabled)
-            finish (row);
+        if (! juce::isPositiveAndBelow (row, items.size())) return;
+        const auto& item = items[static_cast<size_t> (row)];
+        if (! item.isEnabled) return;
+        if (! item.checked) return finish (row, fromKeyboard);
+        item.invoke();
+        rows.repaint();
     }
 
     int getNumRows() override { return static_cast<int> (items.size()); }
+
+    juce::Component* refreshComponentForRow (int, bool, juce::Component* existing) override
+    {
+        return existing ? existing : new WheelRow (scroll);
+    }
 
     void paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool isSelected) override
     {
@@ -193,21 +256,38 @@ private:
             return;
 
         const auto& item = items[static_cast<size_t> (row)];
-        getLookAndFeel().drawPopupMenuItem (g, { width, height }, false, item.isEnabled, isSelected, item.id != 0 && item.id == owner.getSelectedId(),
-                                            false, item.text, {}, nullptr, nullptr);
+        const auto* field = dynamic_cast<DropDown*> (&owner);
+        const auto marked = item.id != 0 && field && item.id == field->getSelectedId();
+        const auto status = item.hold ? tr (Text::appPlaying) : item.status;
+        const auto text = status.isNotEmpty() ? theme::shortenedInMiddle (item.text, theme::font(), juce::jmax (0, width - 205)) : item.text;
+        getLookAndFeel().drawPopupMenuItem (g, { width, height }, false, item.isEnabled, isSelected, marked,
+                                            false, text, status, nullptr, nullptr);
+        if (item.checked)
+            theme::drawToggleSquare (g, { 9, 0, 20, height }, item.checked());
+        else if (item.hold)
+        {
+            g.setColour (theme::accent);
+            for (int i = 0; i < 3; ++i)
+                g.fillRect (10 + 4 * i, height / 2 - 2 - 2 * i, 2, 4 + 4 * i);
+        }
     }
 
     juce::String getNameForRow (int row) override
     {
-        return juce::isPositiveAndBelow (row, items.size()) ? items[static_cast<size_t> (row)].text : juce::String();
+        if (! juce::isPositiveAndBelow (row, items.size())) return {};
+        const auto& item = items[static_cast<size_t> (row)];
+        const auto status = item.hold ? tr (Text::appPlaying) : item.status;
+        return (item.checked && item.checked() ? juce::String::fromUTF8 ("✓ ") : juce::String())
+            + item.text + (status.isEmpty() ? juce::String() : juce::String::fromUTF8 (" · ") + status);
     }
 
-    void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row); }
-    void returnKeyPressed (int row) override { choose (row); }
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override { choose (row, false); }
+    void returnKeyPressed (int row) override { choose (row, true); }
 
-    DropDown& owner;
+    juce::Component& owner;
     std::vector<Item> items;
     juce::ListBox rows;
+    WheelScroll scroll { *rows.getViewport() };
     juce::Rectangle<int> finalBounds;
     bool opensUpwards = false;
     bool isFinished = false;
@@ -219,6 +299,18 @@ private:
 DropDown::DropDown() = default;
 DropDown::~DropDown() = default;
 
+DropDown::ActionButton::ActionButton (theme::Icon symbol) : PushButton (symbol)
+{
+    onClick = [this]
+    {
+        if (! actions || list) return;
+        list = std::make_unique<List> (*this);
+        list->open (layerFor (*this));
+    };
+}
+
+DropDown::ActionButton::~ActionButton() = default;
+
 void DropDown::showPopup()
 {
     if (! isEnabled() || list != nullptr)
@@ -228,7 +320,7 @@ void DropDown::showPopup()
     list->open (layerFor (*this));
 }
 
-void DropDown::listFinished (int itemId, const juce::String& itemText)
+void DropDown::listFinished (int itemId, const juce::String& itemText, bool fromKeyboard)
 {
     if (list == nullptr)
         return;
@@ -242,11 +334,23 @@ void DropDown::listFinished (int itemId, const juce::String& itemText)
     hidePopup();
 
     if (hadFocus)
-        grabKeyboardFocus();
+    {
+        if (fromKeyboard)
+            grabKeyboardFocus();
+        else if (auto* sheet = findParentComponentOfClass<Sheet>())
+            sheet->grabKeyboardFocus();
+        else
+            layerFor (*this).grabKeyboardFocus();
+    }
 
     // The items may have changed while the list was open.
-    if (itemId != 0 && getItemText (indexOfItemId (itemId)) == itemText)
-        setSelectedId (itemId);
+    if (itemId != 0 && isItemEnabled (itemId) && getItemText (indexOfItemId (itemId)) == itemText)
+    {
+        if (itemId == getSelectedId() && onReselect)
+            onReselect();
+        else
+            setSelectedId (itemId);
+    }
 }
 
 ProfileBox::ProfileBox()

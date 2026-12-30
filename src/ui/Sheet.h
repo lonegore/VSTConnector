@@ -14,6 +14,7 @@ public:
 
     /** Centred in the window, never larger than it. */
     void placeIn (juce::Rectangle<int> window);
+    void fadeIn() { opening.start(); }
 
     void paint (juce::Graphics& g) override;
     bool keyPressed (const juce::KeyPress& key) override;
@@ -35,4 +36,5 @@ protected:
 private:
     juce::String heading;
     int wantedWidth, wantedHeight;
+    FadeIn opening { *this };
 };

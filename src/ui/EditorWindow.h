@@ -8,8 +8,9 @@
 class EditorWindow final : public juce::DocumentWindow
 {
 public:
-    EditorWindow (juce::AudioPluginInstance& plugin, const juce::PluginDescription& description, std::function<void()> closed);
+    EditorWindow (juce::AudioPluginInstance& plugin, const juce::String& title, std::function<void()> closed);
     ~EditorWindow() override;
+    void showEditor (const juce::String& title);
 
 private:
     void closeButtonPressed() override;

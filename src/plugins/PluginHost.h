@@ -20,7 +20,7 @@ public:
     /** Creates an instance with a mono or stereo main bus and its other buses switched off.
         Returns nullptr and fills in the error if the plugin cannot process a voice signal. */
     std::unique_ptr<juce::AudioPluginInstance> create (const juce::PluginDescription& description,
-                                                       double sampleRateHz, int blockFrames, juce::String& error);
+                                                       double sampleRateHz, int blockFrames, juce::String& error, int width = 2);
 
     /** Loads the module and lists every class it contains. This runs third-party code. */
     void describe (const juce::String& formatName, const juce::String& path,

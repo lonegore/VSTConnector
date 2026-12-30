@@ -67,6 +67,8 @@ struct Settings
     juce::String windowState;
     juce::String panelArrangement; // written by the Workspace; empty: the standard one
     juce::String directPanelArrangement;
+    juce::StringArray directRowOrder; // Application paths interleaved with empty slots for devices in draft order.
+    juce::String virtualCableArrangement;
 
     /** Identifies a route and profile for confirmedStart. */
     juce::String startSignature() const;

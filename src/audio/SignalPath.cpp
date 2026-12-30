@@ -40,6 +40,15 @@ void SignalPath::process (juce::AudioBuffer<float>& stereo) noexcept
     fade.applyGain (stereo, stereo.getNumSamples());
 }
 
+void SignalPath::processProfile (juce::AudioBuffer<float>& stereo) noexcept
+{
+    const auto request = requested.load (std::memory_order_acquire);
+    if (editIsRequested (request))
+        acknowledged.store (request, std::memory_order_release);
+    else
+        chain.process (stereo);
+}
+
 void SignalPath::idle() noexcept
 {
     const auto request = requested.load (std::memory_order_acquire);

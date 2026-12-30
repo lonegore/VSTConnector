@@ -123,26 +123,15 @@ void CatalogPanel::setExpanded (const juce::String& vendor, bool expanded)
 
 juce::Component* CatalogPanel::refreshComponentForRow (int index, bool, juce::Component* existing)
 {
-    // ListBox handles the wheel in its private viewport before it reaches the list.
-    // Keep selection, clicks and drag-and-drop on JUCE's own row.
-    struct WheelRow final : juce::Component, juce::TooltipClient
+    struct CatalogRow final : WheelRow, juce::TooltipClient
     {
-        explicit WheelRow (CatalogPanel& panel) : catalog (panel) {}
-        void mouseDown (const juce::MouseEvent& e) override { getParentComponent()->mouseDown (e); }
-        void mouseUp (const juce::MouseEvent& e) override { getParentComponent()->mouseUp (e); }
-        void mouseDrag (const juce::MouseEvent& e) override { getParentComponent()->mouseDrag (e); }
-        void mouseDoubleClick (const juce::MouseEvent& e) override { getParentComponent()->mouseDoubleClick (e); }
+        explicit CatalogRow (CatalogPanel& panel) : WheelRow (panel.scroll), catalog (panel) {}
         juce::String getTooltip() override { return catalog.getTooltipForRow (row); }
-        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
-        {
-            if (! catalog.scroll.move (e, wheel))
-                juce::Component::mouseWheelMove (e, wheel);
-        }
         CatalogPanel& catalog;
         int row = 0;
     };
 
-    auto* component = existing ? static_cast<WheelRow*> (existing) : new WheelRow (*this);
+    auto* component = existing ? static_cast<CatalogRow*> (existing) : new CatalogRow (*this);
     component->row = index;
     return component;
 }

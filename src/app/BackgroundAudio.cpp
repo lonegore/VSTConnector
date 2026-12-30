@@ -1,5 +1,7 @@
 #include "app/BackgroundAudio.h"
 #include "apo/CaptureSession.h"
+#include "audio/AppOutputs.h"
+#include "audio/CableService.h"
 
 namespace
 {
@@ -22,7 +24,10 @@ struct Control
     bool saved;
     char editor[128], retry[128], error[2048];
     // Preserve the offsets and total size of the existing control mapping.
-    char status[256 * 1024 - sizeof (VoiceCommands)];
+    char status[256 * 1024 - sizeof (VoiceCommands) - 72];
+    char resetCable[35]; // 32 hex digits and a terminator
+    bool cablesOnly;
+    char retryListen[36];
     VoiceCommands voices;
 };
 
@@ -53,6 +58,20 @@ juce::String suffix (const juce::File& folder)
 constexpr auto intervalMs = 50;
 constexpr auto statusIntervalMs = 150;
 constexpr auto directPage = AppController::Page::direct;
+}
+
+DWORD cableService::currentHost()
+{
+    const auto id = "Local\\VstConnector-APO-1-" + suffix (AppPaths::forCurrentUser().root);
+    sar::Handle mapping (OpenFileMappingW (FILE_MAP_READ, FALSE, id.toWideCharPointer()));
+    if (! mapping)
+        return 0;
+    auto* data = static_cast<Control*> (MapViewOfFile (mapping.get(), FILE_MAP_READ, 0, 0, sizeof (Control)));
+    if (! data)
+        return 0;
+    const auto pid = data->engine;
+    UnmapViewOfFile (data);
+    return pid;
 }
 
 struct BackgroundAudio::Channel
@@ -106,6 +125,7 @@ BackgroundAudio::BackgroundAudio (DirectRoutes& owner)
                 if (cmd.source[0])
                     app.settings.voices[juce::String::fromUTF8 (cmd.source, sizeof (cmd.source))] = VoiceSpeed::Options::unpack (cmd.options);
         data.client = GetCurrentProcessId();
+        data.cablesOnly = false;
         data.delivery = Delivery::legacy;
         data.editor[0] = data.retry[0] = 0;
         data.muted = app.appSettings().muted;
@@ -126,10 +146,12 @@ bool BackgroundAudio::running() const
     return lock && channel->data && alive (channel->data->engine);
 }
 
-void BackgroundAudio::refresh()
+void BackgroundAudio::refresh (const juce::String& retryListen)
 {
     if (engine)
     {
+        if (cables)
+            bindOutputs();
         if (! channel->data)
             juce::JUCEApplicationBase::quit();
         else if (! isTimerRunning())
@@ -140,11 +162,13 @@ void BackgroundAudio::refresh()
     if (routes.changingSetup)
         return;
 
-    const bool needed = routes.hasDevices();
+    const bool apoNeeded = routes.hasDevices();
+    const bool needed = apoNeeded || app.needsCables();
     if (needed && routes.paused && ! running())
         return;
-    if (app.options.startupFolder != juce::File() && startup.isEnabled() != needed)
-        if (const auto result = startup.setEnabled (needed); result.failed())
+    const bool logon = apoNeeded || (needed && ! app.simulatesCables() && cableService::installed());
+    if (app.options.startupFolder != juce::File() && startup.isEnabled() != logon)
+        if (const auto result = startup.setEnabled (logon); result.failed())
             app.report (directPage, result.getErrorMessage());
 
     if (! needed && ! requested && ! running())
@@ -158,6 +182,8 @@ void BackgroundAudio::refresh()
             return failed();
         auto& data = *channel->data;
         data.refresh = true;
+        if (retryListen.isNotEmpty())
+            retryListen.copyToUTF8 (data.retryListen, sizeof (data.retryListen));
         data.muted = app.appSettings().muted;
         data.stop = ! needed;
     }
@@ -179,6 +205,7 @@ void BackgroundAudio::refresh()
         }
     }
     requested = true;
+    app.cableOffline = false;
     if (! isTimerRunning())
         startTimer (meters ? intervalMs : statusIntervalMs);
 }
@@ -214,6 +241,13 @@ bool BackgroundAudio::setVoice (const juce::String& id, VoiceSpeed::Options valu
     return false;
 }
 
+void BackgroundAudio::resetCableCounters (const juce::String& id)
+{
+    if (channel && channel->data && ! engine)
+        if (const Lock lock (channel->mutex.get()); lock)
+            (id.isEmpty() ? juce::String ("*") : id).copyToUTF8 (channel->data->resetCable, sizeof (Control::resetCable));
+}
+
 void BackgroundAudio::updateControls (bool resetDropouts)
 {
     const Lock lock (channel->mutex.get());
@@ -231,6 +265,10 @@ void BackgroundAudio::failed()
 {
     stopTimer();
     requested = false;
+    app.cableOffline = true;
+    if (! engine && ! app.simulatesCables() && cableService::installed())
+        startTimer (1000);
+    app.cableReadings.clear();
     for (auto& route : routes.routes)
     {
         route->remote = {};
@@ -250,15 +288,17 @@ void BackgroundAudio::edit (const juce::String& id, bool open)
     if (! lock)
         return failed();
     auto& data = *channel->data;
+    if (open && data.engine && data.engine != ASFW_ANY)
+        AllowSetForegroundWindow (data.engine);
     id.copyToUTF8 (open ? data.editor : data.retry, sizeof (data.editor));
 }
 
-bool BackgroundAudio::flush (bool closeEditors, bool stop)
+bool BackgroundAudio::flush (bool closeEditors, bool stop, bool cablesOnly)
 {
     if (engine || ! channel->data)
         return true;
     // Exit-all and updates may arrive before the child has attached to the mapping.
-    if (stop && requested && requestedAt)
+    if ((stop || cablesOnly) && requested && requestedAt)
     {
         for (int i = 0; i < 300 && ! running(); ++i)
             juce::Thread::sleep (10);
@@ -281,6 +321,7 @@ bool BackgroundAudio::flush (bool closeEditors, bool stop)
         ticket = ++data.flush;
         data.closeEditors |= closeEditors;
         data.stop |= stop;
+        data.cablesOnly |= cablesOnly;
     }
     // Never wait on the audio thread or hold the file lock while asking a plugin for its state.
     for (int i = 0; i < 300; ++i)
@@ -309,19 +350,25 @@ void BackgroundAudio::timerCallback()
         return runEngine();
     if (running())
     {
+        if (app.cableOffline)
+            refresh();
         requestedAt = 0;
         receive();
     }
+    else if (app.cableOffline)
+        return;
     else if (! requestedAt || juce::Time::getMillisecondCounter() - requestedAt > 10000)
         failed();
 }
 
 void BackgroundAudio::runEngine()
 {
+    if (! app.simulatesCables())
+        cableService::ensureAgent();
     auto& data = *channel->data;
-    bool refreshRequested, close, stop, muted, reset, effectsStopped, pending;
+    bool refreshRequested, close, stop, muted, reset, effectsStopped, pending, cablesOnly;
     unsigned ticket;
-    juce::String editor, retry;
+    juce::String editor, retry, retryListen, resetCable;
     VoiceCommands voices;
     size_t voiceCount = 0;
     DWORD client;
@@ -332,7 +379,17 @@ void BackgroundAudio::runEngine()
         client = data.client;
         pending = data.delivery == Delivery::pending;
         refreshRequested = std::exchange (data.refresh, false);
+        if (refreshRequested && data.retryListen[0])
+        {
+            retryListen = juce::String::fromUTF8 (data.retryListen, sizeof (data.retryListen));
+            data.retryListen[0] = 0;
+        }
         reset = std::exchange (data.resetDropouts, false);
+        if (data.resetCable[0])
+        {
+            resetCable = juce::String::fromUTF8 (data.resetCable, sizeof (data.resetCable));
+            data.resetCable[0] = 0;
+        }
         close = std::exchange (data.closeEditors, false);
         if (client && ! alive (client))
         {
@@ -341,6 +398,7 @@ void BackgroundAudio::runEngine()
         }
         muted = data.muted;
         effectsStopped = data.effectsStopped;
+        cablesOnly = data.cablesOnly;
         stop = data.stop;
         ticket = data.flush != data.completed ? data.flush : 0;
         editor = juce::String::fromUTF8 (data.editor, sizeof (data.editor));
@@ -355,12 +413,27 @@ void BackgroundAudio::runEngine()
     }
     if (reset)
         routes.resetDropouts();
+    if (cables && resetCable.startsWithChar ('!'))
+        cables->retryProfile (resetCable.substring (1));
+    else if (cables && resetCable.isNotEmpty())
+        cables->resetCounters (resetCable == "*" ? juce::String() : resetCable);
     if (effectsStopped)
         routes.setEffectsStopped (true);
     if (muted != app.settings.muted)
     {
         app.settings.muted = muted;
         routes.applyMute();
+    }
+    if (! stop && (refreshRequested || pendingCableSync || (! cables && app.needsCables())))
+    {
+        if (retryListen.isEmpty() && pendingCableSync)
+            retryListen = *pendingCableSync;
+        syncCables (retryListen);
+    }
+    if (routes.cablesOnly && ! cablesOnly)
+    {
+        routes.cablesOnly = false;
+        refreshRequested = true;
     }
     if (refreshRequested)
         reload();
@@ -371,11 +444,13 @@ void BackgroundAudio::runEngine()
                          VoiceSpeed::Options::unpack (cmd.options), cmd.reset);
     }
     // Windows can report the old endpoint gone before the UI sends the new assignment.
-    if (! client && ! routes.hasDevices())
+    if (! client && ! routes.hasDevices() && ! app.needsCables())
         stop = true;
     // Apply pending device switches before a simultaneous master Start can pass a processed block.
     if (! effectsStopped)
         routes.setEffectsStopped (false);
+    if (cables)
+        cables->bypassProfiles (cablesOnly || effectsStopped || app.loadingPaused);
     if (editor.isNotEmpty() || retry.isNotEmpty())
         for (auto& route : routes.routes)
             if (route->isEnabled())
@@ -402,10 +477,18 @@ void BackgroundAudio::runEngine()
                         effect->editorWindow.reset();
                         effect->markChanged();
                     }
-        const auto saved = routes.save();
+        auto saved = routes.save();
+        if (saved && cablesOnly && ! routes.cablesOnly)
+        {
+            routes.cablesOnly = true;
+            routes.refresh();
+            saved = std::ranges::none_of (routes.routes, [] (const auto& route) { return route->isActive(); });
+        }
         const Lock lock (channel->mutex.get());
         if (lock)
         {
+            if (! saved && cablesOnly)
+                data.cablesOnly = false;
             data.saved = saved;
             if (ticket)
                 data.completed = ticket;
@@ -421,9 +504,17 @@ void BackgroundAudio::runEngine()
     // Keep accumulating short peaks until the interface has read the preceding interval.
     if (client && ! pending)
         publish();
+    else if (client && cables)
+        cables->superviseProfiles(); // A pending UI snapshot must not suspend the watchdog.
     else if (! client)
+    {
+        if (cables)
+            logCables (cables->readings());
         for (auto& route : routes.routes)
             route->host.takePeak();
+    }
+    if (! stop && ! app.simulatesCables())
+        restoreAppOutputs();
     const auto interval = client ? intervalMs : 500;
     if (getTimerInterval() != interval)
         startTimer (interval);
@@ -603,13 +694,206 @@ void BackgroundAudio::reload()
     std::erase_if (routes.routes, [] (const auto& route) { return ! route->isEnabled() && ! route->isActive(); });
 }
 
+void BackgroundAudio::syncCables (const juce::String& retryListen)
+{
+    CableStore::List list;
+    CableOptions tuning;
+    const auto status = CableStore::loadWhenIdle (app.paths().cables(), list, &tuning, &app.bindings);
+    if (! status)
+    {
+        pendingCableSync = retryListen;
+        return;
+    }
+    pendingCableSync.reset();
+    app.cableFile = *status;
+    if (app.cableFile != CableStore::Status::loaded)
+        list.clear();
+    std::erase_if (list, [] (const VirtualCable& cable) { return ! cable.enabled; });
+    if (cables && list == app.cables && retryListen.isEmpty() && tuning == app.tuning)
+        return;
+    app.tuning = tuning;
+    app.cables = std::move (list);
+    if (app.cables.empty())
+    {
+        if (cables)
+            logCables ({});
+        return cables.reset();
+    }
+    if (! cables)
+    {
+        if (! app.simulatesCables() && cableService::installed())
+            cables = std::make_unique<CableEngine> (CableEngine::Mode::client, juce::String());
+        else
+            cables = std::make_unique<CableEngine> (app.simulatesCables() ? std::optional (app.options.capturePrefix) : std::nullopt);
+        bindOutputs();
+    }
+    cables->apply (app.cables, retryListen, tuning);
+}
+
+void BackgroundAudio::restoreAppOutputs()
+{
+    if (restoring.valid())
+    {
+        if (restoring.wait_for (std::chrono::seconds (0)) != std::future_status::ready)
+            return;
+        const auto events = restoring.get();
+        if (! events.isEmpty())
+        {
+            ++app.outputRevision;
+            Log journal (app.paths().root.getChildFile ("cables.log.txt"));
+            for (const auto& event : events)
+                if (! app.tuning.logLevel || event.contains (": failed to restore "))
+                    journal.write (event);
+        }
+    }
+    const auto now = juce::Time::getMillisecondCounter();
+    if (! cables || app.bindings.empty() || (scannedAt && now - scannedAt < 4000))
+        return;
+    CableStore::Bindings ready;
+    for (const auto& binding : app.bindings)
+        if (std::ranges::any_of (lastReadings, [&] (const auto& r)
+            { return r.state == CableEngine::State::ready && r.cable.id == binding.id
+                  && std::ranges::find (app.cables, r.cable) != app.cables.end(); }))
+            ready.push_back (binding);
+    scannedAt = now;
+    if (ready.empty())
+        return;
+    // Enumerating every Windows audio session must not block IPC or audio processing.
+    restoring = std::async (std::launch::async, [file = app.paths().cables(), ready = std::move (ready)]
+    {
+        juce::StringArray events;
+        for (bool capture : { false, true })
+            if (std::ranges::any_of (ready, [capture] (const auto& b) { return b.capture == capture; }))
+                if (const auto sessions = appOutputs::list (capture))
+                    events.addArray (appOutputs::restore (file, ready, *sessions, appOutputs::assign));
+        return events;
+    });
+}
+
+void BackgroundAudio::logCables (const CableEngine::Readings& current)
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    if (! current.empty() && ! lastReadings.empty() && now - loggedAt < 500)
+        return;
+    loggedAt = now;
+    Log journal (app.paths().root.getChildFile ("cables.log.txt"));
+    const bool sample = ! app.tuning.logLevel && ! current.empty() && (! sampledAt || now - sampledAt >= 60000);
+    if (sample) sampledAt = now;
+    const auto skipped = cables->skipped();
+    if (skipped != lastSkipped && app.tuning.logLevel <= 1)
+        journal.write ("SAR skipped: " + juce::String (skipped));
+    lastSkipped = skipped;
+    for (const auto& prev : lastReadings)
+        if (! app.tuning.logLevel && std::ranges::none_of (current, [&] (const auto& r) { return r.cable.id == prev.cable.id; }))
+            journal.write (prev.cable.name + ": closed");
+    for (const auto& r : current)
+    {
+        const auto old = std::ranges::find_if (lastReadings, [&] (const auto& prev)
+            { return prev.instance == r.instance && prev.cable.id == r.cable.id; });
+        const auto& d = r.stats;
+        if (! sample && old != lastReadings.end() && old->state == r.state && old->playback == r.playback && old->recording == r.recording
+            && old->stats.vst == d.vst && old->stats.breaks == d.breaks && old->stats.busy == d.busy
+            && old->stats.repeats == d.repeats && old->stats.profileStatus == d.profileStatus
+            && old->profileAttempts == r.profileAttempts && old->profileRecoveries == r.profileRecoveries
+            && old->stats.late == d.late && old->listenFailed == r.listenFailed && old->cable == r.cable)
+            continue;
+        constexpr const char* states[] { "starting", "ready", "blocked", "failed", "test", "default output", "default input", "default both" };
+        const auto previous = old != lastReadings.end() ? old->stats : CableEngine::Diagnostics {};
+        const auto failure = r.state == CableEngine::State::failed || r.listenFailed || d.profileStatus < 0;
+        const auto warning = CableEngine::isDefault (r.state) || r.state == CableEngine::State::blocked
+            || d.busy > previous.busy || d.late > previous.late || d.repeats > previous.repeats;
+        if (! failure && app.tuning.logLevel > (warning ? 1 : 0)) continue;
+        journal.write (r.cable.name + ": " + states[static_cast<int> (r.state)]
+            + (r.playback ? " render" : "") + (r.recording ? " capture" : "") + (d.vst ? " VST" : "")
+            + (r.listenFailed ? " listen failed" : "") + " breaks=" + juce::String (d.breaks)
+            + " busy=" + juce::String (d.busy) + " late=" + juce::String (d.late)
+            + (d.repeats > previous.repeats ? " possible repeat=" + juce::String (d.repeats) : juce::String())
+            + (d.profileStatus < 0 ? " profile failed=" + juce::String (-d.profileStatus) : juce::String())
+            + (r.retrySeconds ? " retry_s=" + juce::String (r.retrySeconds) : juce::String())
+            + (r.profileAttempts ? " attempt=" + juce::String (r.profileAttempts) : juce::String())
+            + (r.profileRecoveries ? " recovered=" + juce::String (r.profileRecoveries) : juce::String())
+            + (sample ? " sample skipped=" + juce::String (skipped) + " work_us=" + juce::String (cables->timing().workUs)
+                         + " vst_pct=" + juce::String (d.load, 1) + " max_pct=" + juce::String (d.maxLoad, 1)
+                         + " clip=" + juce::String (d.clipped) + " repeats=" + juce::String (d.repeats) : juce::String())
+            + (d.busy > previous.busy ? " queue busy" : "") + (d.late > previous.late ? " late reply" : ""));
+    }
+    lastReadings = current;
+}
+
+void BackgroundAudio::bindOutputs()
+{
+    CableEngine::Outputs outputs;
+    const bool useService = ! app.simulatesCables() && cableService::installed();
+    for (const auto& route : routes.routes)
+        if (route->isEnabled() && route->setup().installed && route->direction == EndpointDirection::render
+            && route->isActive() && route->host.cableInsert() && route->chain().size() > 0)
+        {
+            auto id = route->liveDevice().id;
+            if (useService)
+            {
+                const auto* device = app.endpoints().find (id, EndpointDirection::render);
+                if (! device || ! device->sarId.startsWithIgnoreCase ("VstcOut"))
+                    continue;
+                id = device->sarId.substring (7);
+            }
+            outputs.emplace_back (id, route->host.cableInsert());
+        }
+    cables->setOutputs (std::move (outputs));
+}
+
 void BackgroundAudio::publish()
 {
     // Leave the accumulated peaks untouched if the UI is still reading the channel.
     const Lock lock (channel->mutex.get(), 0);
     if (! lock)
         return;
+    const auto snapshot = cables ? cables->readings() : CableEngine::Readings {};
+    if (cables)
+        logCables (snapshot);
     juce::var list (juce::Array<juce::var> {});
+    if (cables)
+    {
+        juce::var row (new juce::DynamicObject());
+        juce::var readings (juce::Array<juce::var> {});
+        for (const auto& reading : snapshot)
+        {
+            const auto& d = reading.stats;
+            readings.append (juce::Array<juce::var> { reading.cable.id, reading.cable.name, static_cast<int> (reading.state),
+                                                       reading.instance, reading.peak, reading.playback, reading.recording,
+                                                       reading.cable.listen ? static_cast<int> (*reading.cable.listen) : -1,
+                                                       reading.listening, reading.listenFailed, reading.nameMismatch, reading.inputPeak,
+                                                       reading.cable.formatValues(), reading.cable.processingValues(), reading.cable.mixValues(),
+                                                       juce::Array<juce::var> { d.clipped, d.breaks, d.busy, d.late, d.left, d.right,
+                                                           static_cast<int> (d.sourceFrames), static_cast<int> (d.sinkFrames),
+                                                           static_cast<int> (d.sourceChannels), static_cast<int> (d.sinkChannels), d.vst,
+                                                           d.native, d.processed, d.correction, d.tracking, d.load, d.maxLoad, d.ageMs, d.hostMs,
+                                                           juce::Array<juce::var> { d.levels[0], d.levels[1], d.levels[2], d.levels[3],
+                                                                                   d.levels[4], d.levels[5], d.levels[6], d.levels[7] },
+                                                            d.profileStatus, d.latency, d.repeats,
+                                                            static_cast<int> (reading.profileAttempts), static_cast<int> (reading.retrySeconds),
+                                                             static_cast<int> (reading.profileRecoveries), reading.lastProfileError,
+                                                             reading.profileUsage.cpu, reading.profileUsage.residentMiB,
+                                                             static_cast<int> (reading.profileUsage.pid) },
+                                                       reading.cable.ppm, reading.leftPeak, reading.rightPeak, reading.clippedChannels,
+                                                       reading.cable.requireEffects, reading.cable.options() });
+        }
+        row.getDynamicObject()->setProperty ("sar", readings);
+        row.getDynamicObject()->setProperty ("outputRevision", static_cast<juce::int64> (app.outputRevision));
+        const auto timing = cables->timing();
+        row.getDynamicObject()->setProperty ("missed", static_cast<juce::int64> (timing.skipped));
+        row.getDynamicObject()->setProperty ("intervalUs", static_cast<juce::int64> (timing.longestUs));
+        row.getDynamicObject()->setProperty ("workUs", static_cast<juce::int64> (timing.workUs));
+        row.getDynamicObject()->setProperty ("catchUps", static_cast<juce::int64> (timing.catchUps));
+        row.getDynamicObject()->setProperty ("timer", timing.timerRequested);
+        row.getDynamicObject()->setProperty ("priorityFailed", timing.priorityFailed);
+        row.getDynamicObject()->setProperty ("workers", static_cast<int> (timing.workers));
+        row.getDynamicObject()->setProperty ("service", static_cast<int> (timing.servicePid));
+        row.getDynamicObject()->setProperty ("startup", static_cast<int> (timing.startupMs));
+        row.getDynamicObject()->setProperty ("uptime", timing.uptimeMs);
+        row.getDynamicObject()->setProperty ("recoveries", static_cast<int> (timing.recoveries));
+        list.append (row);
+    }
+    const auto host = hostSampler.read (GetCurrentProcess());
     for (const auto& route : routes.routes)
     {
         if (! route->isEnabled())
@@ -626,10 +910,16 @@ void BackgroundAudio::publish()
         }
         values.setProperty ("link", static_cast<int> (stats.link));
         values.setProperty ("frames", stats.frames);
+        if (stats.fromCable)
+            values.setProperty ("fromCable", true);
         values.setProperty ("lost", stats.lost);
         values.setProperty ("latency", stats.latency);
         values.setProperty ("active", stats.active);
         values.setProperty ("load", stats.load);
+        values.setProperty ("cpu", route->workerSampler.read (route->host.workerHandle(), true).cpu);
+        values.setProperty ("hostCpu", host.cpu);
+        values.setProperty ("hostMiB", host.residentMiB);
+        values.setProperty ("hostPid", static_cast<int> (host.pid));
         values.setProperty ("peak", route->host.takePeak());
         values.setProperty ("rate", route->sampleRate);
         values.setProperty ("maximum", route->maximumFrames);
@@ -652,6 +942,100 @@ void BackgroundAudio::publish()
         notice->text.copyToUTF8 (channel->data->error, sizeof (Control::error));
         app.dismissNotice (directPage);
     }
+}
+
+void BackgroundAudio::receiveCables (const juce::Array<juce::var>& rows)
+{
+    CableEngine::Readings readings;
+    CableEngine::Timing timing;
+    for (const auto& row : rows)
+        if (const auto* items = row["sar"].getArray())
+        {
+            const auto number = [] (const juce::var& value) { return static_cast<unsigned> (static_cast<juce::int64> (value)); };
+            app.outputRevision = number (row["outputRevision"]);
+            timing = { number (row["missed"]), number (row["intervalUs"]), number (row["workUs"]),
+                       number (row["catchUps"]), static_cast<bool> (row["timer"]),
+                       static_cast<bool> (row["priorityFailed"]), number (row["workers"]),
+                       number (row["service"]), number (row["startup"]), number (row["recoveries"]), row["uptime"] };
+            for (const auto& item : *items)
+            {
+                // Older background processes omit the trailing fields.
+                if (! item.isArray() || item.size() < 11 || (item.size() > 16 && (item.size() < 19 || item.size() > 22)))
+                    continue;
+                VirtualCable cable { item[1].toString(), item[0].toString() };
+                if (item.size() >= 13 && ! cable.readFormat (item[12]))
+                    continue;
+                if (item.size() >= 14 && ! item[13].isVoid() && ! cable.readProcessing (item[13]))
+                    continue;
+                if (item.size() >= 15 && ! cable.readMix (item[14]))
+                    continue;
+                if (item.size() >= 19)
+                    cable.ppm = item[16];
+                if (item.size() >= 21)
+                    cable.requireEffects = item[20];
+                if (item.size() >= 22 && ! cable.readOptions (item[21]))
+                    continue;
+                const int listen = item[7];
+                if (listen >= 0)
+                    cable.listen = listen != 0;
+                const int state = item[2];
+                if (state < 0 || state > static_cast<int> (CableEngine::State::defaultBoth)
+                    || std::ranges::none_of (app.cables, [&] (const auto& current) { return current.acceptsReading (cable); }))
+                    continue;
+                readings.push_back ({ cable, static_cast<CableEngine::State> (state), item[3], item[4], item[5], item[6],
+                                      item[8], item[9], item[10], item.size() >= 12 ? static_cast<float> (item[11]) : -1.0f });
+                if (item.size() >= 19)
+                {
+                    readings.back().leftPeak = item[17];
+                    readings.back().rightPeak = item[18];
+                    if (item.size() >= 20)
+                        readings.back().clippedChannels = item[19];
+                }
+                if (item.size() >= 16 && item[15].isArray() && (item[15].size() == 11 || item[15].size() >= 20))
+                {
+                    const auto& d = item[15];
+                    readings.back().stats = { d[0], d[1], d[2], d[3], d[4], d[5], number (d[6]), number (d[7]),
+                                              number (d[8]), number (d[9]), d[10] };
+                    if (d.size() >= 20)
+                    {
+                        auto& stats = readings.back().stats;
+                        stats.native = d[11];
+                        stats.processed = d[12];
+                        stats.correction = d[13];
+                        stats.tracking = d[14];
+                        stats.load = d[15];
+                        stats.maxLoad = d[16];
+                        stats.ageMs = d[17];
+                        stats.hostMs = d[18];
+                        if (d.size() >= 22)
+                        {
+                            stats.profileStatus = d[20];
+                            stats.latency = d[21];
+                            if (d.size() >= 23) stats.repeats = number (d[22]);
+                            if (d.size() >= 27)
+                            {
+                                auto& result = readings.back();
+                                result.profileAttempts = number (d[23]);
+                                result.retrySeconds = number (d[24]);
+                                result.profileRecoveries = number (d[25]);
+                                result.lastProfileError = d[26];
+                                if (d.size() >= 30) result.profileUsage = { d[27], d[28], number (d[29]) };
+                            }
+                        }
+                        if (d[19].isArray() && d[19].size() == 8)
+                            for (int i = 0; i < 8; ++i)
+                                stats.levels[static_cast<size_t> (i)] = d[19][i];
+                    }
+                }
+            }
+            break;
+        }
+    const bool wasDefault = app.hasDefaultCable();
+    const auto previous = app.virtualCableStatus();
+    app.cableReadings = std::move (readings);
+    app.cableTiming = timing;
+    if (wasDefault != app.hasDefaultCable() || previous != app.virtualCableStatus())
+        app.sendChangeMessage();
 }
 
 void BackgroundAudio::receive()
@@ -678,6 +1062,8 @@ void BackgroundAudio::receive()
     const auto list = juce::JSON::parse (text);
     if (! list.isArray())
         return;
+    if (! app.cables.empty())
+        receiveCables (*list.getArray());
     bool changed = false;
     juce::StringArray disconnected;
     for (const auto& row : *list.getArray())
@@ -690,13 +1076,20 @@ void BackgroundAudio::receive()
             const auto loading = row["loading"].toString();
             const bool preparing = row["preparing"];
             const int frames = row["frames"];
-            if (stats.frames > 0 && stats.link == CaptureHost::Link::connected && link == CaptureHost::Link::waiting)
+            const bool fromCable = row["fromCable"];
+            if (! stats.fromCable && stats.frames > 0 && stats.link == CaptureHost::Link::connected && link == CaptureHost::Link::waiting)
                 disconnected.add (route->choice.id);
+            changed |= stats.fromCable != fromCable;
             changed |= stats.link != link || route->remoteLoading != loading || (stats.frames == 0) != (frames == 0);
             changed |= stats.preparing != preparing;
             stats = { link, frames, row["lost"], row["latency"], row["active"], row["load"], preparing,
                        row["peak"], juce::Time::getMillisecondCounter(), row["receiving"],
-                       VoiceSpeed::Status::unpack (row["voice"]) };
+                       VoiceSpeed::Status::unpack (row["voice"]), fromCable };
+            if (row.hasProperty ("cpu"))
+            {
+                stats.cpu = row["cpu"];
+                stats.usage = { row["hostCpu"], row["hostMiB"], static_cast<unsigned> (static_cast<int> (row["hostPid"])) };
+            }
             route->sampleRate = row["rate"];
             route->maximumFrames = row["maximum"];
             route->remoteLoading = loading;

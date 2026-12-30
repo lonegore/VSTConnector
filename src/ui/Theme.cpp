@@ -1,9 +1,52 @@
 #include "ui/Theme.h"
+#include "ui/Widgets.h"
+#include "app/Strings.h"
 
 #include <windows.h>
 
 namespace theme
 {
+
+juce::Button* LookAndFeel::createDocumentWindowButton (int type)
+{
+    const bool close = type == juce::DocumentWindow::closeButton;
+    if (! close && type != juce::DocumentWindow::minimiseButton)
+        return nullptr;
+    auto* button = new IconButton (close ? Icon::close : Icon::minimise);
+    if (close)
+        button->hoverBackground = juce::Colour (0xffa83232);
+    button->setTitle (close ? tr (Text::close) : currentLanguage() == Language::russian ? "Свернуть" : "Minimise");
+    button->setTooltip (button->getTitle());
+    return button;
+}
+
+void LookAndFeel::positionDocumentWindowButtons (juce::DocumentWindow&, int x, int y, int w, int h,
+                                                 juce::Button* minimise, juce::Button*, juce::Button* close, bool)
+{
+    juce::Rectangle<int> bar (x, y, w, h);
+    const int width = juce::jmin (41, w / 3);
+    for (auto* button : { close, minimise })
+        if (button)
+        {
+            button->setVisible (h > 0);
+            button->setBounds (bar.removeFromRight (width));
+        }
+}
+
+void LookAndFeel::drawDocumentWindowTitleBar (juce::DocumentWindow& window, juce::Graphics& g, int w, int h,
+                                              int, int, const juce::Image*, bool)
+{
+    if (h <= 0) return;
+    g.fillAll (background);
+    g.setColour (separator);
+    g.fillRect (0, h - 1, w, 1);
+    const auto area = juce::Rectangle<int> (0, 0, w - 2 * juce::jmin (41, w / 3), h).reduced (9, 0);
+    const auto face = font (14.0f, true);
+    g.setFont (face);
+    g.setColour (window.isActiveWindow() ? juce::Colours::white : secondaryText);
+    if (area.getWidth() > 0)
+        g.drawText (shortenedInMiddle (window.getName(), face, area.getWidth()), area, juce::Justification::centredLeft);
+}
 
 namespace
 {
@@ -77,6 +120,16 @@ juce::Path iconOutline (Icon icon)
             line (8.0f, 11.8f, 8.0f, 14.5f);
             line (5.5f, 14.5f, 10.5f, 14.5f);
             line (2.2f, 1.8f, 13.8f, 14.0f);
+            break;
+
+        case Icon::cableOff:
+            line (11.5f, 1.0f, 11.5f, 4.5f);
+            path.addRoundedRectangle (9.5f, 4.5f, 4.0f, 4.5f, 0.8f);
+            path.startNewSubPath (11.5f, 9.0f);
+            path.lineTo (11.5f, 10.4f);
+            path.cubicTo (11.5f, 16.0f, 3.0f, 16.0f, 3.0f, 10.4f);
+            path.lineTo (3.0f, 7.5f);
+            line (1.8f, 1.8f, 14.0f, 14.0f);
             break;
 
         case Icon::power:
@@ -180,12 +233,17 @@ void drawControl (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour top
     g.drawRect (area, 1);
 }
 
-void drawSquare (juce::Graphics& g, juce::Rectangle<float> area, bool isOn, juce::Colour colour)
+static void fillSquare (juce::Graphics& g, juce::Rectangle<float> area, bool isOn, juce::Colour colour)
 {
     const auto top = isOn ? colour : juce::Colour (0xff4a4a4a);
     const auto bottom = isOn ? colour.darker (0.45f) : juce::Colour (0xff353535);
     g.setGradientFill (juce::ColourGradient::vertical (top, area.getY(), bottom, area.getBottom()));
     g.fillRect (area);
+}
+
+void drawSquare (juce::Graphics& g, juce::Rectangle<float> area, bool isOn, juce::Colour colour)
+{
+    fillSquare (g, area, isOn, colour);
     g.setColour (juce::Colours::black.withAlpha (0.8f));
     g.drawRect (area.expanded (1.0f), 1.0f);
 }
@@ -265,21 +323,26 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button, b
     g.drawText (button.getButtonText(), button.getLocalBounds().reduced (4, 0), juce::Justification::centred);
 }
 
-void LookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isOver, bool)
+void LookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& button, bool isOver, bool isDown)
 {
-    const auto bounds = button.getLocalBounds();
-    const auto square = juce::Rectangle<float> (1.0f, static_cast<float> (bounds.getCentreY()) - 5.5f, 11.0f, 11.0f);
-    drawSquare (g, square, button.getToggleState());
+    drawToggle (g, button, button.getLocalBounds(), isOver, isDown);
+}
 
-    if (button.hasKeyboardFocus (false) || (isOver && button.isEnabled()))
-    {
-        g.setColour (button.hasKeyboardFocus (false) ? accent : secondaryText);
-        g.drawRect (square.expanded (button.hasKeyboardFocus (false) ? 3.0f : 1.0f), 1.0f);
-    }
+void drawToggleSquare (juce::Graphics& g, juce::Rectangle<int> bounds, bool isOn)
+{
+    const auto square = juce::Rectangle<int> (bounds.getX() + 1, bounds.getY() + (bounds.getHeight() - 11) / 2, 11, 11);
+    fillSquare (g, square.toFloat(), isOn, accent);
+}
 
+void drawToggle (juce::Graphics& g, juce::ToggleButton& button, juce::Rectangle<int> bounds, bool isOver, bool isDown)
+{
+    drawToggleSquare (g, bounds, button.getToggleState());
     g.setFont (font());
-    g.setColour (button.isEnabled() ? text : disabledText);
-    g.drawText (button.getButtonText(), bounds.withTrimmedLeft (22), juce::Justification::centredLeft);
+    g.setColour (! button.isEnabled() ? disabledText : button.hasKeyboardFocus (false) || isDown ? accent
+                                      : isOver ? juce::Colours::white : text);
+    bounds.removeFromLeft (22);
+    g.drawText (shortenedInMiddle (button.getButtonText(), g.getCurrentFont(), bounds.getWidth()),
+                bounds, juce::Justification::centredLeft, false);
 }
 
 void LookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
@@ -298,6 +361,8 @@ void LookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, 
 
 void LookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
+    // Hover belongs to the whole field, including the text.
+    label.setInterceptsMouseClicks (box.isTextEditable(), false);
     label.setBounds (box.getLocalBounds().withTrimmedLeft (4).withTrimmedRight (24));
     label.setFont (font());
 }

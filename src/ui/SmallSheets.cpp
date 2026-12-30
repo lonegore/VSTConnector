@@ -1,5 +1,7 @@
 #include "ui/SmallSheets.h"
+#include "ui/StatusBar.h"
 #include "app/DirectRoutes.h"
+#include <windows.h>
 
 namespace
 {
@@ -155,11 +157,24 @@ void SafeStartSheet::resized()
     label.setBounds (area.withTrimmedBottom (40));
 }
 
-DetailsSheet::DetailsSheet (AppController& appController, bool showDirect, bool voiceCable)
-    : Sheet (460, 468), controller (appController), direct (showDirect), voice (voiceCable)
+DetailsSheet::DetailsSheet (AppController& appController, AppController::Page page)
+    : Sheet (page == AppController::Page::virtualCable ? 524 : 460, 468), controller (appController),
+      direct (page == AppController::Page::direct), voice (page == AppController::Page::voice),
+      virtualCable (page == AppController::Page::virtualCable)
 {
     addAndMakeVisible (hint);
     addAndMakeVisible (resetButton);
+    if (virtualCable)
+    {
+        addAndMakeVisible (scope);
+        scope.addItem (tr (Text::cableAll), 1);
+        for (const auto& cable : controller.virtualCables())
+            scope.addItem (cable.name, scope.getNumItems() + 1);
+        scope.setSelectedId (1, juce::dontSendNotification);
+        scope.setTitle (tr (Text::cableTiming));
+        scope.setTooltip (tr (Text::cableScopeHint));
+        scope.onChange = [this] { pointedLine = -1; refresh(); resized(); };
+    }
     if (direct)
         addAndMakeVisible (checkButton);
     checkButton.onClick = [this]
@@ -171,7 +186,15 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect, bool 
     hint.setInterceptsMouseClicks (false, false);
     resetButton.onClick = [this]
     {
-        if (direct)
+        if (virtualCable)
+        {
+            const auto index = static_cast<size_t> (scope.getSelectedId() - 2);
+            if (scope.getSelectedId() == 1)
+                controller.resetCableCounters ({});
+            else if (index < controller.virtualCables().size())
+                controller.resetCableCounters (controller.virtualCables()[index].id);
+        }
+        else if (direct)
             controller.directRoutes().resetDropouts();
         else
             controller.resetCounters (voice);
@@ -184,15 +207,87 @@ DetailsSheet::DetailsSheet (AppController& appController, bool showDirect, bool 
 
 void DetailsSheet::refresh()
 {
-    setHeading (tr (Text::audioDetails));
+    setHeading (tr (virtualCable ? Text::cableTiming : Text::audioDetails));
     resetButton.setButtonText (tr (Text::resetCounters));
     checkButton.setButtonText (tr (Text::checkAudio));
     checkButton.setTooltip (tr (Text::checkAudioHint));
     checkButton.setEnabled (direct && controller.directRoutes().canCheckAudio());
     closeButton.setButtonText (tr (Text::close));
-    lines = direct ? directLines() : cableLines();
-    hint.setText (tr (pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint), juce::dontSendNotification);
+    lines = virtualCable ? virtualLines() : direct ? directLines() : cableLines();
+    const auto tip = pointedLine < 0 ? Text::detailsPointHere : lines[static_cast<size_t> (pointedLine)].hint;
+    if (tip == Text::serviceHint)
+    {
+        const auto t = controller.virtualTiming();
+        const auto dash = juce::String::charToString (0x2014);
+        hint.setText (tr (tip, { t.startupMs ? juce::String (t.startupMs) : dash, juce::String (t.recoveries) }),
+                      juce::dontSendNotification);
+    }
+    else
+        hint.setText (tr (tip), juce::dontSendNotification);
     repaint();
+}
+
+std::vector<DetailsSheet::Line> DetailsSheet::virtualLines()
+{
+    const auto& cables = controller.virtualCables();
+    const auto index = static_cast<size_t> (scope.getSelectedId() - 2);
+    const auto dash = juce::String::charToString (0x2014);
+    const auto ms = [] (double value) { return tr (Text::milliseconds, { formatNumber (value, 3) }); };
+    const auto pair = [] (unsigned a, unsigned b) { return juce::String (a) + " / " + juce::String (b); };
+    if (index < cables.size())
+    {
+        const auto& cable = cables[index];
+        const auto* reading = controller.cableEngineOffline() ? nullptr : controller.cableReading (cable);
+        const auto d = reading ? reading->stats : CableEngine::Diagnostics {};
+        const auto device = cable.range.selected();
+        const auto format = [] (sar::Format f)
+        {
+            return tr (Text::cableSelected, { formatRate (f.hz), juce::String (f.bits), juce::String (f.count) });
+        };
+        const auto peak = [] (float p) { return p > 0 ? formatNumber (20 * std::log10 (p), 1) : juce::String::fromUTF8 ("−∞"); };
+        const auto count = [&] (juce::int64 n) { return reading ? juce::String (n) : dash; };
+        resetButton.setTooltip (tr (Text::cableResetOneHint));
+        resetButton.setEnabled (reading != nullptr);
+        return {
+            { Text::cableDeviceInfo, Text::cableFormatHint, format (device) },
+            { Text::cableProcessInfo, Text::cableProcessingHint, cable.processing ? format (*cable.processing) : tr (Text::cableNoProcessing) },
+            { Text::cableWidths, Text::cableWidthsHint, d.sourceFrames ? pair (d.sourceChannels, d.sinkChannels) : dash },
+            { Text::cableRings, Text::cableRingsHint, d.sourceFrames ? pair (d.sourceFrames, d.sinkFrames) : dash },
+            { Text::cableInsert, Text::cableInsertHint, d.vst ? ms (2000.0 * device.framesPerBlock (static_cast<unsigned> (cable.bufferMs)) / device.hz) : dash },
+            { Text::cablePeaks, Text::cablePeaksHint, ! reading ? dash : device.count == 1 ? peak (d.left) : peak (d.left) + " / " + peak (d.right) },
+            { Text::cableClip, Text::cableClipHint, count (d.clipped) },
+            { Text::cableBreaks, Text::cableBreaksHint, count (d.breaks) },
+            { Text::cableBusy, Text::cableBusyHint, count (d.busy) },
+            { Text::cableLate, Text::cableLateHint, count (d.late) }
+        };
+    }
+    resetButton.setTooltip (tr (Text::cableResetAllHint));
+    const auto t = controller.virtualTiming();
+    const bool service = ! controller.cableEngineOffline() && t.servicePid != 0;
+    const bool running = ! controller.cableEngineOffline() && t.longestUs > 0;
+    resetButton.setEnabled (running);
+    unsigned playback = 0, recording = 0;
+    for (const auto& cable : cables)
+        if (const auto* reading = controller.cableReading (cable))
+        {
+            playback += reading->playback;
+            recording += reading->recording;
+        }
+    LARGE_INTEGER qpc {};
+    return {
+        { Text::detailsMode, Text::cableModeHint, controller.simulatesCables() ? tr (Text::cableSimulation) : "SAR" },
+        { Text::serviceStatus, service ? Text::serviceHint : Text::serviceNoData, service ? tr (Text::serviceValue,
+            { juce::String (t.servicePid), juce::String (t.uptimeMs / 1000) }) : dash },
+        { Text::cableStreams, Text::cableStreamsHint, running ? pair (playback, recording) : dash },
+        { Text::cableStep, Text::cableTimingHint, tr (Text::milliseconds, { juce::String (controller.cableOptions().interval) }) },
+        { Text::cableRequest, Text::cableRequestHint, running && t.timerRequested ? juce::String (controller.cableOptions().timerUs) : dash },
+        { Text::systemTimer, Text::systemTimerHint, StatusBar::timerResolution() },
+        { Text::cableQpc, Text::cableQpcHint, QueryPerformanceFrequency (&qpc) ? formatNumber (static_cast<double> (qpc.QuadPart) / 1e6, 3) : dash },
+        { Text::cableInterval, Text::cableIntervalHint, running ? ms (t.longestUs / 1000.0) : dash },
+        { Text::cableWork, Text::cableWorkHint, running ? ms (t.workUs / 1000.0) : dash },
+        { Text::cableCatchUp, Text::cableCatchUpHint, running ? juce::String (t.catchUps) : dash },
+        { Text::cableSkipped, Text::cableSkippedHint, running ? juce::String (t.skipped) : dash }
+    };
 }
 
 std::vector<DetailsSheet::Line> DetailsSheet::directLines() const
@@ -250,6 +345,8 @@ std::vector<DetailsSheet::Line> DetailsSheet::cableLines() const
 void DetailsSheet::resized()
 {
     auto area = contentArea();
+    if (virtualCable)
+        scope.setBounds (area.getRight() - 245, 11, 245, theme::controlHeight);
     placeButtons (area, { &checkButton, &closeButton });
     resetButton.setBounds (closeButton.getBounds().withX (area.getX()));
     area.setTop (lineArea (static_cast<int> (lines.size())).getY() + 12);

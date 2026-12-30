@@ -94,7 +94,9 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     route = newRoute;
     EndpointFormat input, output;
 
-    if (const auto result = EndpointCatalog::queryFormat (route.inputId, input); result.failed())
+    if (route.processId)
+        input = { 48000, 2, 480, 480, 480, 480 };
+    else if (const auto result = EndpointCatalog::queryFormat (route.inputId, input); result.failed())
         return result;
 
     if (const auto result = EndpointCatalog::queryFormat (route.outputId, output); result.failed())
@@ -102,7 +104,7 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
 
     if (route.voiceOnly)
         route.bufferFrames = input.defaultPeriodFrames;
-    else if (input.sampleRateHz != output.sampleRateHz)
+    else if (! route.processId && ! route.renderLoopback && input.sampleRateHz != output.sampleRateHz)
         return juce::Result::fail (tr (Text::rateMismatch, { formatRate (input.sampleRateHz), formatRate (output.sampleRateHz) }));
 
     const auto capturePeriod = capturePeriodFor (input, route.bufferFrames);
@@ -110,7 +112,8 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     if (capturePeriod == 0)
         return juce::Result::fail (tr (Text::bufferUnsupported, { juce::String (route.bufferFrames) }));
 
-    if (const auto result = capture.open (route.inputId, capturePeriod); result.failed())
+    if (const auto result = route.processId ? capture.openProcess (route.processId)
+                                            : capture.open (route.inputId, capturePeriod, route.renderLoopback); result.failed())
         return result;
 
     if (const auto result = playback.open (route.outputId, playbackPeriodFor (output, route.bufferFrames)); result.failed())

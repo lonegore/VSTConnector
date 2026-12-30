@@ -29,4 +29,13 @@ portable archive contains the full licence texts in `licenses`. FST documents th
 without the Steinberg SDK; no Steinberg VST2 file is used, included or needed.
 
 Everything else, including icons, was made for this project. The interface uses fonts installed with
-Windows and includes none. Plugins and virtual cables are not distributed.
+Windows and includes none. Plugins and virtual audio drivers are not distributed.
+
+The optional virtual device feature communicates with a separately installed
+[Synchronous Audio Router 0.14.0.433](https://github.com/eiz/SynchronousAudioRouter/releases/tag/v0.14.0)
+using its [documented interface](https://github.com/eiz/SynchronousAudioRouter/blob/v0.14.0/driver/docs/behavior.md).
+The upstream kernel driver is [MIT-licensed](https://github.com/eiz/SynchronousAudioRouter/blob/v0.14.0/driver/LICENSE);
+the upstream user-mode tools have separate licensing terms. The application does not load SAR's ASIO client.
+When the driver is unavailable, **Install SAR** downloads the official x64 MSI from
+the upstream release on request. The app checks its size, SHA-256 and Windows
+signature before opening the installer. The user completes setup in the MSI wizard.

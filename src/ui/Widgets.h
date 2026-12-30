@@ -3,6 +3,7 @@
 #include "ui/Theme.h"
 
 #include <functional>
+#include <optional>
 
 /** Shared geometry, drawing and frame clock for sortable rows. */
 class RowMotion final : private juce::AsyncUpdater
@@ -10,7 +11,7 @@ class RowMotion final : private juce::AsyncUpdater
 public:
     static constexpr int height = 43;
     static constexpr int dragThreshold = 4;
-    static void paint (juce::Graphics&, juce::Rectangle<int> bounds, bool selected);
+    static void paint (juce::Graphics&, juce::Rectangle<int> bounds, bool selected, bool draggable = true);
     static int visibleTop (int top, int rowHeight, int contentHeight, int viewportHeight);
     static bool scroll (juce::Viewport&, int pointer, double seconds);
     static bool approach (double& position, double target, double share);
@@ -32,6 +33,7 @@ class TrackSlider final : public juce::Slider
 {
 public:
     TrackSlider();
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void paint (juce::Graphics&) override;
     void mouseDrag (const juce::MouseEvent&) override;
 
@@ -43,19 +45,71 @@ private:
     bool painted = false, dragging = false;
 };
 
+// The parent handles wheel animation. Leave dragging and clicks to JUCE.
+class PanelScrollBar final : public juce::ScrollBar
+{
+public:
+    PanelScrollBar() : ScrollBar (true) {}
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        juce::Component::mouseWheelMove (event, wheel);
+    }
+};
+
 /** Accumulate wheel steps while the viewport catches up. Dragging the scrollbar takes priority. */
 class WheelScroll final
 {
 public:
-    explicit WheelScroll (juce::Viewport& view) : viewport (view) {}
+    explicit WheelScroll (juce::Viewport& view)
+        : WheelScroll (view, view.getVerticalScrollBar(), [&view] (int y) { view.setViewPosition (view.getViewPositionX(), y); }) {}
+    WheelScroll (juce::Component& owner, juce::ScrollBar& vertical, std::function<void (int)> scroll)
+        : bar (vertical), setPosition (std::move (scroll)), motion (owner, [this] (double, double share) { return advance (share); }) {}
     bool move (const juce::MouseEvent&, const juce::MouseWheelDetails&);
+    void cancel() { target = juce::roundToInt (position = bar.getCurrentRangeStart()); }
 
 private:
     bool advance (double share);
-    juce::Viewport& viewport;
+    juce::ScrollBar& bar;
+    std::function<void (int)> setPosition;
     double position = 0.0;
     int target = 0;
-    RowMotion motion { viewport, [this] (double, double share) { return advance (share); } };
+    RowMotion motion;
+};
+
+// Intercept wheel events before ListBox's private viewport. JUCE still handles selection and drag.
+struct WheelRow : juce::Component
+{
+    explicit WheelRow (WheelScroll& motion) : scroll (motion) {}
+    void mouseDown (const juce::MouseEvent& e) override { getParentComponent()->mouseDown (e); }
+    void mouseUp (const juce::MouseEvent& e) override { getParentComponent()->mouseUp (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { getParentComponent()->mouseDrag (e); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override { getParentComponent()->mouseDoubleClick (e); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (! scroll.move (e, wheel)) juce::Component::mouseWheelMove (e, wheel);
+    }
+private:
+    WheelScroll& scroll;
+};
+
+struct SmoothViewport final : juce::Viewport
+{
+    SmoothViewport()
+    {
+        recreateScrollbars();
+        scroll.emplace (*this);
+    }
+    juce::ScrollBar* createScrollBarComponent (bool vertical) override
+    {
+        if (vertical) return new PanelScrollBar();
+        return new juce::ScrollBar (false);
+    }
+    std::optional<WheelScroll> scroll;
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        if (event.eventComponent == this && ! scroll->move (event, wheel))
+            juce::Viewport::mouseWheelMove (event, wheel);
+    }
 };
 
 /** A snapshot shared by both sortable lists. The shadow sits outside the selection stripe. */
@@ -125,7 +179,7 @@ private:
     juce::Colour colour;
 };
 
-/** A segmented peak meter with its value in dBFS. Clipping stays visible until it is clicked.
+/** A segmented peak meter with its value in dBFS. Click to dismiss a recent overload early.
 
     The display glides to a new peak and holds it for a moment, so that the number can be read.
     Clipping is reported at once. The number reaches further down than the segments: otherwise a
@@ -134,20 +188,28 @@ private:
 class LevelMeter final : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    enum class Layout { standard, deviceHeader };
+    enum class Layout { standard, deviceHeader, barOnly };
     explicit LevelMeter (Layout layout = Layout::standard);
     static constexpr int deviceLabelWidth = 65;
     static constexpr int deviceBarHeight = 3, deviceBarSpace = 2 + deviceBarHeight;
+    void setHeaderLabelWidth (int width) { labelWidth = width; resized(); }
 
     /** The highest sample since the last call. Call at a steady rate. */
-    void setPeak (float peak, double secondsSinceLastCall);
+    void setPeak (float peak, double secondsSinceLastCall, bool clippedBeforePacking = false);
+    void visibilityChanged() override;
     void reset();
 
     float levelDb() const noexcept { return shownDb; }
     float heldPeakDb() const noexcept { return peakDb; }
     const juce::String& valueText() const noexcept { return shownText; }
 
-    bool hitTest (int x, int y) override { return layout != Layout::deviceHeader || (x < deviceLabelWidth && y < getHeight() - deviceBarSpace); }
+    bool hitTest (int x, int y) override
+    {
+        if (layout == Layout::deviceHeader && (x >= labelWidth || y >= getHeight() - deviceBarSpace))
+            return false;
+        // Cable rows handle ordinary clicks; the red reading can still be dismissed.
+        return clipSeconds > 0 || Component::hitTest (x, y);
+    }
     void paint (juce::Graphics& g) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -158,6 +220,7 @@ public:
 private:
     static constexpr float lowestSegment = -60.0f;
     const Layout layout;
+    int labelWidth = deviceLabelWidth;
 
     juce::Rectangle<int> barArea() const;
     float litSegments (float db) const;
@@ -171,7 +234,7 @@ private:
     float shownSegments = 0.0f;
     int peakSegment = 0;
     juce::String shownText;
-    bool hasClipped = false;
+    double clipSeconds = 0.0;
 };
 
 /** The format of a plugin in a thin frame. */

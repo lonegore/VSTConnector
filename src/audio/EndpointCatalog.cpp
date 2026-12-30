@@ -70,38 +70,68 @@ juce::Result getMixFormat (IAudioClient3& client, MixFormat& format)
                    : failure (Text::audioOpen, AUDCLNT_E_UNSUPPORTED_FORMAT);
 }
 
+juce::String readId (IMMDevice& device)
+{
+    LPWSTR raw = nullptr;
+    if (FAILED (device.GetId (&raw)))
+        return {};
+    const std::unique_ptr<wchar_t, CoTaskMemDeleter> id (raw);
+    return juce::String (id.get());
+}
+
+std::optional<juce::String> sarId (IPropertyStore& properties)
+{
+    PROPVARIANT value {};
+    std::optional<juce::String> id;
+    if (SUCCEEDED (properties.GetValue (sarIdentityKey, &value)))
+    {
+        if (value.vt == VT_EMPTY)
+            id.emplace();
+        else if (value.vt == VT_LPWSTR && value.pwszVal)
+            id.emplace (value.pwszVal);
+    }
+    PropVariantClear (&value);
+    return id;
+}
+
 } // namespace wasapi
 
 namespace
 {
+// PKEY_AudioEngine_DeviceFormat from mmdeviceapi.h, without defining every COM GUID here.
+constexpr PROPERTYKEY deviceFormatKey { { 0xf19f064d, 0x082c, 0x4e27, { 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c } }, 0 };
 
 using wasapi::ComPtr;
+using wasapi::readId;
 
-juce::String readName (IMMDevice& device)
+juce::String readName (IMMDevice& device, juce::String& sarId, unsigned& speakerMask)
 {
     ComPtr<IPropertyStore> properties;
     PROPVARIANT value;
     PropVariantInit (&value);
     juce::String name;
 
-    if (SUCCEEDED (device.OpenPropertyStore (STGM_READ, &properties))
-        && SUCCEEDED (properties->GetValue (PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR)
-        name = value.pwszVal;
+    if (SUCCEEDED (device.OpenPropertyStore (STGM_READ, &properties)))
+    {
+        sarId = wasapi::sarId (*properties.Get()).value_or (juce::String());
+        if (sarId.isNotEmpty())
+        {
+            if (SUCCEEDED (properties->GetValue (deviceFormatKey, &value))
+                && value.vt == VT_BLOB && value.blob.cbSize >= sizeof (WAVEFORMATEXTENSIBLE) && value.blob.pBlobData)
+            {
+                WAVEFORMATEXTENSIBLE fmt {};
+                std::memcpy (&fmt, value.blob.pBlobData, sizeof (fmt));
+                if (fmt.Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt.Format.cbSize >= 22)
+                    speakerMask = fmt.dwChannelMask;
+            }
+            PropVariantClear (&value);
+        }
+        if (SUCCEEDED (properties->GetValue (PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR)
+            name = value.pwszVal;
+    }
 
     PropVariantClear (&value);
     return name;
-}
-
-juce::String readId (IMMDevice& device)
-{
-    LPWSTR raw = nullptr;
-
-    if (FAILED (device.GetId (&raw)))
-        return {};
-
-    const juce::String id (raw);
-    CoTaskMemFree (raw);
-    return id;
 }
 
 void appendEndpoints (IMMDeviceEnumerator& enumerator, EndpointDirection direction, std::vector<Endpoint>& result)
@@ -129,7 +159,11 @@ void appendEndpoints (IMMDeviceEnumerator& enumerator, EndpointDirection directi
         const auto id = readId (*device.Get());
 
         if (id.isNotEmpty())
-            result.push_back ({ id, readName (*device.Get()), direction, id == defaultId });
+        {
+            juce::String sarId;
+            unsigned mask = 0;
+            result.push_back ({ id, readName (*device.Get(), sarId, mask), direction, id == defaultId, sarId, mask });
+        }
     }
 }
 
@@ -189,7 +223,9 @@ private:
         STDMETHODIMP OnDefaultDeviceChanged (EDataFlow, ERole, LPCWSTR) override { return notify(); }
         STDMETHODIMP OnPropertyValueChanged (LPCWSTR, const PROPERTYKEY key) override
         {
-            return IsEqualPropertyKey (key, PKEY_Device_FriendlyName) ? notify() : S_OK;
+            return IsEqualPropertyKey (key, PKEY_Device_FriendlyName) || IsEqualPropertyKey (key, deviceFormatKey)
+                || IsEqualPropertyKey (key, wasapi::sarIdentityKey)
+                     ? notify() : S_OK;
         }
 
     private:
@@ -236,6 +272,53 @@ const Endpoint* EndpointCatalog::find (const juce::String& id, EndpointDirection
             return &endpoint;
 
     return nullptr;
+}
+
+juce::String EndpointCatalog::savedOutputIdentity (const juce::String& id, bool capture)
+{
+    const auto guid = id.fromLastOccurrenceOf (".", false, false);
+    if (id != (capture ? "{0.0.1.00000000}." : "{0.0.0.00000000}.") + guid || guid.length() != 38 || ! guid.containsOnly ("{}-0123456789abcdefABCDEF"))
+        return {};
+    return juce::WindowsRegistry::getValue (juce::String ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\")
+                                          + (capture ? "Capture\\" : "Render\\")
+                                          + guid + "\\Properties\\{f4b15b6f-8c3f-48b6-a115-42fde19ef05b},0");
+}
+
+const Endpoint* EndpointCatalog::replacementOutput (const juce::String& saved, const juce::String& identity) const
+{
+    if (! identity.startsWithIgnoreCase ("VstcOut") || identity.length() != 39 || find (saved, EndpointDirection::render))
+        return nullptr;
+    const Endpoint* match = nullptr;
+    for (const auto& device : known)
+        if (device.direction == EndpointDirection::render && device.sarId.equalsIgnoreCase (identity))
+        {
+            if (match)
+                return nullptr;
+            match = &device;
+        }
+    return match;
+}
+
+bool EndpointCatalog::wouldFeedBack (const juce::String& input, const juce::String& output, std::initializer_list<Connection> running) const
+{
+    // Follow only known VST Connector pairs, never infer a connection from a Windows display name.
+    const auto returnsTo = [&] (const juce::String& capture, const Endpoint& render)
+    {
+        const auto* in = find (capture, EndpointDirection::capture);
+        return in && in->sarId.startsWithIgnoreCase ("VstcIn") && in->sarId.length() == 38
+               && render.sarId.equalsIgnoreCase ("VstcOut" + in->sarId.substring (6));
+    };
+    juce::StringArray outputs { output };
+    for (int i = 0; i < outputs.size(); ++i)
+        if (const auto* render = find (outputs[i], EndpointDirection::render); render && render->sarId.isNotEmpty())
+        {
+            if (returnsTo (input, *render))
+                return true;
+            for (const auto& [capture, target] : running)
+                if (target.isNotEmpty() && returnsTo (capture, *render))
+                    outputs.addIfNotAlreadyThere (target);
+        }
+    return false;
 }
 
 juce::Result EndpointCatalog::queryFormat (const juce::String& id, EndpointFormat& format)

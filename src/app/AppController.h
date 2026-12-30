@@ -7,14 +7,17 @@
 #include "app/StartupEntry.h"
 #include "app/UnattendedStart.h"
 #include "app/Updates.h"
+#include "audio/CableEngine.h"
 #include "plugins/PluginScanner.h"
 #include "state/ProfileStore.h"
+#include "state/ConfigArchive.h"
 #include "state/SessionGuard.h"
 
 #include <thread>
 
 class DirectRoutes;
 class AsioRoute;
+namespace appOutputs { struct Session; }
 
 /** Commands shared by the live chain and the independent device drafts. */
 struct ChainController
@@ -69,6 +72,7 @@ public:
 
     /** Loads the last profile and, if the user has allowed it, starts the processing. */
     void launch();
+    std::unique_ptr<ConfigArchive> restoreOnExit;
 
     // --- Status --------------------------------------------------------------------------------
     /** In rising order of the attention they need. */
@@ -82,7 +86,7 @@ public:
         error
     };
 
-    enum class Page { cable, direct, asio, voice };
+    enum class Page { cable, virtualCable, direct, asio, voice };
     enum class NoticeAction
     {
         none,
@@ -111,6 +115,7 @@ public:
     bool cableInUseByApo() const;
     const std::optional<Notice>& notice (Page page = Page::cable) const noexcept { return notices[static_cast<int> (page)]; }
     void dismissNotice (Page page = Page::cable);
+    void reportTemporary (Page page, const juce::String& text, int durationMs, bool success = true);
     void runNoticeAction (Page page = Page::cable);
     void report (const juce::String& text, NoticeAction action = NoticeAction::none, bool isError = true);
     void report (Page page, const juce::String& text, NoticeAction action = NoticeAction::none, bool isError = true, DeviceChoice restartTarget = {});
@@ -172,6 +177,32 @@ public:
     DirectRoutes& directRoutes() noexcept { return *direct; }
     AsioRoute& asioRoute() noexcept { return *asio; }
 
+    const CableStore::List& virtualCables() const noexcept { return cables; }
+    CableStore::Status cableFileStatus() const noexcept { return cableFile; }
+    const CableEngine::Reading* cableReading (const VirtualCable&) const;
+    Status virtualCableStatus() const noexcept;
+    unsigned missedCableTicks() const noexcept { return cableTiming.skipped; }
+    CableEngine::Timing virtualTiming() const noexcept { return cableTiming; }
+    CableOptions cableOptions() const noexcept { return tuning; }
+    juce::Result setCableOptions (CableOptions);
+    bool muteCables (const juce::String& id, bool mute);
+    void resetCableCounters (const juce::String& id);
+    void retryCableProfile (const juce::String& id);
+    bool cableEngineOffline() const noexcept { return cableOffline; }
+    bool hasDefaultCable() const noexcept
+    {
+        return std::any_of (cableReadings.begin(), cableReadings.end(), [] (const auto& r) { return CableEngine::isDefault (r.state); });
+    }
+    bool needsCables() const noexcept
+    {
+        return cableFile == CableStore::Status::loaded && std::ranges::any_of (cables, &VirtualCable::enabled);
+    }
+    bool simulatesCables() const { return options.testFolder != juce::File() || options.role == Role::local; }
+    juce::Result saveCables (CableStore::List, juce::String listenId = {}, juce::String renamedId = {});
+    const CableStore::Bindings& cableBindings() const { return bindings; }
+    unsigned appOutputRevision() const { return outputRevision; }
+    bool routeApplication (appOutputs::Session&, const VirtualCable&, bool reset);
+
     // --- Profiles ------------------------------------------------------------------------------
     const std::vector<ProfileStore::Entry>& profiles() const noexcept { return profileList; }
     const juce::String& activeProfileId() const noexcept { return settings.activeProfileId; }
@@ -182,6 +213,7 @@ public:
     void switchProfile (const juce::String& id);
     enum class ProfileUse { cable, library, asio };
     juce::String createProfile (const juce::String& name, std::vector<EffectRecord> effects = {}, ProfileUse use = ProfileUse::cable);
+    bool saveApplicationProfile (const juce::String& id, std::vector<EffectRecord> effects);
 
     /** Saves now instead of in the next pause, and confirms it. */
     void saveProfile();
@@ -210,6 +242,8 @@ public:
     void setWindowState (const juce::String& state);
     void setPanelArrangement (const juce::String& arrangement);
     void setDirectPanelArrangement (const juce::String& arrangement);
+    void setDirectRowOrder (juce::StringArray order);
+    void setVirtualCableArrangement (const juce::String& arrangement);
     updates::Worker& updateWorker() { return updater; }
     bool installUpdate (const updates::Result&);
 
@@ -223,6 +257,7 @@ public:
 
     /** Set while the user still has to choose; no plugin is loaded until then. */
     const std::optional<SessionGuard::Interruption>& safeStartOffer() const noexcept { return safeStart; }
+    bool pluginsPaused() const noexcept { return loadingPaused; }
     void resolveSafeStart (SafeStartChoice choice);
 
 private:
@@ -234,6 +269,7 @@ private:
     void timerCallback() override;
     void devicesChanged();
     juce::Result startVoiceCable (VoiceSpeed::Options);
+    bool wouldFeedBack (const juce::String& input, const juce::String& output) const;
     void serviceVoiceCable();
     void updateCableLoading();
     void scheduleLoading();
@@ -302,12 +338,20 @@ private:
     juce::uint32 lastDeviceCheckMs = 0;
     int lastLatency = 0;
 
-    std::optional<Notice> notices[4];
+    std::optional<Notice> notices[static_cast<int> (Page::voice) + 1];
     int noticeSerial = 0;
     bool audioFailed = false;
     std::optional<SessionGuard::Interruption> safeStart;
     std::unique_ptr<DirectRoutes> direct;
     std::unique_ptr<AsioRoute> asio;
+    CableStore::List cables;
+    CableStore::Bindings bindings;
+    unsigned outputRevision = 0;
+    CableStore::Status cableFile = CableStore::Status::missing;
+    CableEngine::Readings cableReadings;
+    CableEngine::Timing cableTiming;
+    CableOptions tuning;
+    bool cableOffline = false;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (AppController)
     JUCE_DECLARE_NON_COPYABLE (AppController)

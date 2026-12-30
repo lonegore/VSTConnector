@@ -46,7 +46,9 @@ public:
         effectsOff      // the user has switched off the effects of this device
     };
 
-    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio };
+    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff };
+    enum class StreamState { unsupported, protectedAudio, available, installed, outdated };
+    StreamState streamState (const juce::String& endpointId) const;
 
     struct State
     {
@@ -72,6 +74,7 @@ public:
     explicit CaptureSetup (Places places, juce::MemoryBlock dll = embeddedDll());
 
     State state (const juce::String& endpointId) const;
+    juce::String installedBuild() const;
     // Observed on both capture and render when the shared audio graph could no longer be opened.
     static constexpr juce::uint32 graphFailure = 0x887c003a;
     juce::uint32 checkStream (const juce::String& endpointId) const;
@@ -102,6 +105,7 @@ public:
 
 private:
     static juce::MemoryBlock embeddedDll();
+    Outcome changeStream (const juce::String&, bool enable) const;
     Outcome changeDirectly (const juce::StringArray& endpointIds, Action, const juce::String& user) const;
     Outcome move (const juce::String& from, const juce::String& to, const juce::String& user) const;
     Outcome install (const juce::String& endpointId, const juce::String& user, bool replaceEqualizer, void* transaction = nullptr) const;
@@ -121,4 +125,5 @@ private:
     Places places;
     juce::MemoryBlock dll;
     juce::String currentClass;
+    bool streamDll = false;
 };

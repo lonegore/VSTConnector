@@ -1,10 +1,12 @@
 #include "ui/MainView.h"
+#include "ui/ApplicationSheet.h"
 
 #include "app/Strings.h"
 #include "ui/FoldersSheet.h"
 #include "ui/ImportSheet.h"
 #include "ui/SettingsSheet.h"
 #include "ui/SmallSheets.h"
+#include "ui/CableTools.h"
 
 namespace
 {
@@ -72,7 +74,8 @@ void MainView::Tab::paintButton (juce::Graphics& g, bool over, bool down)
 }
 
 MainView::MainView (AppController& appController)
-    : controller (appController), headerBar (appController), directPage (appController, appController.directRoutes()), audioPanel (appController), monitorPanel (appController),
+    : controller (appController), headerBar (appController), cablePage (appController),
+      directPage (appController, appController.directRoutes()), audioPanel (appController), monitorPanel (appController),
       chainPanel (appController), catalogPanel (appController),
       workspace ({ { &audioPanel, "audio", 296, AudioPanel::height, false },
                      { &monitorPanel, "monitoring", 296, MonitorPanel::height, false },
@@ -89,14 +92,32 @@ MainView::MainView (AppController& appController)
     setOpaque (true);
     setWantsKeyboardFocus (true);
 
-    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &directTab, &asioTab, &voiceTab, &pages, &statusBar })
+    for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &virtualDevices, &directTab, &asioTab, &voiceTab, &pages, &statusBar })
         addAndMakeVisible (child);
 
     pages.addAndMakeVisible (workspace);
+    pages.addChildComponent (cablePage);
+    cablePage.onEditor = [this] (std::unique_ptr<Sheet> editor) { openSheet (std::move (editor)); };
+    cablePage.onTools = [this] (size_t selected)
+    {
+        auto tools = std::make_unique<CableTools> (controller, selected);
+        tools->onApoChange = [this] (bool repair) { confirmApoChange (repair); };
+        tools->onInstallDriver = [page = juce::Component::SafePointer<CablePage> (&cablePage)]
+        {
+            if (page) { page->visit(); page->downloadDriver(); }
+        };
+        openSheet (std::move (tools));
+    };
     pages.addChildComponent (directPage);
     pages.addChildComponent (asioWorkspace);
     pages.addChildComponent (voicePanel);
+    virtualDevices.onClick = [this] { openVirtualDevices(); };
     voiceTab.onClick = [this] { showPage (AppController::Page::voice); };
+    voicePanel.onSpeedChanged = [this]
+    {
+        if (voiceTab.getToggleState())
+            statusBar.refresh (false, false, &voicePanel);
+    };
     cableTab.setToggleState (true, juce::dontSendNotification);
     cableTab.onClick = [this] { showDirectPage (false); };
     directTab.onClick = [this] { showDirectPage (true); };
@@ -135,14 +156,25 @@ MainView::MainView (AppController& appController)
         route.addEffect (plugin, route.chain().size());
     };
     asioPanel.onReport = [this] { openSheet (std::make_unique<AsioDetails> (controller.asioRoute())); };
+    directPage.onNewProfile = [this] (auto effects) { askForNewProfile (std::move (effects)); };
+    directPage.onApplications = [this] (ApplicationAudio& audio, const juce::String& path)
+    {
+        auto dialog = std::make_unique<ApplicationSheet> (controller, audio, path);
+        dialog->canEdit = [this] (const auto& exe) { return directPage.canEditApplication (exe); };
+        dialog->beforeSave = [this] (auto& draft) { return directPage.flushApplication (draft); };
+        dialog->onSaved = [this] (const auto& exe) { directPage.applicationsChanged (exe); };
+        openSheet (std::move (dialog));
+    };
     directPage.onQuestion = [this] (Text heading, const juce::String& question, Text confirmation, std::function<void()> accept)
     { openSheet (std::make_unique<QuestionSheet> (heading, question, confirmation, std::move (accept))); };
     statusBar.onDetails = [this]
     {
+        if (voiceTab.getToggleState())
+            return;
         if (asioTab.getToggleState())
             asioPanel.onReport();
         else
-            openSheet (std::make_unique<DetailsSheet> (controller, showingApo(), voiceTab.getToggleState() && ! voicePanel.usesApo()));
+            openSheet (std::make_unique<DetailsSheet> (controller, activePage));
     };
     backdrop.onClick = [this]
     {
@@ -168,6 +200,10 @@ void MainView::showPage (AppController::Page page)
         return;
 
     workspace.cancelDrag();
+    cablePage.cancelDrag();
+    cablePage.resetMeters();
+    if (cablePage.confirming())
+        cablePage.escape();
     directPage.cancelDrag();
     asioWorkspace.cancelDrag();
     voicePanel.cancelDrag();
@@ -176,6 +212,10 @@ void MainView::showPage (AppController::Page page)
     const auto asio = page == AppController::Page::asio;
     const auto voice = page == AppController::Page::voice;
     const auto cable = page == AppController::Page::cable;
+    const auto devices = page == AppController::Page::virtualCable;
+    virtualDevices.setToggleState (devices, juce::dontSendNotification);
+    if (devices)
+        cablePage.visit();
     cableTab.setToggleState (cable, juce::dontSendNotification);
     voiceTab.setToggleState (voice, juce::dontSendNotification);
     directTab.setToggleState (direct, juce::dontSendNotification);
@@ -195,6 +235,7 @@ void MainView::showPage (AppController::Page page)
     for (auto* child : pages.getChildren())
         child->setVisible (true);
     workspace.setInterceptsMouseClicks (cable, cable);
+    cablePage.setInterceptsMouseClicks (devices, devices);
     voicePanel.setInterceptsMouseClicks (voice, voice);
     directPage.setInterceptsMouseClicks (direct, direct);
     asioWorkspace.setInterceptsMouseClicks (asio, asio);
@@ -222,9 +263,10 @@ void MainView::positionPages()
     const auto width = pages.getWidth();
     const auto x = -juce::roundToInt (pagePosition * width);
     workspace.setTopLeftPosition (x, 0);
-    directPage.setTopLeftPosition (x + width, GroupPanel::titleOverhang - 6);
-    asioWorkspace.setTopLeftPosition (x + 2 * width, 0);
-    voicePanel.setTopLeftPosition (x + 3 * width, 0);
+    cablePage.setTopLeftPosition (x + width, 0);
+    directPage.setTopLeftPosition (x + 2 * width, GroupPanel::titleOverhang - 6);
+    asioWorkspace.setTopLeftPosition (x + 3 * width, 0);
+    voicePanel.setTopLeftPosition (x + 4 * width, 0);
     repaint (cableTab.getBounds().getUnion (voiceTab.getBounds()).removeFromBottom (tabLineHeight));
 }
 
@@ -234,6 +276,7 @@ void MainView::finishPageTurn()
     pagePosition = static_cast<double> (activePage);
     positionPages();
     workspace.setVisible (cableTab.getToggleState());
+    cablePage.setVisible (virtualDevices.getToggleState());
     directPage.setVisible (directTab.getToggleState());
     asioWorkspace.setVisible (asioTab.getToggleState());
     voicePanel.setVisible (voiceTab.getToggleState());
@@ -243,8 +286,12 @@ void MainView::finishPageTurn()
 
 void MainView::refresh()
 {
-    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr, asioTab.getToggleState(), voiceTab.getToggleState());
+    if (virtualDevices.getToggleState())
+        cablePage.refresh();
     voiceTab.setButtonText (tr (Text::voiceSpeed));
+    const bool warn = controller.hasDefaultCable();
+    virtualDevices.setButtonText ((warn ? "! " : "") + tr (Text::virtualDevices));
+    virtualDevices.setTooltip (warn ? tr (Text::cableDefaultsWarning) : juce::String());
     cableTab.setButtonText (tr (Text::cableTab));
     directTab.setButtonText (tr (Text::directTab));
     if (directTab.getToggleState())
@@ -261,8 +308,10 @@ void MainView::refresh()
     }
     if (voiceTab.getToggleState())
         voicePanel.refresh();
+    const auto* voice = voiceTab.getToggleState() ? &voicePanel : nullptr;
+    headerBar.refresh (directTab.getToggleState() ? &directPage : nullptr, asioTab.getToggleState(), voice, virtualDevices.getToggleState());
     updateMeterInput();
-    statusBar.refresh (showingApo(), asioTab.getToggleState(), voiceTab.getToggleState());
+    statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, virtualDevices.getToggleState());
 
     if (sheet != nullptr)
         sheet->refresh();
@@ -279,7 +328,7 @@ void MainView::updateMeterInput()
 {
     auto& routes = controller.directRoutes();
     const auto visible = isTimerRunning() && showingApo();
-    routes.showMeters (visible);
+    routes.showMeters (visible || (isTimerRunning() && virtualDevices.getToggleState()));
     if (visible)
         routes.updateMeterInput (directTab.getToggleState() ? directPage.selectedRoute() : voicePanel.selected());
 }
@@ -290,6 +339,8 @@ void MainView::setShowing (bool isShowing)
     {
         stopTimer();
         updateMeterInput();
+        cablePage.resetMeters();
+        cablePage.cancelDrag();
         workspace.cancelDrag();
         directPage.cancelDrag();
         asioWorkspace.cancelDrag();
@@ -319,6 +370,8 @@ void MainView::timerCallback()
         asioPanel.updateMeters (seconds);
     else if (voiceTab.getToggleState())
         voicePanel.updateMeter (seconds);
+    else if (virtualDevices.getToggleState())
+        cablePage.updateMeters (seconds);
     else
         audioPanel.updateMeters (controller.takePeaks(), seconds);
     lastMeterTime = now;
@@ -328,7 +381,10 @@ void MainView::timerCallback()
         if (direct)
             directPage.updateMetrics();
         updateMeterInput();
-        statusBar.refresh (showingApo(), asioTab.getToggleState(), voiceTab.getToggleState());
+        const auto* voice = voiceTab.getToggleState() ? &voicePanel : nullptr;
+        if (voice)
+            headerBar.showVoiceStatus (*voice);
+        statusBar.refresh (showingApo(), asioTab.getToggleState(), voice, virtualDevices.getToggleState());
     }
 }
 
@@ -341,7 +397,9 @@ void MainView::openSheet (std::unique_ptr<Sheet> newSheet)
     sheet->onClose = [this] { closeSheet(); };
     backdrop.setVisible (true);
     addAndMakeVisible (*sheet);
+    updateMeterInput();
     resized();
+    sheet->fadeIn();
 
     if (isShowing())
         sheet->grabKeyboardFocus();
@@ -350,23 +408,42 @@ void MainView::openSheet (std::unique_ptr<Sheet> newSheet)
 void MainView::closeSheet()
 {
     sheet.reset();
+    updateMeterInput();
     backdrop.setVisible (false);
 
     if (focusBeforeSheet != nullptr && focusBeforeSheet->isShowing())
         focusBeforeSheet->grabKeyboardFocus();
 }
 
+void MainView::openVirtualDevices()
+{
+    if (canOpenSheet())
+        showPage (AppController::Page::virtualCable);
+}
+
+void MainView::confirmApoChange (bool repair)
+{
+    auto& routes = controller.directRoutes();
+    const auto names = repair ? routes.namesToRepair() : routes.namesEnabled();
+    if (names.isEmpty() || routes.isChangingSetup()) return;
+    openSheet (std::make_unique<QuestionSheet> (repair ? Text::manageApo : Text::uninstallApoAll,
+        tr (repair ? Text::captureEnableQuestion : Text::uninstallApoAllQuestion, { names.joinIntoString (", ") }),
+        repair ? Text::captureUpdate : Text::uninstallApo, [&routes, repair, names]
+        {
+            if (routes.isChangingSetup() || names != (repair ? routes.namesToRepair() : routes.namesEnabled())) return;
+            if (repair) routes.repair();
+            else routes.disableAll();
+        }));
+}
+
 void MainView::openSettings()
 {
+    if (! canOpenSheet())
+        return;
     auto settings = std::make_unique<SettingsSheet> (controller);
     settings->onDisableMicrophones = [self = juce::Component::SafePointer<MainView> (this)]
     {
-        if (self == nullptr)
-            return;
-        auto& routes = self->controller.directRoutes();
-        self->openSheet (std::make_unique<QuestionSheet> (Text::uninstallApoAll,
-                                                          tr (Text::uninstallApoAllQuestion, { routes.namesEnabled().joinIntoString (", ") }),
-                                                          Text::uninstallApo, [&routes] { routes.disableAll(); }));
+        if (self) self->confirmApoChange (false);
     };
     settings->refresh();
     openSheet (std::move (settings));
@@ -381,8 +458,7 @@ ProfileStore::Entry MainView::selectedProfile() const
 {
     if (cableTab.getToggleState())
         return { controller.activeProfileId(), controller.activeProfileName() };
-    const auto* route = directPage.selectedRoute();
-    const auto id = asioTab.getToggleState() ? controller.asioRoute().sourceProfile() : route ? route->sourceProfile() : juce::String();
+    const auto id = asioTab.getToggleState() ? controller.asioRoute().sourceProfile() : directPage.selectedProfile();
     for (const auto& entry : controller.profiles())
         if (entry.id == id)
             return entry;
@@ -391,15 +467,17 @@ ProfileStore::Entry MainView::selectedProfile() const
 
 juce::PopupMenu MainView::profileCommands()
 {
-    if (voiceTab.getToggleState())
+    if (voiceTab.getToggleState() || virtualDevices.getToggleState())
         return {};
     const auto direct = directTab.getToggleState();
     const auto profile = selectedProfile();
     const auto hasProfile = profile.id.isNotEmpty();
     const auto writable = ! direct || controller.directRoutes().fileState() != DirectRoutes::FileState::unreadable;
-    const auto canSave = direct ? writable && directPage.selectedRoute() != nullptr : asioTab.getToggleState() || hasProfile;
+    const auto application = direct && directPage.selectedApplication().isNotEmpty();
+    const auto canSave = direct ? application || (writable && directPage.selectedRoute() != nullptr) : asioTab.getToggleState() || hasProfile;
+    const auto canChange = ! application || directPage.canEditApplication (directPage.selectedApplication());
     juce::PopupMenu menu;
-    menu.addItem (tr (Text::newProfile), [this] { askForNewProfile(); });
+    menu.addItem (tr (Text::newProfile), canChange, false, [this] { askForNewProfile(); });
     juce::PopupMenu::Item save (tr (Text::save));
     save.shortcutKeyDescription = "Ctrl+S";
     menu.addItem (save.setEnabled (canSave).setAction ([this] { saveProfile (false); }));
@@ -409,7 +487,7 @@ juce::PopupMenu MainView::profileCommands()
         openSheet (std::make_unique<NameSheet> (Text::renameProfile, Text::rename, profile.name,
             [this, profile] (const juce::String& name) { controller.renameProfile (profile.id, name); }));
     });
-    menu.addItem (tr (Text::deleteProfile), hasProfile, false, [this, profile]
+    menu.addItem (tr (Text::deleteProfile), hasProfile && canChange, false, [this, profile]
     {
         auto question = tr (Text::deleteProfileQuestion, { profile.name });
         if (! cableTab.getToggleState() && profile.id == controller.activeProfileId())
@@ -432,17 +510,21 @@ juce::PopupMenu MainView::profileCommands()
     return menu;
 }
 
-void MainView::askForNewProfile()
+void MainView::askForNewProfile (std::vector<EffectRecord> effects)
 {
     const auto direct = directTab.getToggleState();
-    openSheet (std::make_unique<NameSheet> (Text::newProfile, Text::create, controller.uniqueProfileName (tr (Text::defaultProfileName)),
-        [this, direct] (const juce::String& name)
+    const auto path = direct ? directPage.selectedApplication() : juce::String();
+    if (path.isNotEmpty() && ! directPage.canEditApplication (path)) return;
+    const auto initial = path.isEmpty() ? tr (Text::defaultProfileName) : juce::File (path).getFileNameWithoutExtension();
+    openSheet (std::make_unique<NameSheet> (Text::newProfile, Text::create, controller.uniqueProfileName (initial),
+        [this, direct, effects = std::move (effects)] (const juce::String& name)
         {
-            const auto id = controller.createProfile (name, {}, direct ? AppController::ProfileUse::library
+            const auto id = controller.createProfile (name, effects, direct ? AppController::ProfileUse::library
                 : asioTab.getToggleState() ? AppController::ProfileUse::asio : AppController::ProfileUse::cable);
             if (asioTab.getToggleState() && id.isNotEmpty())
                 controller.asioRoute().chooseProfile (id);
-            if (direct && id.isNotEmpty() && controller.directRoutes().fileState() != DirectRoutes::FileState::unreadable)
+            if (direct && id.isNotEmpty() && (directPage.selectedApplication().isNotEmpty()
+                || controller.directRoutes().fileState() != DirectRoutes::FileState::unreadable))
                 directPage.chooseProfile (id);
         }));
 }
@@ -450,6 +532,19 @@ void MainView::askForNewProfile()
 void MainView::saveProfile (bool asCopy)
 {
     const auto direct = directTab.getToggleState();
+    if (const auto path = directPage.selectedApplication(); direct && path.isNotEmpty())
+    {
+        const auto profile = selectedProfile();
+        if (! asCopy && profile.id.isNotEmpty())
+            return directPage.saveApplicationProfile();
+        const auto initial = controller.uniqueProfileName (profile.name.isEmpty() ? juce::File (path).getFileNameWithoutExtension() : profile.name);
+        openSheet (std::make_unique<NameSheet> (Text::saveProfileAs, Text::save, initial,
+            [this, path] (const auto& name)
+            {
+                if (path == directPage.selectedApplication()) directPage.saveApplicationProfile (name);
+            }, Text::profileName));
+        return;
+    }
     auto* route = direct ? directPage.selectedRoute() : nullptr;
     if (direct && (! route || controller.directRoutes().fileState() == DirectRoutes::FileState::unreadable))
         return;
@@ -483,6 +578,9 @@ void MainView::saveProfile (bool asCopy)
 
 bool MainView::keyPressed (const juce::KeyPress& key)
 {
+    if (virtualDevices.getToggleState())
+        return sheet == nullptr && ((key == juce::KeyPress::escapeKey && cablePage.escape())
+               || (key == juce::KeyPress ('m', juce::ModifierKeys::ctrlModifier, 0) && cablePage.toggleMute()));
     if (voiceTab.getToggleState())
         return key == juce::KeyPress::escapeKey && voicePanel.cancelDrag();
     if (key == juce::KeyPress::escapeKey && (workspace.cancelDrag() || directPage.cancelDrag() || asioWorkspace.cancelDrag()))
@@ -526,7 +624,8 @@ void MainView::resized()
     headerBar.setBounds (area.removeFromTop (HeaderBar::height + 2).withTrimmedTop (2));
     auto tabs = area.removeFromTop (32).withTrimmedLeft (theme::gap);
     cableTab.setBounds (tabs.removeFromLeft (122));
-    directTab.setBounds (tabs.removeFromLeft (146));
+    virtualDevices.setBounds (tabs.removeFromLeft (184));
+    directTab.setBounds (tabs.removeFromLeft (122));
     asioTab.setBounds (tabs.removeFromLeft (80));
     voiceTab.setBounds (tabs.removeFromLeft (156));
     statusBar.setBounds (area.removeFromBottom (StatusBar::height - frame));
@@ -537,6 +636,7 @@ void MainView::resized()
 
     pages.setBounds (area);
     workspace.setSize (pages.getWidth(), pages.getHeight());
+    cablePage.setSize (pages.getWidth(), pages.getHeight());
     asioWorkspace.setSize (pages.getWidth(), pages.getHeight());
     voicePanel.setSize (pages.getWidth(), pages.getHeight());
     positionPages();
@@ -568,8 +668,8 @@ void MainView::paint (juce::Graphics& g)
     g.fillRect (work.getX(), cableTab.getBottom() - 1, work.getWidth(), 1);
     g.fillRect (work.getX(), statusBar.getY(), work.getWidth(), 1);
 
-    const Tab* tabs[] = { &cableTab, &directTab, &asioTab, &voiceTab };
-    const auto index = std::clamp (static_cast<int> (pagePosition), 0, 2);
+    const Tab* tabs[] = { &cableTab, &virtualDevices, &directTab, &asioTab, &voiceTab };
+    const auto index = std::clamp (static_cast<int> (pagePosition), 0, static_cast<int> (std::size (tabs)) - 2);
     const auto& from = *tabs[index];
     const auto& to = *tabs[index + 1];
     const auto tab = static_cast<float> (pagePosition - index);

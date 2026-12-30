@@ -11,12 +11,13 @@ public:
 
     std::function<void()> onDetails;
 
-    void refresh (bool showDirect, bool asio = false, bool voice = false);
+    void refresh (bool showDirect, bool asio = false, const class VoicePanel* voice = nullptr, bool virtualCable = false);
     void resized() override;
     void paint (juce::Graphics& g) override;
     void mouseUp (const juce::MouseEvent& event) override;
 
     static constexpr int height = 46;
+    static juce::String timerResolution();
 
 private:
     struct Item
@@ -31,5 +32,5 @@ private:
     AppController& controller;
     std::vector<Item> items;
     juce::TextButton russianButton, englishButton;
-    int itemsRight = 0;
+    bool hasDetails = false;
 };

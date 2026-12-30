@@ -1,6 +1,7 @@
 #include "app/CaptureSetup.h"
 
 #include "apo/CaptureApo.h"
+#include "apo/StreamRoute.h"
 #include "apo/RegistryNames.h"
 #include "app/Sha256.h"
 #include "audio/Wasapi.h"
@@ -87,6 +88,19 @@ public:
     }
 
     bool has (const std::wstring& name) const { return RegQueryValueExW (key, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
+
+    juce::StringArray streamList() const
+    {
+        const auto name = effectAt (firstComposite);
+        if (RegGetValueW (key, nullptr, name.c_str(), RRF_RT_REG_MULTI_SZ, nullptr, nullptr, nullptr)) return {};
+        const auto list = texts (name);
+        for (const auto& value : list)
+        {
+            GUID id {};
+            if (value.length() != 38 || FAILED (CLSIDFromString (value.toWideCharPointer(), &id))) return {};
+        }
+        return list;
+    }
 
     juce::String classId (int slot) const
     {
@@ -291,30 +305,10 @@ LSTATUS createProtected (const CaptureSetup::Places& places, Key& key, const std
     return key.create (places.hive, path, places.needsElevation ? REG_OPTION_BACKUP_RESTORE : REG_OPTION_NON_VOLATILE);
 }
 
-// Sound Control Panel switches a single endpoint. The SDK omits this interface;
-// keep the eleven preceding slots of the Windows 10/11 IPolicyConfig ABI.
-struct __declspec(uuid("F8679F50-850A-41CF-9C72-430F290290C8")) PolicyConfig : IUnknown
-{
-    virtual HRESULT STDMETHODCALLTYPE GetMixFormat() = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat() = 0;
-    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat() = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod() = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetShareMode() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetShareMode() = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint() = 0;
-    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility (LPCWSTR id, BOOL enabled) = 0;
-};
-
 bool setEndpointEnabled (const juce::String& id, bool enabled)
 {
-    constexpr CLSID client { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
-    Microsoft::WRL::ComPtr<PolicyConfig> policy;
-    return SUCCEEDED (CoCreateInstance (client, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&policy)))
-        && SUCCEEDED (policy->SetEndpointVisibility (id.toWideCharPointer(), enabled));
+    auto policy = wasapi::audioPolicy();
+    return policy && SUCCEEDED (policy->SetEndpointVisibility (id.toWideCharPointer(), enabled));
 }
 
 // Let Windows release the old graph and retry if the driver is still busy.
@@ -436,9 +430,8 @@ const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
     return id.startsWith (renderEndpoint) ? outputs : devices;
 }
 
-static juce::String classForHash (const juce::String& digest)
+static juce::String classForHash (const juce::String& digest, CLSID id = apo::captureClass)
 {
-    auto id = apo::captureClass;
     juce::MemoryBlock hash;
     hash.loadFromHexString (digest);
     if (hash.getSize() > apo::buildBytes)
@@ -476,11 +469,118 @@ CaptureSetup::CaptureSetup (Places placesToUse, juce::MemoryBlock dllBytes) : pl
     }
 }
 
-juce::MemoryBlock CaptureSetup::embeddedDll()
+static juce::MemoryBlock dllResource (PCWSTR name)
 {
-    const auto resource = FindResourceW (nullptr, L"CAPTURE_APO", MAKEINTRESOURCEW (10)); // RT_RCDATA
+    const auto resource = FindResourceW (nullptr, name, MAKEINTRESOURCEW (10)); // RT_RCDATA
     const auto loaded = resource != nullptr ? LoadResource (nullptr, resource) : nullptr;
     return loaded != nullptr ? juce::MemoryBlock (LockResource (loaded), SizeofResource (nullptr, resource)) : juce::MemoryBlock();
+}
+
+juce::MemoryBlock CaptureSetup::embeddedDll() { return dllResource (L"CAPTURE_APO"); }
+
+static bool isStreamId (const juce::String& value)
+{
+    GUID id {};
+    return value.length() == 38 && SUCCEEDED (CLSIDFromString (value.toWideCharPointer(), &id)) && apo::isStreamClass (id);
+}
+
+CaptureSetup::StreamState CaptureSetup::streamState (const juce::String& id) const
+{
+    Key fx;
+    if (! places.hive || ! id.startsWith (renderEndpoint) || deviceKey (id).isEmpty()
+        || fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"), KEY_QUERY_VALUE))
+        return StreamState::unsupported;
+    const auto list = fx.streamList();
+    if (std::ranges::none_of (list, [] (const auto& s) { return ! isStreamId (s); }))
+        return StreamState::unsupported;
+    for (const auto& value : list)
+        if (isStreamId (value))
+        {
+            const auto bytes = places.needsElevation ? dllResource (L"STREAM_APO") : dll;
+            return value.equalsIgnoreCase (classForHash (sha256 (bytes), apo::streamClass))
+                 ? StreamState::installed : StreamState::outdated;
+        }
+    if (! isActive (id) || fx.has (effectAt (stream)) || fx.number (effectsOffValue).value_or (0)
+        || ! fx.texts (modesAt (stream)).contains (juce::String (defaultMode), true))
+        return StreamState::unsupported;
+    return isProtectedAudioDisabled (places) ? StreamState::available : StreamState::protectedAudio;
+}
+
+CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, bool enable) const
+{
+    const auto before = streamState (id);
+    if (enable ? before != StreamState::available
+               : before != StreamState::installed && before != StreamState::outdated)
+        return { Outcome::Kind::blocked, ERROR_NOT_SUPPORTED };
+    Key fx;
+    if (fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"),
+                 places.needsElevation ? KEY_QUERY_VALUE : KEY_QUERY_VALUE | KEY_SET_VALUE))
+        return { Outcome::Kind::failed, ERROR_ACCESS_DENIED };
+    const auto original = fx.streamList();
+    auto next = original;
+    for (int i = next.size(); --i >= 0;)
+        if (isStreamId (next[i])) next.remove (i);
+    if (next.isEmpty() || (enable != (next == original))) return { Outcome::Kind::failed, ERROR_RETRY };
+    const bool active = isActive (id);
+    wasapi::ComPtr<IMMDeviceEnumerator> devices;
+    wasapi::ComPtr<wasapi::PolicyConfig> policy;
+    juce::StringArray defaults;
+    const auto primary = [&] (ERole role) -> juce::String
+    {
+        wasapi::ComPtr<IMMDevice> device;
+        if (SUCCEEDED (devices->GetDefaultAudioEndpoint (eRender, role, &device))) return wasapi::readId (*device.Get());
+        return {};
+    };
+    if (places.needsElevation)
+    {
+        policy = wasapi::audioPolicy();
+        if (! policy || FAILED (wasapi::createEnumerator (devices))) return { Outcome::Kind::failed, ERROR_NOT_READY };
+        for (auto role : { eConsole, eMultimedia, eCommunications })
+        {
+            defaults.add (primary (role));
+            if (active && defaults[int (role)].isEmpty()) return { Outcome::Kind::failed, ERROR_NOT_READY };
+        }
+    }
+    const auto apply = [&] (const juce::StringArray& expected, const juce::StringArray& target)
+    {
+        if (fx.streamList() != expected) return false;
+        if (! places.needsElevation) return fx.setList (effectAt (firstComposite), target) == ERROR_SUCCESS;
+        std::vector<PWSTR> entries;
+        for (const auto& s : target) entries.push_back (const_cast<PWSTR> (static_cast<PCWSTR> (s.toWideCharPointer())));
+        const PROPERTYKEY property { { 0xd04e05a6, 0x594b, 0x4fb6, { 0xa8, 0x0d, 0x01, 0xaf, 0x5e, 0xed, 0x7d, 0x1d } }, firstComposite };
+        PROPVARIANT value {};
+        value.vt = VT_VECTOR | VT_LPWSTR;
+        value.calpwstr = { static_cast<ULONG> (entries.size()), entries.data() };
+        return SUCCEEDED (policy->SetPropertyValue (id.toWideCharPointer(), TRUE, property, &value)) && fx.streamList() == target;
+    };
+    const auto refresh = [&]
+    {
+        if (! active) return true;
+        bool ok = isActive (id) ? restartEndpoint (id).kind == Outcome::Kind::done
+                                : enableAfterRestart ([&] { return places.setEndpointEnabled (id, true) && isActive (id); });
+        if (policy)
+            for (auto role : { eConsole, eMultimedia, eCommunications })
+            {
+                const auto& saved = defaults[int (role)];
+                if (! saved.equalsIgnoreCase (primary (role)))
+                {
+                    if (FAILED (policy->SetDefaultEndpoint (saved.toWideCharPointer(), role))) ok = false;
+                    Sleep (100);
+                    if (! saved.equalsIgnoreCase (primary (role))) ok = false;
+                }
+            }
+        return ok;
+    };
+    if (enable)
+    {
+        if (const auto error = registerDll()) return { Outcome::Kind::failed, error };
+        next.add (currentClass);
+    }
+    const bool changed = apply (original, next) && refresh();
+    if (! changed && apply (next, original)) refresh();
+    const auto cleanup = unregisterUnused();
+    if (! changed || cleanup) return { Outcome::Kind::failed, cleanup ? cleanup : ERROR_RETRY };
+    return {};
 }
 
 juce::String CaptureSetup::currentUser()
@@ -648,7 +748,7 @@ CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) con
 namespace
 {
 
-const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio" }; // CaptureSetup::Action order
+const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio", "stream-on", "stream-off" };
 
 /** A separate process can finish re-enabling the endpoint even if the UI closes. */
 CaptureSetup::Outcome runHelper (const std::wstring& program, const std::wstring& parameters, bool elevate)
@@ -708,6 +808,15 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
         || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
         return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
 
+    if (action == Action::streamOn || action == Action::streamOff)
+    {
+        if (endpointIds.size() != 1) return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
+        auto setup = *this;
+        setup.streamDll = true;
+        if (places.needsElevation) setup.dll = dllResource (L"STREAM_APO");
+        setup.currentClass = classForHash (sha256 (setup.dll), apo::streamClass);
+        return setup.changeStream (endpointIds[0], action == Action::streamOn);
+    }
     if (action == Action::restartEndpoint)
         return restartEndpoint (endpointIds[0]);
     if (action == Action::restartAudio)
@@ -928,6 +1037,14 @@ juce::File CaptureSetup::dllOf (const juce::String& classId) const
     return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
 }
 
+juce::String CaptureSetup::installedBuild() const
+{
+    const auto file = dllOf (currentClass);
+    if (! isCurrent (file)) return {};
+    const auto version = file.getVersion();
+    return version.isNotEmpty() ? version : sha256 (dll).substring (0, 12);
+}
+
 bool CaptureSetup::isCurrent (const juce::File& file) const
 {
     juce::MemoryBlock found;
@@ -943,7 +1060,7 @@ juce::uint32 CaptureSetup::registerDll() const
     if (dll.isEmpty())
         return ERROR_RESOURCE_DATA_NOT_FOUND;
 
-    const auto file = places.folder.getChildFile ("CaptureApo-" + juce::Uuid().toString().substring (0, 8) + ".dll");
+    const auto file = places.folder.getChildFile (juce::String (streamDll ? "StreamApo-" : "CaptureApo-") + juce::Uuid().toString().substring (0, 8) + ".dll");
     if (! places.folder.createDirectory() || ! file.replaceWithData (dll.getData(), dll.getSize()) || ! isCurrent (file))
     {
         file.deleteFile();
@@ -956,7 +1073,7 @@ juce::uint32 CaptureSetup::registerDll() const
     keep (server.set (L"ThreadingModel", std::wstring (L"Both")));
     keep (effect.create (places.hive, wide (places.classes + effectList + currentClass)));
     for (const auto& [name, value] : std::initializer_list<std::pair<const wchar_t*, std::wstring>> {
-             { L"FriendlyName", L"VST Connector Capture" }, { L"Copyright", L"VST Connector" },
+             { L"FriendlyName", streamDll ? L"VST Connector SFX" : L"VST Connector Capture" }, { L"Copyright", L"VST Connector" },
              { L"APOInterface0", L"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}" } }) // IAudioProcessingObject
         keep (effect.set (name, value));
     for (const auto& [name, value] : std::initializer_list<std::pair<const wchar_t*, DWORD>> {
@@ -1057,6 +1174,8 @@ bool CaptureSetup::classesInUse (juce::StringArray& result) const
             if (opened != ERROR_SUCCESS)
                 return false;
             result.addArray (effects.texts (effectAt (endpoint), &complete));
+            if (! complete) return false;
+            result.addArray (effects.texts (effectAt (firstComposite), &complete));
             if (! complete)
                 return false;
         }
@@ -1075,9 +1194,10 @@ juce::uint32 CaptureSetup::unregisterUnused() const
     if (all.open (places.hive, wide (places.classes + effectList), KEY_ENUMERATE_SUB_KEYS) == ERROR_SUCCESS)
         known = all.subKeys();
 
-    const auto uninstalling = std::none_of (used.begin(), used.end(), isOurClass);
+    const auto ours = [this] (const auto& id) { return streamDll ? isStreamId (id) : isOurClass (id); };
+    const auto uninstalling = std::none_of (used.begin(), used.end(), ours);
     for (const auto& classId : known)
-        if (isOurClass (classId) && ! used.contains (classId, true))
+        if (ours (classId) && ! used.contains (classId, true))
         {
             // audiodg can still need the old COM class after the last endpoint switched to a new one.
             if (! discard (dllOf (classId), uninstalling))
@@ -1086,7 +1206,7 @@ juce::uint32 CaptureSetup::unregisterUnused() const
             RegDeleteTreeW (places.hive, wide (places.classes + effectList + classId).c_str());
         }
 
-    if (uninstalling)
+    if (uninstalling && std::ranges::none_of (used, isStreamId) && std::ranges::none_of (used, isOurClass))
     {
         const auto restored = restoreProtectedAudio();
         if (restored == 0)
@@ -1102,7 +1222,7 @@ juce::uint32 CaptureSetup::unregisterUnused() const
 /** Windows Audio may keep the DLL loaded for a while. */
 bool CaptureSetup::discard (const juce::File& oldDll, bool uninstalling) const
 {
-    if (oldDll.getParentDirectory() != places.folder || ! oldDll.getFileName().startsWith ("CaptureApo-"))
+    if (oldDll.getParentDirectory() != places.folder || ! oldDll.getFileName().startsWith (streamDll ? "StreamApo-" : "CaptureApo-"))
         return true;
     if (! uninstalling)
         return oldDll.deleteFile(); // If locked, keep both registrations and retry on the next setup.

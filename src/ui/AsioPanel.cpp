@@ -5,7 +5,7 @@ AsioPanel::AsioPanel (AppController& controller) : app (controller), route (app.
 {
     for (auto* child : std::initializer_list<juce::Component*> { &driverLabel, &driver, &refreshButton, &inputLabel, &input,
             &outputLabel, &output, &inMeter, &outMeter, &rateLabel, &rate, &bufferLabel, &buffer, &sendLabel, &send,
-            &levelLabel, &levelValue, &level, &panel, &report, &start, &mute })
+            &levelLabel, &levelValue, &level, &applyLevel, &panel, &report, &start, &mute })
         addAndMakeVisible (child);
     for (auto* label : { &driverLabel, &inputLabel, &outputLabel, &rateLabel, &bufferLabel, &sendLabel })
         label->setColour (juce::Label::textColourId, theme::secondaryText);
@@ -28,8 +28,15 @@ AsioPanel::AsioPanel (AppController& controller) : app (controller), route (app.
     };
     level.onValueChange = [this]
     {
-        route.setSendLevelDb (juce::roundToInt (level.getValue()));
+        applyLevel.setEnabled (level.isEnabled() && level.getValue() != route.sendLevelDb());
         levelValue.setText (level.getTextFromValue (level.getValue()), juce::dontSendNotification);
+    };
+    applyLevel.setEnabled (false);
+    applyLevel.onClick = [this]
+    {
+        route.setSendLevelDb (juce::roundToInt (level.getValue()));
+        applyLevel.setEnabled (false);
+        refresh();
     };
     mute.onClick = [this] { route.toggleMute(); };
     start.onClick = [this]
@@ -129,9 +136,12 @@ void AsioPanel::refresh()
     levelLabel.setText (tr (Text::asioGuitarLevel), juce::dontSendNotification);
     level.setTitle (tr (Text::asioGuitarLevel));
     level.setTooltip (tr (Text::asioGuitarLevelHint));
-    level.setValue (route.sendLevelDb(), juce::dontSendNotification);
-    levelValue.setText (level.getTextFromValue (route.sendLevelDb()), juce::dontSendNotification);
+    applyLevel.setButtonText (tr (Text::cableApply));
+    if (! applyLevel.isEnabled() || levelDestination != route.sendId())
+        level.setValue (route.sendLevelDb(), juce::dontSendNotification);
+    levelDestination = route.sendId();
     level.setEnabled (route.sendId().isNotEmpty());
+    level.onValueChange();
     level.setAlpha (level.isEnabled() ? 1.0f : 0.4f);
     refreshButton.setEnabled (! running);
     refreshButton.setTitle (tr (Text::asioReset));
@@ -177,7 +187,9 @@ void AsioPanel::resized()
     auto volume = area.removeFromTop (18);
     levelValue.setBounds (volume.removeFromRight (62));
     levelLabel.setBounds (volume);
-    level.setBounds (area.removeFromTop (24));
+    auto track = area.removeFromTop (24);
+    applyLevel.setBounds (track.removeFromRight (97).expanded (0, 2));
+    level.setBounds (track.withTrimmedRight (8));
     area.removeFromTop (10);
     auto buttons = area.removeFromTop (theme::controlHeight);
     start.setBounds (buttons.removeFromLeft ((buttons.getWidth() - 8) / 2));

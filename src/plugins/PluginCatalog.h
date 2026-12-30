@@ -46,6 +46,7 @@ public:
     bool isEmpty() const noexcept { return scanned.empty(); }
 
     const ScannedModule* find (const juce::String& path) const;
+    const juce::PluginDescription* resolve (const juce::PluginDescription&) const;
 
     /** Adds the module or replaces the entry with the same path. */
     void put (ScannedModule module);

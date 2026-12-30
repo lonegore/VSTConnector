@@ -109,7 +109,13 @@ public:
             View newView (static_cast<Exchange*> (MapViewOfFile (newBlock.get(), FILE_MAP_WRITE, 0, 0, sizeof (Exchange))));
             if (! newView)
                 return HRESULT_FROM_WIN32 (GetLastError());
+#if defined(VSTC_STREAM_SFX)
+            new (newView.get()) Exchange();
+            newView->left = 1; // No audio exchange until the observer identifies this exact stream.
+            if (! publish (*newView, endpointId, format, static_cast<std::uint64_t> (now.QuadPart)))
+#else
             if (! publish (*new (newView.get()) Exchange(), endpointId, format, static_cast<std::uint64_t> (now.QuadPart)))
+#endif
                 return E_INVALIDARG;
 
             requested = std::move (newEvent);

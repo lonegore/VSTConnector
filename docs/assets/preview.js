@@ -7,7 +7,7 @@ const ru = document.documentElement.lang === 'ru';
 const t = (en, russian) => ru ? russian : en;
 const number = (value, digits = 1) => value.toFixed(digits).replace('.', t('.', ','));
 const ms = t('ms', 'мс'), seconds = t('s', 'с'), hz = t('Hz', 'Гц');
-const tabs = [t('Virtual cable', 'Через кабель'), t('Cable-free APO', 'Без кабеля APO'), 'ASIO', t('Voice speed', 'Скорость голоса')];
+const tabs = [t('Via cable', 'Через кабель'), t('Cable-free', 'Без кабеля'), 'ASIO', t('Voice speed', 'Скорость голоса')];
 const inputs = ['Studio USB Microphone', 'Headset Microphone', 'Line In'];
 const outputs = ['Line 1 (Virtual Audio Cable)', 'Studio Headphones', 'USB Speakers',
   'Discord (Virtual Audio Cable)', 'Browser (Virtual Audio Cable)'];
@@ -356,7 +356,7 @@ function showSettings() {
     ${check('auto', t('Start processing automatically', 'Автоматически запускать обработку'), preferences.auto)}
     ${pair(select('inChannels', t('Input channels', 'Каналы входа'), channels, preferences.inChannels),
       select('outChannels', t('Output channels', 'Каналы выхода'), channels, preferences.outChannels))}
-    <p>VST Connector 0.5.0 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
+    <p>VST Connector 0.6.0 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
   </div>`);
 }
 function updateDelay() {

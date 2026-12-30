@@ -8,6 +8,8 @@
 #include <mutex>
 #include <thread>
 
+class CableInsert;
+
 /** The program's end of one cable-free microphone. Windows Audio offers a session for every stream of the
     device; the host finds it, processes its packets and looks for the next one when it ends.
 
@@ -26,11 +28,14 @@ public:
     std::function<void()> onChange;
 
     void start (const juce::String& endpointId);
+    std::shared_ptr<CableInsert> cableInsert() const { return insert; }
+    bool usingCable() const noexcept { return fromCable.load(); }
     const juce::String& mixToken() const { return guitar.token(); }
 
     /** False if a plugin hangs in its callback: its thread can then never be joined, so all stays as it is. */
     bool stop();
     bool isProcessing() const noexcept override { return worker.joinable(); }
+    auto workerHandle() noexcept { return worker.joinable() ? worker.native_handle() : nullptr; }
 
     /** A new device can play its ready prefix. Later replacements wait for the full chain. */
     void beginStartup() noexcept { loading = Loading::startup; }
@@ -40,12 +45,7 @@ public:
 
     /** Silences the answers after the effects. The stream stays silent if this program ends while muted. */
     void setMuted (bool shouldBeMuted) noexcept;
-    void setEffectsStopped (bool stopped) noexcept
-    {
-        effectsStopped = stopped;
-        if (stopped)
-            voiceSpeed().reset();
-    }
+    void setEffectsStopped (bool stopped) noexcept;
 
     enum class Link
     {
@@ -83,6 +83,7 @@ private:
 
     const juce::String prefix;
     juce::String endpoint;
+    std::shared_ptr<CableInsert> insert;
     juce::AudioBuffer<float> block;
     MicrophoneMix guitar;
     juce::LinearSmoothedValue<float> level { 1.0f }; // audio thread
@@ -96,7 +97,7 @@ private:
     std::atomic<std::uint64_t> prepared { 0 }; // the session that the effects are ready for
     enum class Loading { ready, startup, held };
     std::atomic<Loading> loading { Loading::ready };
-    std::atomic<bool> connected { false }, muted { false }, effectsStopped { false };
+    std::atomic<bool> connected { false }, muted { false }, effectsStopped { false }, fromCable { false };
     std::atomic<int> processed { 0 }, lost { 0 };
     std::atomic<int> lastFrames { 0 };
     std::atomic<std::uint64_t> lastPacket { 0 };

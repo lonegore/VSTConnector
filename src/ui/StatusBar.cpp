@@ -1,12 +1,24 @@
 #include "ui/StatusBar.h"
+#include "ui/VoicePanel.h"
 
 #include "app/Strings.h"
 #include "app/DirectRoutes.h"
 #include "app/AsioRoute.h"
 
+// NtQueryTimerResolution returns the system value in 100 ns units. No timer request.
+juce::String StatusBar::timerResolution()
+{
+    using Query = long (__stdcall*) (unsigned long*, unsigned long*, unsigned long*);
+    static juce::DynamicLibrary ntdll ("ntdll.dll");
+    static const auto query = reinterpret_cast<Query> (ntdll.getFunction ("NtQueryTimerResolution"));
+    unsigned long minimum {}, maximum {}, current {};
+    if (! query || query (&minimum, &maximum, &current) < 0 || current == 0)
+        return juce::String::charToString (0x2014);
+    return formatNumber (current * 0.1, current % 10 == 0 ? 0 : 1);
+}
+
 namespace
 {
-
 /** Plain text that acts as a button. */
 class LanguageLook final : public juce::LookAndFeel_V4
 {
@@ -41,6 +53,7 @@ StatusBar::StatusBar (AppController& appController) : controller (appController)
     {
         addAndMakeVisible (button);
         button->setMouseClickGrabsKeyboardFocus (false);
+        button->setMouseCursor (juce::MouseCursor::PointingHandCursor);
         button->setLookAndFeel (&languageLook());
     }
 
@@ -53,9 +66,14 @@ StatusBar::StatusBar (AppController& appController) : controller (appController)
     setWantsKeyboardFocus (false);
 }
 
-void StatusBar::refresh (bool showDirect, bool asio, bool voice)
+void StatusBar::refresh (bool showDirect, bool asio, const VoicePanel* voice, bool virtualCable)
 {
-    setTooltip (tr (asio ? Text::asioReport : Text::audioDetails));
+    if (hasDetails != (voice == nullptr))
+    {
+        hasDetails = voice == nullptr;
+        setMouseCursor (hasDetails ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+    setTitle (hasDetails ? tr (asio ? Text::asioReport : Text::audioDetails) : juce::String());
     russianButton.setToggleState (currentLanguage() == Language::russian, juce::dontSendNotification);
     englishButton.setToggleState (currentLanguage() == Language::english, juce::dontSendNotification);
 
@@ -67,6 +85,23 @@ void StatusBar::refresh (bool showDirect, bool asio, bool voice)
             repaint();
         }
     };
+    if (voice)
+    {
+        display ({ { {}, voice->usesApo() ? juce::String ("Windows APO") : tr (Text::voiceCable) },
+                   { tr (Text::voiceSpeed), voice->speedText() }, { tr (Text::voiceDelay), voice->delayText() } });
+        return;
+    }
+    if (virtualCable)
+    {
+        const auto missed = controller.missedCableTicks();
+        std::vector<Item> next { { {}, tr (Text::cableFormat, { juce::String (controller.cableOptions().interval) }) },
+                                 { tr (Text::systemTimer), timerResolution() },
+                                 { {}, tr (Text::cableSkipped) + ": " + juce::String (missed), missed > 0 } };
+        if (controller.simulatesCables())
+            next.push_back ({ {}, tr (Text::cableSimulation) });
+        display (std::move (next));
+        return;
+    }
     if (asio)
     {
         const auto& guitar = controller.asioRoute();
@@ -96,9 +131,9 @@ void StatusBar::refresh (bool showDirect, bool asio, bool voice)
         return;
     }
 
-    const auto& engine = voice ? controller.voiceCable() : controller.audioEngine();
+    const auto& engine = controller.audioEngine();
     const auto isRunning = engine.isRunning();
-    const auto rate = isRunning ? engine.sampleRateHz() : voice ? 0.0 : controller.audioState().route().input.sampleRateHz;
+    const auto rate = isRunning ? engine.sampleRateHz() : controller.audioState().route().input.sampleRateHz;
     const auto frames = isRunning ? engine.blockFrames() : controller.appSettings().bufferFrames;
     const auto dash = juce::String::charToString (0x2014);
     const auto milliseconds = [&dash, rate] (int count)
@@ -109,8 +144,7 @@ void StatusBar::refresh (bool showDirect, bool asio, bool voice)
         { {}, "WASAPI Shared" },
         { {}, rate > 0.0 ? formatRate (rate) : dash },
         { tr (Text::buffer), milliseconds (frames) },
-        { tr (voice ? Text::output : Text::pluginLatency), voice ? (isRunning ? formatRate (engine.outputFormat().sampleRateHz) : dash)
-                                                                     : milliseconds (controller.chain().latencySamples()) },
+        { tr (Text::pluginLatency), milliseconds (controller.chain().latencySamples()) },
         { tr (Text::dropouts), juce::String (dropouts), dropouts > 0 },
     });
 }
@@ -156,13 +190,12 @@ void StatusBar::paint (juce::Graphics& g)
         write (item.value, item.isWarning ? theme::warning : index == 1 ? theme::secondaryText : theme::text);
     }
 
-    itemsRight = x;
     g.setColour (theme::disabledText);
     g.drawText ("/", russianButton.getRight(), 0, englishButton.getX() - russianButton.getRight(), getHeight(), juce::Justification::centred, false);
 }
 
 void StatusBar::mouseUp (const juce::MouseEvent& event)
 {
-    if (event.x < itemsRight && getLocalBounds().contains (event.getPosition()) && onDetails)
+    if (hasDetails && event.x < russianButton.getX() && getLocalBounds().contains (event.getPosition()) && onDetails)
         onDetails();
 }

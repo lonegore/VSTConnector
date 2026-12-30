@@ -10,8 +10,12 @@ class VoicePanel final : public juce::Component
 {
 public:
     explicit VoicePanel (AppController&);
+    std::function<void()> onSpeedChanged;
     bool usesApo() const { return sourceId.isNotEmpty(); }
     DirectRoute* selected() const;
+    AppController::Status effectStatus() const;
+    juce::String speedText() const { return speedValue.getText(); }
+    juce::String delayText() const { return delayValue.getText(); }
     bool cancelDrag() { return workspace.cancelDrag(); }
     void refresh();
     void updateMeter (double seconds);

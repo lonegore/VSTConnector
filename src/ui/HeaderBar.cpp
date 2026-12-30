@@ -1,5 +1,6 @@
 #include "ui/HeaderBar.h"
 #include "ui/DirectPage.h"
+#include "ui/VoicePanel.h"
 
 #include "app/DirectRoutes.h"
 #include "app/AsioRoute.h"
@@ -43,7 +44,6 @@ juce::Colour statusColour (AppController::Status status)
     return theme::secondaryText;
 }
 
-/** Names the modes only where it matters: without a cable-free microphone there is just one. */
 StatusLine currentStatus (AppController& controller, const juce::String& separator)
 {
     const auto cable = controller.status(), direct = controller.directRoutes().status();
@@ -52,18 +52,21 @@ StatusLine currentStatus (AppController& controller, const juce::String& separat
     const auto asio = controller.asioRoute().status();
     const auto voice = controller.voiceCable().isRunning() ? (controller.appSettings().muted ? AppController::Status::muted : AppController::Status::running)
                                                           : AppController::Status::stopped;
-    if (direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices()
+    const auto devices = controller.virtualCableStatus();
+    if (devices == AppController::Status::stopped && direct == AppController::Status::stopped && ! controller.directRoutes().hasDevices()
         && asio == AppController::Status::stopped && voice == AppController::Status::stopped)
         return { statusName (cable), cable };
     if (cable != AppController::Status::stopped)
         parts.add (tr (Text::cableTab) + ": " + statusName (cable));
+    if (devices != AppController::Status::stopped)
+        parts.add (tr (Text::virtualDevices) + ": " + statusName (devices));
     if (direct != AppController::Status::stopped || controller.directRoutes().hasDevices())
         parts.add (tr (Text::directMode) + ": " + statusName (direct));
     if (asio != AppController::Status::stopped)
         parts.add ("ASIO: " + statusName (asio));
     if (voice != AppController::Status::stopped)
         parts.add (tr (Text::voiceSpeed) + ": " + statusName (voice));
-    return { parts.joinIntoString (separator), std::max ({ cable, direct, asio, voice }) };
+    return { parts.joinIntoString (separator), std::max ({ cable, devices, direct, asio, voice }) };
 }
 
 HeaderBar::HeaderBar (AppController& appController) : controller (appController)
@@ -84,35 +87,46 @@ HeaderBar::HeaderBar (AppController& appController) : controller (appController)
         button->setWantsKeyboardFocus (false);
 }
 
-void HeaderBar::refresh (const DirectPage* direct, bool asio, bool voice)
+void HeaderBar::showVoiceStatus (const VoicePanel& voice)
 {
-    profileLabel.setVisible (! voice);
-    profileBox.setVisible (! voice);
-    profilesButton.setVisible (! voice);
+    const auto state = voice.effectStatus();
+    const auto text = state == AppController::Status::stopped ? tr (Text::voiceIdle) : statusName (state);
+    if (statusText == text && statusColour == ::statusColour (state))
+        return;
+    statusText = text;
+    statusColour = ::statusColour (state);
+    statusIsActive = state != AppController::Status::stopped;
+    repaint();
+}
+
+void HeaderBar::refresh (const DirectPage* direct, bool asio, const VoicePanel* voice, bool virtualCable)
+{
+    profileLabel.setVisible (! voice && ! virtualCable);
+    profileBox.setVisible (! voice && ! virtualCable);
+    profilesButton.setVisible (! voice && ! virtualCable);
     profileLabel.setText (tr (Text::profile), juce::dontSendNotification);
     profilesButton.setButtonText (tr (Text::profilesButton));
     settingsButton.setButtonText (tr (Text::settings));
     const auto* selected = direct ? direct->selectedRoute() : nullptr;
     const auto id = asio ? controller.asioRoute().sourceProfile()
-                         : ! direct ? controller.activeProfileId() : selected ? selected->sourceProfile() : juce::String();
-    profileBox.setEnabled (! direct || selected != nullptr);
+                         : ! direct ? controller.activeProfileId() : direct->selectedProfile();
+    profileBox.setEnabled (! direct || selected || (direct->selectedApplication().isNotEmpty()
+                                                   && direct->canEditApplication (direct->selectedApplication())));
     profileBox.refresh (controller, id, direct != nullptr || asio);
     const auto unsaved = ! direct && ! asio && controller.hasUnsavedChanges();
     profileBox.setTooltip (profileBox.getText() + (unsaved ? "\n" + tr (Text::unsavedChanges) : juce::String()));
 
-    auto loading = controller.preparingPlugin();
-    if (loading.isEmpty())
+    if (voice)
+        return showVoiceStatus (*voice);
+    const auto state = virtualCable ? controller.virtualCableStatus() : direct ? controller.directRoutes().status()
+                     : asio ? controller.asioRoute().status() : controller.status();
+    auto loading = virtualCable ? juce::String() : direct ? controller.directRoutes().loadingEffect()
+                 : asio ? controller.asioRoute().loadingEffect() : controller.preparingPlugin();
+    if (! direct && ! asio && ! virtualCable && loading.isEmpty())
         loading = controller.loadingEffect();
-    if (loading.isEmpty())
-        loading = controller.directRoutes().loadingEffect();
-    const auto asioStatus = controller.asioRoute().status();
-    if (asio)
-        loading = controller.asioRoute().loadingEffect();
-    const auto current = asio ? StatusLine { statusName (asioStatus), asioStatus } : currentStatus (controller, "     ");
-    statusText = loading.isNotEmpty() ? tr (Text::loadingEffect, { loading }) : current.text;
-    shortStatusText = loading.isNotEmpty() ? statusText : statusName (current.status);
-    statusColour = loading.isNotEmpty() ? theme::warning : ::statusColour (current.status);
-    statusIsActive = loading.isNotEmpty() || current.status != AppController::Status::stopped;
+    statusText = loading.isNotEmpty() ? tr (Text::loadingEffect, { loading }) : statusName (state);
+    statusColour = loading.isNotEmpty() ? theme::warning : ::statusColour (state);
+    statusIsActive = loading.isNotEmpty() || state != AppController::Status::stopped;
     repaint();
 }
 
@@ -168,6 +182,5 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setFont (theme::font());
     const auto textX = statusX + 18;
     const auto space = (profileLabel.isVisible() ? profileLabel.getX() : settingsButton.getX()) - textX - 8;
-    const auto fits = juce::GlyphArrangement::getStringWidthInt (theme::font(), statusText) < space;
-    g.drawText (fits ? statusText : shortStatusText, textX, 0, space, getHeight(), juce::Justification::centredLeft, true);
+    g.drawText (statusText, textX, 0, space, getHeight(), juce::Justification::centredLeft, true);
 }

@@ -3,6 +3,7 @@
 #include "app/AppController.h"
 #include "app/Strings.h"
 #include "ui/Sheet.h"
+#include "ui/DropDown.h"
 
 /** Asks for the name of a profile. */
 class NameSheet final : public Sheet
@@ -60,7 +61,7 @@ private:
 class DetailsSheet final : public Sheet, private juce::Timer
 {
 public:
-    explicit DetailsSheet (AppController& controller, bool showDirect = false, bool voiceCable = false);
+    explicit DetailsSheet (AppController& controller, AppController::Page page = AppController::Page::cable);
 
     void refresh() override;
     void resized() override;
@@ -79,11 +80,13 @@ private:
     void timerCallback() override { refresh(); }
     std::vector<Line> cableLines() const;
     std::vector<Line> directLines() const;
+    std::vector<Line> virtualLines();
+    DropDown scope;
     juce::Rectangle<int> lineArea (int index) const;
     void pointAt (juce::Point<int> position);
 
     AppController& controller;
-    const bool direct, voice;
+    const bool direct, voice, virtualCable;
     std::vector<Line> lines;
     int pointedLine = -1;
     TextLabel hint { theme::secondaryText, juce::Justification::topLeft };

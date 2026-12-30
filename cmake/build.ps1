@@ -51,19 +51,24 @@ try {
 
         # Check the final archive, even when older packages are still in the build folder.
         $config = Get-Content -Raw -LiteralPath "build/$Preset/CPackConfig.cmake"
-        if ($config -cnotmatch 'set\(CPACK_PACKAGE_FILE_NAME "(VST-Connector-[0-9.]+(?:-beta\.[0-9]+)?-x64)"\)') {
+        if ($config -cnotmatch 'set\(CPACK_PACKAGE_FILE_NAME "(VST-Connector-([0-9]+\.[0-9]+\.[0-9]+)(?:-beta\.[0-9]+)?-x64)"\)') {
             throw 'Unexpected CPack archive name.'
         }
         $name = $Matches[1]
+        $version = $Matches[2]
+        $program = Get-Item -LiteralPath "build/$Preset/VSTConnector_artefacts/$Preset/VST Connector.exe"
+        if ($program.VersionInfo.FileVersion -cne $version) { throw "Expected EXE version $version in $name." }
         $path = "build/$Preset/$name.zip"
+        # Match the download and extraction limits enforced by Updates.cpp.
+        if ((Get-Item -LiteralPath $path).Length -gt 32MB) { throw 'ZIP exceeds the updater download limit.' }
         $expected = @(
             'VST Connector.exe', 'README.md', 'README.ru.md', 'ASIO.md', 'LICENSE'
-            'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/icon.png'
+            'docs/ARCHITECTURE.md', 'docs/TESTING.md', 'docs/THIRD_PARTY.md', 'docs/CABLES-0.6.0.md', 'docs/CHANGES-0.6.0.md', 'tests/sar/README.md', 'docs/icon.png'
             'licenses/FST.txt', 'licenses/JUCE.md', 'licenses/VST3-SDK.txt', 'licenses/LV2.txt', 'licenses/ASIO.txt'
             'licenses/HarfBuzz.txt', 'licenses/SheenBidi.txt', 'licenses/libpng.txt', 'licenses/jpeglib.txt', 'licenses/zlib.txt'
             foreach ($lang in 'en', 'ru') {
                 "docs/download-$lang.png"
-                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'voice', 'voice-cable', 'settings', 'import', 'folders') { "docs/screenshots/0.5.0/$page-$lang.png" }
+                foreach ($page in 'main', 'direct', 'asio', 'asio-mix', 'voice', 'voice-cable', 'settings', 'import', 'folders', 'application-profile', 'application-group', 'virtual-aligned') { "docs/screenshots/$version/$page-$lang.png" }
             }
         )
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -73,6 +78,15 @@ try {
             $diff = Compare-Object ($expected | ForEach-Object { "$name/$_" }) $files.FullName -CaseSensitive
             if ($diff) { throw "Unexpected or missing package files: $($diff.InputObject -join ', ')" }
             if ($files | Where-Object Length -eq 0) { throw 'Empty file in package.' }
+            $entry = $zip.GetEntry("$name/VST Connector.exe")
+            if ($entry.Length -gt 64MB) { throw 'EXE exceeds the updater extraction limit.' }
+            $stream = $entry.Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $program.FullName).Hash) {
+                    throw 'Packaged EXE differs from the built program.'
+                }
+            }
+            finally { $stream.Dispose() }
             Write-Host "Verified $($files.Count) files in $path"
         }
         finally { $zip.Dispose() }

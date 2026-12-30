@@ -24,6 +24,9 @@ public:
     /** Audio thread: processes two channels in place. */
     void process (juce::AudioBuffer<float>& stereo) noexcept;
 
+    // Per-stream render effect: keep the original packet audible during a rack edit.
+    void processProfile (juce::AudioBuffer<float>& stereo) noexcept;
+
     /** Audio thread: called instead of process() when there is nothing to hear. The sound fades in afterwards. */
     void idle() noexcept;
 

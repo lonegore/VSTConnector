@@ -37,7 +37,8 @@ public:
     const juce::String& token() const { return name; }
     uint64_t sourceFormat() const noexcept;
     void prepare (double micRate, int maxFrames);
-    void mix (juce::AudioBuffer<float>&, bool enabled, bool mono) noexcept;
+    // Return the peak before the sum is limited to the microphone's output range.
+    float mix (juce::AudioBuffer<float>&, bool enabled, bool mono) noexcept;
 
 private:
     juce::String name;

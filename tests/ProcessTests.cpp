@@ -1,5 +1,8 @@
 #include "TestSupport.h"
 #include "app/AppController.h"
+#include "app/BackgroundAudio.h"
+#include "audio/SarPair.h"
+#include "apo/CaptureSession.h"
 
 #include <windows.h>
 #include <filesystem>
@@ -140,7 +143,10 @@ public:
         verifyStartupCombinations();
 
         if (hasTaskbar())
+        {
             verifySingleInstance();
+            verifyCableLifetime();
+        }
         else
             logMessage ("  no taskbar: the tray tests are skipped");
 
@@ -290,6 +296,53 @@ private:
         expect (app.hasTrayWindowIcons(), "tray window icons after closing the main window");
         expect (app.endSession());
         expect (! folder.path.getChildFile ("data").getChildFile ("session.json").exists());
+    }
+
+    void verifyCableLifetime()
+    {
+        beginTest ("A simulated cable keeps advancing across tray, UI exit and UI restart");
+        const test::TemporaryFolder folder;
+        const auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
+        auto settings = makeSettings();
+        settings.startProcessing = settings.startMinimised = false;
+        const VirtualCable cable { "Process test" };
+        expect (settings.save (options.paths.settings()).wasOk());
+        expect (CableStore::save (options.paths.cables(), { cable }).wasOk());
+        const auto key = options.capturePrefix + "SAR-" + cable.id;
+        const apo::Handle mapping (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                                       sizeof (sar::Section), key.toWideCharPointer()));
+        std::unique_ptr<sar::Section, apo::ViewCloser> rings (
+            static_cast<sar::Section*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (sar::Section))));
+        expect (rings != nullptr);
+        if (! rings)
+            return;
+
+        const auto advancing = [&]
+        {
+            const auto before = sar::load (rings->recording.position);
+            return test::pumpUntil ([&] { return sar::load (rings->recording.position) != before; }, 3000);
+        };
+        {
+            const RunningApp app (folder.path, "");
+            expect (test::pumpUntil ([&] { return app.window() != nullptr; }, 5000) && advancing());
+            // A second engine would initialise this register back to one.
+            std::atomic_ref (rings->recording.generation).store (3u);
+            if (const auto window = app.window())
+                PostMessageW (window, WM_CLOSE, 0, 0);
+            expect (test::pumpUntil ([&] { return ! app.window(); }, 2000) && app.isRunning() && advancing());
+            expect (app.endSession());
+        }
+        expect (advancing(), "The cable stopped with the first interface");
+        {
+            const RunningApp reopened (folder.path, "");
+            expect (test::pumpUntil ([&] { return reopened.window() != nullptr; }, 5000) && advancing());
+            expect (reopened.endSession());
+        }
+        expect (advancing() && sar::load (rings->recording.generation) == 3, "The interface replaced its background cable");
+        AppController client (options);
+        expect (client.directRoutes().stopBackground());
+        const auto stopped = sar::load (rings->recording.position);
+        expect (! test::pumpUntil ([&] { return sar::load (rings->recording.position) != stopped; }, 150));
     }
 
     void verifyKilledProgram()

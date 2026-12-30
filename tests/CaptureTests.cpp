@@ -2,9 +2,14 @@
 #include "FakeAsio.h"
 #include "app/AsioRoute.h"
 #include "Studio.h"
-#include "TestSupport.h"
+#include "Snapshot.h"
 #include "app/BackgroundAudio.h"
+#include "audio/SarPair.h"
+#include "audio/CablePcm.h"
+#include "audio/CableService.h"
 #include "effects/PlainEffect.h"
+#include "state/AtomicFile.h"
+#include "ui/CablePage.h"
 #include "ui/DirectPage.h"
 #include "ui/HeaderBar.h"
 #include "ui/MainView.h"
@@ -65,6 +70,14 @@ public:
     {
         RegSetKeyValueW (HKEY_CURRENT_USER, path (key).toWideCharPointer(), name.toWideCharPointer(), REG_SZ, value.toWideCharPointer(),
                          static_cast<DWORD> ((value.length() + 1) * sizeof (wchar_t)));
+    }
+
+    void setList (const juce::String& key, const juce::String& name, const juce::String& value) const
+    {
+        std::wstring list (value.toWideCharPointer());
+        list.push_back (0);
+        RegSetKeyValueW (HKEY_CURRENT_USER, path (key).toWideCharPointer(), name.toWideCharPointer(), REG_MULTI_SZ, list.c_str(),
+                         static_cast<DWORD> ((list.size() + 1) * sizeof (wchar_t)));
     }
 
     void remove (const juce::String& key) const { RegDeleteTreeW (HKEY_CURRENT_USER, path (key).toWideCharPointer()); }
@@ -209,6 +222,7 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         const juce::ScopeGuard restoreLook { [] { juce::LookAndFeel::setDefaultLookAndFeel (nullptr); } };
         verifyInstallAndRemove();
+        verifyStreamEffect();
         verifyProtectedAudio();
         verifyForeignEffects();
         verifyEqualizerReplacement();
@@ -225,6 +239,8 @@ public:
         verifyIdleMeter();
         verifyProcessing();
         verifyIdleStatus();
+        verifyCableFeedback();
+        verifyVirtualCables();
     }
 
 private:
@@ -269,6 +285,39 @@ private:
         expect (setup.change (firstMicrophone, true).kind == Kind::reconnect && setup.state (firstMicrophone).installed);
         expect (setup.change (firstMicrophone, false).kind == Kind::reconnect);
         expect (registry.content() == before);
+    }
+
+    void verifyStreamEffect()
+    {
+        beginTest ("Per-stream setup preserves vendor effects, refuses protected audio and rolls back a failed refresh");
+        using S = CaptureSetup::StreamState;
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        bool refuse = false;
+        registry.places.setEndpointEnabled = [&] (const juce::String& deviceId, bool enabled)
+        {
+            expect (deviceId == speakers);
+            return enabled || ! refuse;
+        };
+        const CaptureSetup setup (registry.places, dll ("sfx"));
+        const auto fx = registry.effects (speakers);
+        const auto slot = juce::String (effectName) + "13";
+        const auto change = [&] (Action action) { return setup.changeTask (juce::StringArray (speakers), action)().kind; };
+        expect (setup.streamState (firstMicrophone) == S::unsupported);
+        expect (change (Action::streamOn) == Kind::blocked);
+        registry.setList (fx, slot, foreign);
+        registry.setList (fx, juce::String (modesName) + "5", defaultMode);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        expect (setup.streamState (speakers) == S::protectedAudio && change (Action::streamOn) == Kind::blocked);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 1);
+        const auto original = registry.content();
+        expect (setup.streamState (speakers) == S::available);
+        expect (change (Action::streamOn) == Kind::done && setup.streamState (speakers) == S::installed);
+        expect (registry.text (fx, slot) == foreign && change (Action::streamOn) == Kind::blocked);
+        expect (CaptureSetup (registry.places, dll ("new")).streamState (speakers) == S::outdated);
+        expect (change (Action::streamOff) == Kind::done && registry.content() == original);
+        refuse = true;
+        expect (change (Action::streamOn) == Kind::failed && registry.content() == original);
     }
 
     void verifyProtectedAudio()
@@ -724,7 +773,18 @@ private:
 
         beginTest ("Replacing an already running chain does not expose the dry microphone");
         input.setHeld (true);
-        expect (voice.gives (0.0f) && voice.isSilentFor (1.2));
+        // Drain the previous chain's reply. An accelerated burst with no replies
+        // would test the one-second host-loss fallback instead of a live edit.
+        expect (test::pumpUntil (answered, 2000));
+        voice.send (0.25f);
+        for (int i = 0; i < 120; ++i)
+        {
+            if (! test::pumpUntil (answered, 2000))
+                return expect (false, "The host stopped answering during the edit");
+            voice.send (0.25f);
+            expect (std::ranges::all_of (voice.samples, [] (float sample) { return sample == 0.0f; }),
+                    "Every sample must stay silent during the edit");
+        }
     }
 
     void verifyEndpointRestart()
@@ -1200,6 +1260,7 @@ private:
         }
 
         verifyProgressiveLoading (options.paths.directDrafts());
+        verifyCableOutput (options.paths.directDrafts());
         verifyBackground (options.paths.directDrafts());
 
         beginTest ("A muted microphone stays silent when the program ends, until it returns");
@@ -1440,6 +1501,789 @@ private:
         routes.onRiskyStage = nullptr;
     }
 
+    void verifyCableFeedback()
+    {
+        beginTest ("Recognise a cable loop by SAR ID across processing, voice and monitoring");
+        struct Source final : EndpointCatalog::Source
+        {
+            std::vector<Endpoint> devices;
+            std::vector<Endpoint> list() const override { return devices; }
+            juce::Result format (const juce::String&, EndpointFormat& result) const override
+            {
+                result = { 48000.0, 2, 480, 48, 96, 480 };
+                return juce::Result::ok();
+            }
+        } source;
+        for (auto number : { "1", "2", "3" })
+        {
+            const auto pair = VirtualCable { number }.endpoints().value();
+            source.devices.push_back ({ juce::String ("i") + number, "Line", EndpointDirection::capture, false, pair.recording.id });
+            source.devices.push_back ({ juce::String ("o") + number, "Line", EndpointDirection::render, false, pair.playback.id });
+        }
+        const auto identity = source.devices[1].sarId;
+        source.devices[1].sarId.clear();
+        EndpointCatalog late (&source);
+        expect (! late.wouldFeedBack ("i1", "o1", {}));
+        expect (! late.wouldFeedBack ("i1", "o2", { { "i2", "o1" } }));
+        source.devices[1].sarId = identity.toUpperCase();
+        late.refresh();
+        expect (late.wouldFeedBack ("i1", "o1", {}));
+        expect (late.wouldFeedBack ("i1", "o2", { { "i2", "o1" } }));
+        expect (! late.wouldFeedBack ("i1", "o2", {}));
+        expect (late.replacementOutput ("missing", identity) == late.find ("o1", EndpointDirection::render));
+        expect (! late.replacementOutput ("o1", identity) && ! late.replacementOutput ("missing", {}));
+        source.devices.push_back ({ "other", "Line", EndpointDirection::render, false, identity });
+        late.refresh();
+        expect (! late.replacementOutput ("missing", identity));
+        source.devices.pop_back();
+
+        const test::TemporaryFolder folder;
+        auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
+        options.role = AppController::Role::local;
+        options.devices = &source;
+        AppController app (options);
+        app.launch();
+        const auto& catalog = app.endpoints();
+        expect (! catalog.wouldFeedBack ("i1", "o2", {}));
+        expect (catalog.wouldFeedBack ("i1", "o2", { { "i3", "o1" }, { "i2", "o3" } }));
+        expect (! catalog.wouldFeedBack ("i1", "o2", { { "i3", "o2" }, { "i2", "o3" } }));
+        const auto& input = source.devices[0];
+        const auto& output = source.devices[1];
+        app.chooseDevice (input.direction, input);
+        app.chooseDevice (output.direction, output);
+        app.start();
+        expect (app.notice() && app.notice()->text == tr (Text::cableLoop) && ! app.cableActive());
+        app.chooseVoiceDevice (input);
+        app.chooseVoiceDevice (output);
+        app.setVoice ({}, { 80, 5, 2, true });
+        const auto& voice = app.notice (AppController::Page::voice);
+        expect (voice && voice->text == tr (Text::cableLoop) && ! app.voiceCable().isOpen());
+        app.chooseMonitor (output);
+        app.setListening (true, input.id);
+        const auto& monitor = app.notice (AppController::Page::direct);
+        expect (monitor && monitor->text == tr (Text::cableLoop) && ! app.isListening());
+    }
+
+    void verifyVirtualCables()
+    {
+        beginTest ("Seven simulated cables survive closing the interface without an APO or a real driver");
+        const test::TemporaryFolder folder;
+        test::Studio devices (firstMicrophone, speakers);
+        auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
+        options.devices = &devices;
+        TestRegistry registry (options.captureSetup.folder, juce::String::toHexString (folder.path.hashCode64()));
+        options.paths.root.createDirectory();
+        options.startupFolder.createDirectory();
+        const StartupEntry startup (options.startupFolder, options.executable, true, folder.path);
+        CableStore::List list;
+        for (auto cableName : { "Discord", "Music", "Games", "Web", "Voice chat", "OBS", "Microphone" })
+            list.push_back ({ cableName });
+        // Only the test writes playback; only the child writes capture. Read it after stopBackground().
+        // A mapped view alone does not keep the Windows object name available for a later open.
+        const VirtualCable browser { "Browser" };
+        std::array<apo::Handle, 8> mappings;
+        std::array<std::unique_ptr<sar::Section, apo::ViewCloser>, 8> rings;
+        const auto level = [] (size_t i) { return i == 7 ? 1 : static_cast<int> (i + 2); };
+        constexpr size_t ringBytes = 960 * sar::frameBytes;
+        for (size_t i = 0; i < rings.size(); ++i)
+        {
+            const auto key = options.capturePrefix + "SAR-" + (i == 7 ? browser.id : list[i].id);
+            auto& mapping = mappings[i];
+            mapping.reset (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                               sizeof (sar::Section), key.toWideCharPointer()));
+            if (mapping)
+                rings[i].reset (static_cast<sar::Section*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (sar::Section))));
+            expect (rings[i] != nullptr);
+            if (! rings[i])
+                return;
+            for (int frame = 0; frame < 960; ++frame)
+            {
+                const std::int16_t stereo[] { static_cast<std::int16_t> (frame + 1),
+                                              static_cast<std::int16_t> (-4096 * level (i)) };
+                std::memcpy (rings[i]->audio.data() + frame * sar::frameBytes, stereo, sizeof (stereo));
+            }
+        }
+        const auto expectedPeak = [&] (size_t i)
+        {
+            return static_cast<float> (level (list[i].id == browser.id ? 7 : i)) / 8.0f;
+        };
+        const auto attached = [&] (AppController& app)
+        {
+            return test::pumpUntil ([&]
+            {
+                for (size_t i = 0; i < list.size(); ++i)
+                {
+                    const auto* reading = app.cableReading (list[i]);
+                    if (! reading || reading->state != CableEngine::State::simulated || reading->instance <= 0
+                        || ! reading->playback || ! reading->recording)
+                        return false;
+                    if (reading->peak != expectedPeak (i) || reading->inputPeak != expectedPeak (i))
+                        return false;
+                }
+                return true;
+            }, 5000);
+        };
+        const auto openPanel = [&] (MainView& view)
+        {
+            view.setSize (MainView::minimumWidth, MainView::minimumHeight + 220);
+            view.setShowing (true);
+            if (auto* button = find (view, tr (Text::virtualDevices)))
+                button->onClick();
+        };
+        const auto metersMatch = [&] (MainView& view, bool hidden = false)
+        {
+            std::vector<LevelMeter*> meters;
+            for (auto* row : view.virtualCablePage().listPanel().getChildren())
+                for (auto* item : row->getChildren())
+                    if (auto* meter = dynamic_cast<LevelMeter*> (item); meter && meter->isVisible())
+                        meters.push_back (meter);
+            if (meters.size() != list.size())
+                return false;
+            std::sort (meters.begin(), meters.end(), [] (auto* a, auto* b)
+            {
+                return a->getParentComponent()->getY() < b->getParentComponent()->getY();
+            });
+            for (size_t i = 0; i < meters.size(); ++i)
+            {
+                const auto db = hidden ? LevelMeter::silence : juce::Decibels::gainToDecibels (expectedPeak (i));
+                if (std::abs (meters[i]->levelDb() - db) > 0.1f || std::abs (meters[i]->heldPeakDb() - db) > 0.1f)
+                    return false;
+            }
+            return true;
+        };
+        int replacement = 0;
+        {
+            AppController app (options);
+            app.launch();
+            expect (! app.directRoutes().hasDevices() && app.simulatesCables() && ! app.needsCables());
+            expect (app.saveCables (list).wasOk());
+            const auto running = attached (app);
+            expect (running && ! startup.isEnabled() && ! app.cableEngineOffline());
+            if (running)
+            {
+                expect (currentStatus (app, "\n").status == AppController::Status::running,
+                        "A cable carrying audio must not report Stopped when no APO is configured");
+                MainView view (app);
+                openPanel (view);
+                expectEquals (view.header().displayedStatus(), statusName (AppController::Status::running));
+                view.showDirectPage (false);
+                expectEquals (view.header().displayedStatus(), statusName (AppController::Status::stopped));
+                if (auto* speed = find (view, tr (Text::voiceSpeed)))
+                {
+                    speed->onClick();
+                    expectEquals (view.header().displayedStatus(), tr (Text::voiceIdle));
+                }
+                view.openVirtualDevices();
+                expect (test::pumpUntil ([&] { return metersMatch (view); }, 2000), "All seven cable levels reach their own rows");
+                for (auto* row : view.virtualCablePage().listPanel().getChildren())
+                    if (auto* button = dynamic_cast<juce::Button*> (row); button && button->onClick)
+                    {
+                        button->onClick();
+                        expect (metersMatch (view), "Selecting a different cable keeps every row's level and marker");
+                    }
+                std::array<int, 7> before {};
+                for (size_t i = 0; i < list.size(); ++i)
+                    before[i] = app.cableReading (list[i])->instance;
+                for (const int workers : { 2, 4, 1 })
+                {
+                    expect (app.setCableOptions ({ 0, workers, 1000, workers }).wasOk());
+                    expect (test::pumpUntil ([&] { return static_cast<int> (app.virtualTiming().workers) == workers; }, 2500));
+                    expect (attached (app), "All seven pairs keep passing their own signal");
+                    for (size_t i = 0; i < list.size(); ++i)
+                    {
+                        const auto* reading = app.cableReading (list[i]);
+                        expect (reading && reading->instance == before[i] && reading->rightPeak == expectedPeak (i)
+                                && reading->leftPeak > 0 && reading->leftPeak < reading->rightPeak);
+                    }
+                }
+                list[1].mix.db = -6;
+                list[1].mix.balance = -10;
+                expect (app.saveCables (list).wasOk() && app.cableReading (list[1]), "Moving the sliders keeps the last meter reading");
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* reading = app.cableReading (list[1]);
+                    return reading && reading->instance == before[1] && reading->peak > 0 && reading->peak < 0.21f;
+                }, 3000), "The meter follows the changed gain without reopening the pair");
+                list[1].mix = {};
+                list[1].range.low = { 8000, 8, 2 };
+                expect (app.saveCables (list).wasOk() && attached (app));
+                const auto* music = app.cableReading (list[1]);
+                expect (music && music->instance == before[1], "Wider bounds still select 48 kHz / 16 bit");
+                list[1].processing = sar::Format { 8000, 8, 1 };
+                expect (app.saveCables (list).wasOk());
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* reading = app.cableReading (list[1]);
+                    return reading && reading->instance == before[1] && reading->inputPeak == expectedPeak (1)
+                        && reading->peak > 0.15f && reading->peak < 0.22f;
+                }, 5000), "Live 8 kHz / 8-bit mono processing changes only the output of the existing pair");
+                list[1].processing.reset();
+                list[1].mix = { 12, 0, sar::Mix::swap };
+                expect (app.saveCables (list).wasOk());
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[1]);
+                    return r && r->instance == before[1] && r->stats.clipped > 0 && r->stats.left == 1
+                        && r->clippedChannels == 1
+                        && r->stats.sourceFrames && r->stats.sinkFrames && r->stats.sourceChannels == 2
+                        && r->stats.sinkChannels == 2 && app.virtualTiming().longestUs;
+                }, 5000), "Per-cable peaks, overloads, rings and clock data reach the UI");
+                auto& page = view.virtualCablePage();
+                for (auto* child : page.listPanel().getChildren())
+                    if (auto* row = dynamic_cast<juce::Button*> (child); row && row->getButtonText() == list[1].name)
+                        row->onClick();
+                const auto checkMute = [&] (bool muted)
+                {
+                    const auto status = app.virtualCableStatus();
+                    const auto* previous = app.cableReading (list[1]);
+                    const int listenState = previous ? previous->listening : -2;
+                    auto* button = find (page, tr (muted ? Text::mute : Text::unmute));
+                    if (! button || ! button->onClick || ! button->getTooltip().contains (list[1].name))
+                        return expect (false, "Mute must follow the selected cable");
+                    button->onClick();
+                    list[1].mix.muted = muted;
+                    expect (app.virtualCables() == list, "Mute changes only Music");
+                    page.refresh();
+                    const auto* r = app.cableReading (list[1]);
+                    expect (r && r->instance == before[1] && r->playback && r->recording
+                            && r->listening == listenState && app.virtualCableStatus() == status,
+                            "Mute retains connection and Listen status before the next engine update");
+                };
+                checkMute (true);
+                checkMute (false);
+                checkMute (true);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[1]);
+                    return r && r->inputPeak == expectedPeak (1) && r->peak == 0 && r->stats.clipped > 0 && r->clippedChannels == 0;
+                }, 5000), "Mute keeps the input live");
+                std::atomic_ref (rings[0]->recording.generation).store (3u);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[0]);
+                    return r && r->stats.breaks == 1;
+                }, 5000), "Reopening a running stream is counted once");
+                app.resetCableCounters (list[1].id);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[1]);
+                    return r && r->stats.clipped == 0 && r->stats.left == 0 && r->stats.right == 0;
+                }, 5000), "Reset clears peaks and overloads without unmuting");
+                const auto* other = app.cableReading (list[0]);
+                expect (other && other->stats.breaks == 1, "Resetting Music leaves Discord untouched");
+                app.resetCableCounters ({});
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[0]);
+                    return r && r->stats.breaks == 0 && r->instance == before[0] && app.virtualTiming().longestUs;
+                }, 5000), "Global reset clears stream changes while the clock keeps running");
+                checkMute (false);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[1]);
+                    return r && r->instance == before[1] && r->peak > 0.9f;
+                }, 3000), "Unmute restores the processed signal on the same pair");
+                list[1].mix = {};
+                expect (app.saveCables (list).wasOk() && attached (app));
+                for (size_t i = 0; i < list.size(); ++i)
+                    expect (app.cableReading (list[i]) && app.cableReading (list[i])->instance == before[i]);
+                for (auto rate : { 44100u, 48000u })
+                {
+                    list[1].range.high.hz = rate;
+                    expect (app.saveCables (list).wasOk() && attached (app));
+                    for (size_t i = 0; i < list.size(); ++i)
+                    {
+                        const auto* reading = app.cableReading (list[i]);
+                        expect (reading && (reading->instance != before[i]) == (i == 1), "Only Music restarts for a new rate");
+                        if (reading)
+                            before[i] = reading->instance;
+                    }
+                }
+                for (bool enabled : { true, false })
+                {
+                    list[2].listen = enabled;
+                    expect (app.saveCables (list).wasOk());
+                    const bool updated = attached (app);
+                    expect (updated, "Listen preferences reach the engine without disconnecting a cable");
+                    if (updated)
+                        for (size_t i = 0; i < list.size(); ++i)
+                        {
+                            const auto& reading = *app.cableReading (list[i]);
+                            expectEquals (reading.instance, before[i]);
+                            expectEquals (reading.listening, i == 2 && enabled ? 1 : 0);
+                            expect (! reading.listenFailed);
+                        }
+                    const auto previous = backupOf (app.paths().cables()).loadFileAsString();
+                    expect (previous.isNotEmpty() && app.saveCables (list, list[2].id).wasOk());
+                    expectEquals (backupOf (app.paths().cables()).loadFileAsString(), previous,
+                                  "Reapplying the Windows checkbox must not rotate the saved cable backup");
+                }
+                {
+                    const auto file = app.paths().cables();
+                    const auto staged = file.getSiblingFile ("cables.in-progress");
+                    juce::InterProcessLock writer (CableStore::lockName (file));
+                    const bool stagedSave = writer.enter (500) && file.moveFileTo (staged);
+                    expect (stagedSave);
+                    if (stagedSave)
+                    {
+                        expect (app.saveCables (list, list[2].id).wasOk());
+                        test::pumpMessages (250);
+                        expect (staged.moveFileTo (file));
+                        const auto* pendingMusic = app.cableReading (list[1]);
+                        expect (pendingMusic && pendingMusic->instance == before[1], "A pending save must not disconnect Music");
+                    }
+                }
+                const auto old = list[3];
+                list[3] = browser;
+                expect (app.saveCables (list).wasOk() && ! app.cableReading (old));
+                const bool changed = attached (app);
+                expect (changed);
+                if (changed)
+                {
+                    replacement = app.cableReading (list[3])->instance;
+                    expect (replacement > 7);
+                    for (size_t i = 0; i < list.size(); ++i)
+                        if (i != 3)
+                            expectEquals (app.cableReading (list[i])->instance, before[i]);
+                    expect (test::pumpUntil ([&] { return metersMatch (view); }, 2000), "Only the fourth meter changes");
+                    view.setShowing (false);
+                    test::pumpMessages (200);
+                    expect (metersMatch (view, true) && attached (app), "Hiding the window stops only the visible meters");
+                    view.setShowing (true);
+                    expect (test::pumpUntil ([&] { return metersMatch (view); }, 2000), "Levels return after showing the window");
+                    bool quit = false;
+                    choose (menus::tray (app, view, [] {}, [&] { quit = true; }), tr (Text::exitProgram));
+                    expect (quit && attached (app));
+                }
+            }
+        }
+        test::pumpMessages (650);
+        {
+            AppController app (options);
+            app.launch();
+            MainView view (app);
+            expect (attached (app));
+            bool quit = false;
+            choose (menus::tray (app, view, [] {}, [&] { quit = true; }), tr (Text::exitApo));
+            expect (quit && attached (app) && app.cableReading (list[3])->instance == replacement,
+                    "Stopping APO leaves the current cable instances running");
+        }
+        {
+            AppController app (options);
+            app.launch();
+            expect (app.virtualCables() == list && attached (app) && app.cableReading (list[3])->instance == replacement);
+            bool stopped = false;
+            {
+                MainView view (app);
+                bool shown = false;
+                const auto show = [&]
+                {
+                    shown = true;
+                    view.setSize (MainView::minimumWidth, MainView::minimumHeight + 220);
+                    view.setShowing (true);
+                };
+                const auto tray = [&] { return menus::tray (app, view, show, [&] { stopped = true; }); };
+                choose (tray(), tr (Text::virtualDevices));
+                expect (shown && view.canOpenSheet() && view.virtualCablePage().isVisible());
+                expect (test::pumpUntil ([&] { return metersMatch (view); }, 2000), "A new interface finds every meter");
+                choose (tray(), tr (Text::exitAll));
+            }
+            expect (stopped);
+            if (stopped)
+                for (const auto& ring : rings)
+                    expect (std::memcmp (ring->audio.data(), ring->audio.data() + sar::cell, ringBytes) == 0,
+                            "The background engine should copy all 960 stereo frames to the correct cable");
+        }
+        {
+            AppController app (options);
+            app.launch();
+            const auto restarted = app.virtualCables() == list && attached (app);
+            expect (restarted && app.cableReading (list[3])->instance <= 7);
+            if (restarted)
+            {
+                MainView view (app);
+                openPanel (view);
+                const auto checkEnds = [&] (bool playback, bool recording, Text status)
+                {
+                    // Change only the run bits. The child owns the ring positions.
+                    std::atomic_ref (rings[7]->playback.generation).store (playback ? 1u : 0u);
+                    std::atomic_ref (rings[7]->recording.generation).store (recording ? 1u : 0u);
+                    expect (test::pumpUntil ([&]
+                    {
+                        const auto* reading = app.cableReading (list[3]);
+                        if (! reading || reading->playback != playback || reading->recording != recording)
+                            return false;
+                        int matches = 0;
+                        for (auto* row : view.virtualCablePage().listPanel().getChildren())
+                            for (auto* item : row->getChildren())
+                                if (auto* label = dynamic_cast<TextLabel*> (item);
+                                    label && label->getText() == tr (playback && recording ? Text::cableConnected : Text::cableWaiting))
+                                    if (auto* button = dynamic_cast<juce::Button*> (row);
+                                        button && ((playback && recording) || button->getTooltip().contains (tr (status))))
+                                        ++matches;
+                        return matches == (playback && recording ? 7 : 1);
+                    }, 2000), tr (status));
+                };
+                checkEnds (false, false, Text::cableIdle);
+                for (auto* row : view.virtualCablePage().listPanel().getChildren())
+                    if (auto* button = dynamic_cast<juce::Button*> (row);
+                        button && button->getButtonText() == browser.name && button->onClick)
+                        button->onClick();
+                view.virtualCablePage().resetMeters();
+                checkEnds (true, false, Text::cableNoReceiver);
+                app.resetCableCounters (list[3].id);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[3]);
+                    int live = 0;
+                    for (auto* child : view.virtualCablePage().settingsPanel().getChildren())
+                        if (auto* meter = dynamic_cast<LevelMeter*> (child); meter && meter->isVisible()
+                            && meter->levelDb() > LevelMeter::silence)
+                            ++live;
+                    return r && r->listening == 0 && r->playback && ! r->recording && ! r->stats.vst
+                           && r->stats.left == 0 && r->stats.right == 0
+                           && r->inputPeak == expectedPeak (3) && r->peak == 0 && r->leftPeak > 0
+                           && r->leftPeak < r->rightPeak && r->rightPeak == expectedPeak (3) && live == 2 && metersMatch (view);
+                }, 3000), "Browser meters show the input without a listener or recording client");
+                expect (test::snapshot (view, "virtual-browser-input"));
+                list[3].mix.db = -6;
+                expect (app.saveCables (list).wasOk());
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[3]);
+                    return r && r->cable.mix.db == -6 && r->rightPeak == expectedPeak (3);
+                }, 3000), "Without a receiver, the display stays at the input level");
+                checkEnds (true, true, Text::cableConnected);
+                expect (test::pumpUntil ([&]
+                {
+                    const auto* r = app.cableReading (list[3]);
+                    return r && r->listening == 0 && r->peak > 0.062f && r->peak < 0.063f
+                           && r->rightPeak == r->peak && r->stats.right == r->peak;
+                }, 3000), "Reconnecting with Listen off meters only the attenuated output in output statistics");
+                list[3].mix.db = 0;
+                expect (app.saveCables (list).wasOk() && attached (app));
+                checkEnds (false, true, Text::cableNoSource);
+                checkEnds (true, true, Text::cableConnected);
+                const auto toggle = [&] (Text command)
+                {
+                    for (auto* row : view.virtualCablePage().listPanel().getChildren())
+                        for (auto* item : row->getChildren())
+                            if (auto* button = dynamic_cast<juce::Button*> (item); button && button->getTitle() == tr (command, { list[3].name })
+                                && button->isEnabled() && button->onClick)
+                                return button->onClick();
+                    expect (false, "Missing power button");
+                };
+                const auto previous = app.cableReading (list[3])->instance;
+                const auto neighbour = app.cableReading (list[2])->instance;
+                toggle (Text::cableDisable);
+                expect (! app.virtualCables()[3].enabled && ! app.cableReading (list[3]));
+                test::pumpMessages (500);
+                expect (! app.cableReading (list[3]) && app.cableReading (list[2]) && app.cableReading (list[2])->instance == neighbour);
+                toggle (Text::cableEnable);
+                list = app.virtualCables();
+                expect (list[3].enabled && list[3].id == browser.id && attached (app)
+                        && app.cableReading (list[3])->instance > previous && app.cableReading (list[2])->instance == neighbour,
+                        "Switching one cable back on reopens only that pair");
+                std::atomic_ref (rings[1]->recording.generation).store (0u);
+                std::atomic_ref (rings[2]->playback.generation).store (0u);
+                std::atomic_ref (rings[4]->playback.generation).store (0u);
+                std::atomic_ref (rings[4]->recording.generation).store (0u);
+                if (auto* panel = &view.virtualCablePage().listPanel(); panel->isVisible())
+                    {
+                        expect (test::pumpUntil ([&]
+                        {
+                            int idle = 0;
+                            for (auto* row : panel->getChildren())
+                                for (auto* item : row->getChildren())
+                                    if (auto* meter = dynamic_cast<LevelMeter*> (item); meter && meter->levelDb() == LevelMeter::silence)
+                                        ++idle;
+                            return idle == 2;
+                        }, 3000), "Only the two cables without a source should fall silent");
+                        const auto previousLanguage = currentLanguage();
+                        for (const auto& [language, code] : { std::pair (Language::russian, "ru"), std::pair (Language::english, "en") })
+                        {
+                            app.setLanguage (language);
+                            view.refresh();
+                            expect (test::snapshot (view, juce::String ("virtual-levels-") + code));
+                        }
+                        app.setLanguage (previousLanguage);
+                    }
+            }
+            expect (app.saveCables ({}).wasOk() && ! app.needsCables() && ! app.cableReading (list.front()));
+            test::pumpMessages (600);
+            expect (app.directRoutes().stopBackground());
+        }
+        expect (options.paths.cables().replaceWithText ("{"));
+        {
+            AppController app (options);
+            app.launch();
+            expect (app.cableFileStatus() == CableStore::Status::recovered && app.virtualCables() == list);
+            expect (! app.needsCables() && ! app.cableReading (list.front()));
+            expect (app.saveCables (list).wasOk() && attached (app));
+            expect (app.directRoutes().stopBackground() && ! startup.isEnabled());
+        }
+
+        beginTest ("Service transfer requires a fresh check and a safe pair");
+        {
+            cableService::Shared shared;
+            shared.gate = static_cast<unsigned> (CableEngine::State::ready);
+            expect (! shared.allows (100));
+            shared.checked = 100;
+            expect (shared.allows (99) && shared.allows (1599) && ! shared.allows (1600));
+            shared.gate = static_cast<unsigned> (CableEngine::State::defaultOutput);
+            expect (! shared.allows (200));
+            expect (shared.lock (300) && ! shared.lock (299) && ! shared.lock (301) && shared.lock (2301));
+        }
+        beginTest ("The supervised engine only transfers while permitted and clears the meter on silence");
+        std::atomic<bool> permit { false };
+        {
+            CableEngine engine (options.capturePrefix, [&] { return permit.load(); });
+            engine.apply ({ list.front() });
+            const auto peakIs = [&] (float value)
+            {
+                return test::pumpUntil ([&]
+                {
+                    const auto values = engine.readings();
+                    return values.size() == 1 && values.front().state == CableEngine::State::simulated
+                           && values.front().peak == value && values.front().inputPeak == value;
+                }, 2000);
+            };
+            expect (peakIs (0.0f));
+            permit = true;
+            expect (peakIs (0.25f));
+            auto guarded = list.front();
+            guarded.requireEffects = true;
+            engine.apply ({ guarded });
+            expect (test::pumpUntil ([&]
+            {
+                const auto values = engine.readings();
+                return values.size() == 1 && values.front().cable.requireEffects && values.front().inputPeak == 0.25f
+                    && values.front().peak == 0;
+            }, 2000), "No VST route: silence only when explicitly selected");
+            for (const int workers : { 2, 4, 1 })
+            {
+                engine.apply ({ list.front() }, {}, { 1, workers, 500, workers });
+                expect (test::pumpUntil ([&] { return static_cast<int> (engine.timing().workers) == workers; }, 2000));
+                expect (peakIs (0.25f));
+            }
+            permit = false;
+            expect (peakIs (0.0f));
+            test::pumpMessages (200);
+            expect (peakIs (0.0f));
+        }
+        const auto* capture = rings.front()->audio.data() + sar::cell;
+        expect (std::all_of (capture, capture + ringBytes, [] (std::byte value) { return value == std::byte {}; }));
+
+        beginTest ("Six and eight channels preserve PCM by index even above one mapping cell");
+        for (const auto width : { 6u, 8u })
+        {
+            auto wide = list.front();
+            wide.range.low = wide.range.high = { 192000, 32, width };
+            const auto bytes = 3840 * width * 4;
+            auto* audio = rings.front()->audio.data();
+            for (unsigned byte = 0; byte < bytes; ++byte)
+                audio[byte] = static_cast<std::byte> (byte % 251);
+            {
+                CableEngine engine (options.capturePrefix);
+                engine.apply ({ wide });
+                expect (test::pumpUntil ([&]
+                {
+                    const auto values = engine.readings();
+                    return values.size() == 1 && values.front().stats.sinkChannels == width
+                        && values.front().peak > 0 && values.front().inputPeak == values.front().peak;
+                }, 2000));
+                test::pumpMessages (100);
+            }
+            expect (std::memcmp (audio, audio + 3 * sar::cell, bytes) == 0);
+            std::fill_n (audio, bytes, std::byte {});
+            for (unsigned frame = 0; frame < 3840; ++frame)
+            {
+                sar::pack (audio + (frame * width + 2) * 4, 4, 0.5f);
+                sar::pack (audio + (frame * width + 3) * 4, 4, 0.75f);
+            }
+            wide.downmix = true;
+            CableEngine downmix (options.capturePrefix);
+            downmix.apply ({ wide });
+            expect (test::pumpUntil ([&]
+            {
+                const auto values = downmix.readings();
+                if (values.empty()) return false;
+                const auto& levels = values.front().stats.levels;
+                const auto expected = width == 6 ? 0.14645f : 0.11327f;
+                return std::abs (levels[0] - expected) < 0.0001f && levels[0] == levels[1]
+                    && levels[2] == 0 && levels[3] == 0;
+            }, 2000));
+            wide.downmix = false;
+            auto& weights = wide.matrix.emplace();
+            weights[0][2] = 50;
+            weights[0][3] = 50;
+            weights[1][2] = -100;
+            weights[1][3] = 100;
+            downmix.apply ({ wide });
+            expect (test::pumpUntil ([&]
+            {
+                const auto values = downmix.readings();
+                if (values.empty()) return false;
+                const auto& levels = values.front().stats.levels;
+                return levels[0] == 0.625f && levels[1] == 0.25f && levels[2] == 0 && levels[3] == 0;
+            }, 2000), "Sum and subtract two input channels");
+        }
+
+        beginTest ("The smallest PCM16 level is distinct from digital silence on both ends");
+        std::fill_n (rings.front()->audio.data(), ringBytes, std::byte {});
+        for (size_t offset = 0; offset < ringBytes; offset += sar::frameBytes)
+            rings.front()->audio[offset] = std::byte { 1 };
+        CableEngine quiet (options.capturePrefix);
+        quiet.apply ({ list.front() });
+        expect (test::pumpUntil ([&]
+        {
+            const auto values = quiet.readings();
+            return values.size() == 1 && values.front().inputPeak == 1.0f / 32768 && values.front().peak == 1.0f / 32768;
+        }, 2000));
+    }
+
+    void verifyCableOutput (const juce::File& savedGain)
+    {
+        beginTest ("A render VST processes the matching SAR pair once when Windows has no APO session");
+        const test::TemporaryFolder folder;
+        auto options = BackgroundAudio::testOptions (folder.path, juce::File (TEST_APP_PATH));
+        test::Studio devices (firstMicrophone, speakers);
+        options.devices = &devices;
+        TestRegistry registry (options.captureSetup.folder, juce::String::toHexString (folder.path.hashCode64()));
+        options.paths.root.createDirectory();
+        options.startupFolder.createDirectory();
+        std::vector<DirectDraft> drafts;
+        if (DirectDrafts::load (savedGain, drafts) != DirectDrafts::Status::loaded || drafts.empty() || drafts[0].effects.empty())
+            return expect (false);
+        const DirectDraft output { EndpointDirection::render, { speakers, "Discord" }, {}, { drafts[0].effects.front() } };
+        constexpr auto musicId = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
+        registry.setNumber (TestRegistry::device (musicId), "DeviceState", 1);
+        const DirectDraft musicOutput { EndpointDirection::render, { musicId, "Music" }, {}, { drafts[0].effects.front() } };
+        expect (DirectDrafts::save (options.paths.directDrafts(), { output, musicOutput }, false).wasOk());
+        const VirtualCable cable { "Discord", "66666666777788889999aaaaaaaaaaaa" };
+        const VirtualCable music { "Music", "11111111222233334444555555555555", {},
+                                   { { 32000, 16, 1 }, { 44100, 24, 1 } } };
+        // Reverse the order to catch accidental binding by list position.
+        expect (CableStore::save (options.paths.cables(), { music, cable }).wasOk());
+        std::array<apo::Handle, 2> mappings;
+        const auto preload = [&] (const VirtualCable& pair, apo::Handle& mapping, std::array<std::int16_t, 2> input)
+        {
+            const auto key = options.capturePrefix + "SAR-" + pair.id;
+            mapping.reset (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                               sizeof (sar::Section), key.toWideCharPointer()));
+            std::unique_ptr<sar::Section, apo::ViewCloser> view (static_cast<sar::Section*> (
+                MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (sar::Section))));
+            if (view && pair.range.selected().bits == 24)
+            {
+                for (int i = 0; i < 882; ++i)
+                    view->audio[i * 3 + 2] = std::byte { 0x10 }; // +0.125 in packed mono PCM24.
+            }
+            else if (view)
+                for (int i = 0; i < 960; ++i)
+                    std::memcpy (view->audio.data() + i * sar::frameBytes, input.data(), sar::frameBytes);
+            return view;
+        };
+        const auto ring = preload (cable, mappings[0], { 8192, -4096 });
+        const auto musicRing = preload (music, mappings[1], { -2048, 4096 });
+        if (! ring || ! musicRing)
+            return expect (false);
+
+        AppController app (options);
+        app.launch();
+        auto& routes = app.directRoutes();
+        if (routes.all().size() < 2)
+            return expect (false, "Missing saved output");
+        auto& route = *routes.all().front();
+        routes.changeDevice (route, Action::install);
+        expect (test::pumpUntil ([&] { return ! routes.isChangingSetup(); }, 5000));
+        routes.showMeters (true);
+        const auto gives = [&] (float level)
+        {
+            return test::pumpUntil ([&]
+            {
+                const auto* reading = app.cableReading (cable);
+                return reading && reading->inputPeak == 0.25f && std::abs (reading->peak - level) < 0.0001f;
+            }, 5000);
+        };
+        const auto processed = [&]
+        {
+            return gives (processedLevel) && route.metrics().contains ("SAR") && route.metrics().contains ("48000");
+        };
+        expect (processed(), "Stereo signal reaches the saved gain through SAR");
+        expect (test::pumpUntil ([&]
+        {
+            const auto usage = route.hostUsage();
+            return route.workerCpu() >= 0 && usage.pid && usage.pid != GetCurrentProcessId()
+                && usage.cpu >= 0 && usage.residentMiB > 0;
+        }, 5000), "Receive worker and shared process usage from the separate audio host");
+        const auto checkTiming = [&] (double packetMs)
+        {
+            const auto stats = routes.summary();
+            expect (stats.outputs == 1 && stats.longestPacketMs == packetMs && stats.maxTotalMs == 10 + stats.maxPluginMs);
+        };
+        checkTiming (5);
+        route.setEffectsOn (false);
+        expect (gives (0.25f), "Stopping effects leaves the cable connected");
+        expect (test::pumpUntil ([&]
+        {
+            const auto* reading = app.cableReading (cable);
+            return reading && ! reading->stats.vst && route.link() == CaptureHost::Link::waiting
+                && routes.summary().maxTotalMs == 0;
+        }, 3000), "Power off removes both SAR buffers");
+        route.setEffectsOn (true);
+        expect (processed());
+        checkTiming (5);
+        route.setAllBypassed (true);
+        expect (gives (0.25f), "Bypassing the configured chain passes the original signal");
+        route.setAllBypassed (false);
+        expect (processed());
+        auto& second = *routes.all()[1];
+        routes.changeDevice (second, Action::install);
+        expect (test::pumpUntil ([&] { return ! routes.isChangingSetup(); }, 5000));
+        const auto musicProcessed = [&]
+        {
+            return test::pumpUntil ([&]
+            {
+                const auto* reading = app.cableReading (music);
+                return reading && reading->inputPeak == 0.125f
+                    && std::abs (reading->peak - processedLevel / 2) < 0.0001f
+                    && second.metrics().contains ("SAR") && second.metrics().contains ("44100");
+            }, 5000);
+        };
+        expect (musicProcessed() && processed(), "Each output processes its own cable");
+        {
+            Stream windows (options.capturePrefix, speakers);
+            expect (windows.bridge && windows.gives (processedLevel), "Windows takes the chain");
+            expect (gives (0.25f) && ! route.metrics().contains ("SAR"), "No second gain on the cable");
+            expect (musicProcessed(), "Music remains processed through SAR while Discord uses Windows");
+            expectEquals (routes.summary().outputs, 2);
+            expectEquals (routes.summary().maxTotalMs, 10.0 + routes.summary().maxPluginMs);
+            std::atomic_ref (musicRing->recording.generation).store (0u);
+            expect (test::pumpUntil ([&] { return second.link() == CaptureHost::Link::waiting; }, 3000));
+            checkTiming (10);
+        }
+        expect (processed(), "The cable resumes when Windows closes its session");
+        checkTiming (5);
+        // Freeze the receiver while VST is still active. Engine shutdown can write dry frames.
+        test::pumpMessages (100);
+        std::atomic_ref (ring->recording.generation).store (0u);
+        expect (test::pumpUntil ([&] { return route.link() == CaptureHost::Link::waiting; }, 3000));
+        int correct = 0;
+        for (int i = 0; i < 960; ++i)
+        {
+            std::int16_t stereo[2];
+            std::memcpy (stereo, ring->audio.data() + sar::cell + i * sar::frameBytes, sizeof (stereo));
+            if (std::abs (stereo[0] / 32768.0f - processedLevel) < 0.0001f
+                && std::abs (stereo[1] / 32768.0f + processedLevel / 2) < 0.0001f)
+                ++correct;
+        }
+        expect (correct >= 480, "The receiver gets processed samples in both channels: " + juce::String (correct));
+        std::atomic_ref (ring->recording.generation).store (3u);
+        expect (processed(), "Reattaching the receiver resumes the chain");
+        expect (routes.stopForExit (false) && gives (0.25f), "Stopping APO keeps a live cable playing the original signal");
+        expect (routes.stopBackground());
+    }
+
     void verifyBackground (const juce::File& savedGain)
     {
         beginTest ("The same background VST processes a stream across interface exit, reconnect and bypass");
@@ -1493,6 +2337,17 @@ private:
             routes.showMeters (false);
             expect (test::pumpUntil ([&] { return route.status() == Status::running && routes.summary().activePlugins == 1; }, 5000));
             expect (! route.chain()[0].isLoaded() && route.metrics().contains ("48000"));
+            const VirtualCable cable { "Music" };
+            expect (app.saveCables ({ cable }).wasOk());
+            expect (test::pumpUntil ([&]
+            {
+                const auto* reading = app.cableReading (cable);
+                return reading && reading->state == CableEngine::State::simulated;
+            }, 5000));
+            expect (stream.gives (processedLevel) && startup.isEnabled());
+            expect (app.saveCables ({}).wasOk());
+            test::pumpMessages (300);
+            expect (stream.gives (processedLevel) && startup.isEnabled() && ! app.cableReading (cable));
             stream.session.exchange()->lost.fetch_add (7);
             expect (stream.gives (processedLevel));
             expect (test::pumpUntil ([&] { return routes.summary().lost >= 7; }, 5000));
@@ -1583,7 +2438,7 @@ private:
             expect (stream.gives (processedLevel));
             bool quit = false;
             MainView view (app);
-            choose (menus::tray (app, view, [] {}, [&] { quit = true; }), tr (Text::exitAll));
+            choose (menus::tray (app, view, [] {}, [&] { quit = true; }), tr (Text::exitApo));
             expect (quit && ! options.paths.engineSession().existsAsFile());
             expect (startup.isEnabled() && stream.gives (0.25f));
         }

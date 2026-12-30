@@ -1,8 +1,11 @@
-#include "TestSupport.h"
+#include "Snapshot.h"
 #include "FakeAsio.h"
 #include "Studio.h"
 #include "app/AppController.h"
 #include "app/Strings.h"
+#include "ui/CablePage.h"
+#include "ui/ApplicationSheet.h"
+#include "ui/CableTools.h"
 #include "ui/FoldersSheet.h"
 #include "ui/ImportSheet.h"
 #include "ui/MainWindow.h"
@@ -31,11 +34,35 @@ public:
             verifyWindow (options, studio);
         });
         verifyDropDown();
+        verifyToggle (lookAndFeel);
         verifyMeter();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
 private:
+    void verifyToggle (theme::LookAndFeel& look)
+    {
+        beginTest ("Toggle indicators have no outer frame");
+        juce::ToggleButton toggle ("VST");
+        toggle.setSize (96, 31);
+        for (bool on : { false, true })
+            for (int state = 0; state < 3; ++state)
+            {
+                toggle.setToggleState (on, juce::dontSendNotification);
+                juce::Image image (juce::Image::ARGB, 96, 31, true, juce::SoftwareImageType {});
+                {
+                    juce::Graphics graphics (image);
+                    look.drawToggleButton (graphics, toggle, state != 0, state == 2);
+                }
+                int pixels = 0;
+                for (int y = 0; y < image.getHeight(); ++y)
+                    for (int x = 0; x < 20; ++x)
+                        if (! image.getPixelAt (x, y).isTransparent())
+                            ++pixels;
+                expectEquals (pixels, 11 * 11);
+            }
+    }
+
     void verifyWindow (const AppController::Options& options, const test::Studio& studio)
     {
         AppController controller (options);
@@ -52,6 +79,13 @@ private:
             verifyStatusBar (view);
             view.showDirectPage (true);
             verifyStatusBar (view);
+            view.openVirtualDevices();
+            view.createComponentSnapshot (view.getLocalBounds());
+            verifyStatusBar (view, true);
+            view.showPage (AppController::Page::asio);
+            verifyStatusBar (view, false, true);
+            view.showPage (AppController::Page::voice);
+            verifyStatusBar (view, false, false, true);
             view.showDirectPage (false);
             verifyKeyboard (controller, view);
             verifyMovingRows (controller, view);
@@ -59,6 +93,7 @@ private:
             verifyDetails (controller);
         }
         verifyDraftRestore (controller);
+        verifySharedApplications (controller);
     }
 
     static constexpr const char* effectNames[] = { "Air", "Echo Remover", "Clarity", "Voice Comp", "Noise Gate", "Tone EQ",
@@ -106,6 +141,9 @@ private:
         settings.directPanelArrangement = "devices|plugins"; // before cable-free monitoring
         settings.folders = { { "C:\\Program Files\\Common Files\\VST3" }, { "C:\\Program Files\\VstPlugins" }, { "D:\\Audio\\Effects", false } };
         expect (settings.save (data.getChildFile ("settings.json")).wasOk());
+        ApplicationAudio::Rule apps { "C:\\Voice Chat\\Discord.exe", studio.phones.id, profile.id, false };
+        apps.others.add ("C:\\Tools\\Player.exe");
+        expect (ApplicationAudio (AppPaths { data }).save (apps));
 
         PluginCatalog catalog;
         const auto add = [&catalog] (const juce::String& vendor, const juce::String& effect, const juce::String& format)
@@ -135,30 +173,7 @@ private:
 
     void snapshot (juce::Component& component, const juce::String& title, float scale = 1.0f)
     {
-        test::pumpMessages (30);
-        const auto image = component.createComponentSnapshot (component.getLocalBounds(), true, scale);
-        expect (image.isValid() && ! isBlank (image), title);
-        const auto folder = juce::SystemStats::getEnvironmentVariable ("VSTC_SNAPSHOTS", {});
-
-        if (juce::File::isAbsolutePath (folder))
-        {
-            const auto file = juce::File (folder).getChildFile (title + ".png");
-            file.deleteFile();
-            juce::FileOutputStream stream (file);
-            juce::PNGImageFormat().writeImageToStream (image, stream);
-        }
-    }
-
-    static bool isBlank (const juce::Image& image)
-    {
-        const auto first = image.getPixelAt (0, 0);
-
-        for (int y = 0; y < image.getHeight(); y += 7)
-            for (int x = 0; x < image.getWidth(); x += 7)
-                if (image.getPixelAt (x, y) != first)
-                    return false;
-
-        return true;
+        expect (test::snapshot (component, title, scale), title);
     }
 
     /** Every visible button has to show its whole text. */
@@ -192,6 +207,9 @@ private:
             expect (controller.endpoints().find (settings.input.id, EndpointDirection::capture) != nullptr);
             expect (controller.endpoints().find (settings.output.id, EndpointDirection::render) != nullptr);
             expect (controller.endpoints().find (settings.monitor.id, EndpointDirection::render) != nullptr);
+            DeviceBox missing;
+            missing.show (controller.endpoints(), EndpointDirection::render, { "missing", "Music (Synchronous Audio Router)" });
+            expect (missing.getText().contains ("Music (SAR)") && ! missing.getText().contains ("Synchronous"));
             expect (! controller.notice().has_value());
             // Keep the VST3 test fixture for editor and drag tests, outside the example voice chain.
             const auto testPlugin = controller.chain()[9].record;
@@ -260,8 +278,8 @@ private:
                 for (auto* child : controls->getChildren())
                     if (auto* slider = dynamic_cast<juce::Slider*> (child))
                     {
-                        expect (slider->getX() == source->getX() && slider->getRight() == source->getRight()
-                                && slider->getBottom() < enable->getY(), "Full-width voice slider above the buttons");
+                        expect (slider->getX() == source->getX() && slider->getBottom() < enable->getY()
+                                 && slider->getRight() == source->getRight(), "Voice sliders span the full width");
                         for (auto* label : controls->getChildren())
                             if (auto* text = dynamic_cast<TextLabel*> (label); text && text->getText() == slider->getTitle())
                             {
@@ -277,10 +295,19 @@ private:
                                 && group->getBottom() == controls->getBottom() && group->getHeight() == MonitorPanel::height);
             };
             checkColumns();
-            controller.setVoice (id, { 80, 2, 0, true });
+            controller.setVoice (id, { 100, 2, 0, true });
+            view.refresh();
+            expect (! findButton (*controls, tr (Text::cableApply)));
+            for (auto* child : controls->getChildren())
+                if (auto* slider = dynamic_cast<juce::Slider*> (child))
+                    slider->setValue (slider->getTitle() == tr (Text::voiceSpeed) ? 85 :
+                                      slider->getTitle() == tr (Text::voiceLimit) ? 10 : -6, juce::sendNotificationSync);
+            expect (controller.appSettings().voice (id) == VoiceSpeed::Options { 85, 10, -6, true });
+            view.refresh();
+            expect (panel->speedText() == formatNumber (0.85, 2) + "×");
             expect (studio.speak (200));
             const auto state = panel->selected()->voiceStatus();
-            expect (state.speech && state.delayMs > 350 && state.delayMs < 430, "The selected APO is slowing a live phrase");
+            expect (state.speech && state.delayMs > 250 && state.delayMs < 330, "Applying 0.85x slows a two-second APO phrase");
             view.refresh();
             panel->updateMeter (0.4);
             auto* clear = findButton (*panel, tr (Text::voiceClear));
@@ -409,11 +436,16 @@ private:
             view.refresh();
             expect (slider->isEnabled() && slider->getTooltip() == tr (Text::asioGuitarLevelHint));
             slider->setValue (-6, juce::sendNotificationSync);
+            expectEquals (guitar.sendLevelDb(), 0);
+            view.refresh();
+            findButton (*panel, tr (Text::cableApply))->onClick();
             expectEquals (guitar.sendLevelDb(), -6);
             expect (! controller.notice (AppController::Page::asio));
             view.refresh();
             snapshot (view, "asio-mix-" + code);
             slider->setValue (slider->getDoubleClickReturnValue(), juce::sendNotificationSync);
+            expectEquals (guitar.sendLevelDb(), -6);
+            findButton (*panel, tr (Text::cableApply))->onClick();
             expectEquals (guitar.sendLevelDb(), 0);
             microphones->setSelectedItemIndex (0, juce::sendNotificationSync);
             view.refresh();
@@ -466,6 +498,262 @@ private:
         direct->onClick();
         expect (direct->getToggleState() && ! cable->getToggleState() && ! view.panels().isVisible());
         expect (! direct->getButtonText().containsChar (0xb7));
+        auto* apps = dynamic_cast<DropDown::ActionButton*> (findButton (view, tr (Text::addApplication)));
+        expect (apps && apps->isEnabled());
+        if (apps)
+        {
+            const auto original = view.getBounds();
+            view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+            auto* addOutput = findButton (view, tr (Text::addOutput));
+            expect (addOutput && apps->getY() == addOutput->getY() && apps->getX() > addOutput->getRight()
+                    && apps->getHeight() == addOutput->getHeight());
+            expect (juce::GlyphArrangement::getStringWidthInt (theme::font(), apps->getButtonText()) + 35 <= apps->getWidth());
+            auto* page = apps->findParentComponentOfClass<DirectPage>();
+            DropDown* exe = nullptr;
+            const auto locate = [&] (auto& self, juce::Component& parent) -> void
+            {
+                for (auto* child : parent.getChildren())
+                {
+                    if (auto* field = dynamic_cast<DropDown*> (child); field && field->getText() == "Discord +1") exe = field;
+                    self (self, *child);
+                }
+            };
+            locate (locate, *page);
+            expect (exe && exe->getTitle() == tr (Text::appSource) && exe->extraActions);
+            if (exe)
+            {
+                auto* row = exe->getParentComponent();
+                const auto findProfile = [] (juce::Component& parent) -> ProfileBox*
+                {
+                    for (auto* child : parent.getChildren())
+                        if (auto* field = dynamic_cast<ProfileBox*> (child)) return field;
+                    return nullptr;
+                };
+                auto* profileBox = findProfile (*row);
+                expect (profileBox && profileBox->getTitle() == tr (Text::profile));
+                bool aligned = false;
+                for (auto* sibling : row->getParentComponent()->getChildren())
+                    if (auto* field = findProfile (*sibling); sibling != row && field && profileBox)
+                        aligned |= field->getBounds() == profileBox->getBounds();
+                expect (aligned, "Application and device profile columns line up");
+                for (auto* child : row->getChildren())
+                    if (auto* label = dynamic_cast<TextLabel*> (child))
+                        expect (! label->isVisible() || label->getText() != tr (Text::asioOff));
+            }
+            snapshot (view, "application-rows-" + code);
+            const auto actions = apps->actions;
+            bool signal = true;
+            apps->actions = [&]
+            {
+                auto result = actions();
+                if (! result.empty()) result.front().hasSignal = [&] { return signal; };
+                return result;
+            };
+            apps->onClick();
+            apps->actions = actions;
+            auto* popup = juce::Component::getCurrentlyModalComponent();
+            auto* list = popup ? dynamic_cast<juce::ListBox*> (popup->getChildComponent (0)) : nullptr;
+            if (! list) return expect (false, "Application picker did not open");
+            auto* model = list->getListBoxModel();
+            expect (model->getNumRows() == 3 && model->getNameForRow (0) == juce::String::fromUTF8 ("Discord.exe · ") + tr (Text::appPlaying)
+                    && model->getNameForRow (2) == tr (Text::browseApplication), "Picker with signal: " + model->getNameForRow (0));
+            snapshot (view, "application-picker-" + code);
+            signal = false;
+            expect (test::pumpUntil ([&] { return model->getNameForRow (0).endsWith (tr (Text::appClosed)); }, 1500), "Signal hold did not expire");
+            list->selectRow (0);
+            list->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+            expect (test::pumpUntil ([&] { return page->selectedApplication().isNotEmpty(); }, 1000), "Selecting the app with Enter");
+            expect (page->selectedApplication() == "C:\\Voice Chat\\Discord.exe" && ! findButton (view, tr (Text::close)));
+            expect (! ApplicationAudio (controller.paths()).rules().front().enabled, "Selecting an existing app keeps its settings");
+            if (exe)
+            {
+                const auto originalChoices = exe->extraActions;
+                exe->extraActions = [&]
+                {
+                    auto items = originalChoices();
+                    items[0].hasSignal = [] { return true; };
+                    items[1].status = tr (Text::appPlayable);
+                    return items;
+                };
+                view.setSize (1247, 620);
+                exe->showPopup();
+                exe->extraActions = originalChoices;
+                auto* menu = juce::Component::getCurrentlyModalComponent();
+                auto* rows = menu ? dynamic_cast<juce::ListBox*> (menu->getChildComponent (0)) : nullptr;
+                if (! rows) return expect (false, "Group picker did not open");
+                auto* choices = rows->getListBoxModel();
+                expect (choices->getNumRows() == 3 && choices->getNameForRow (0).endsWith (tr (Text::appPlaying))
+                        && choices->getNameForRow (1).endsWith (tr (Text::appPlayable)));
+                rows->selectRow (1);
+                rows->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+                expect (exe->getText() == "Discord.exe" && ApplicationAudio (controller.paths()).rules().front().others.isEmpty());
+                snapshot (view, "application-group-" + code);
+                rows->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+                expect (exe->getText() == "Discord +1" && ApplicationAudio (controller.paths()).rules().front().others.size() == 1);
+                menu->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                test::pumpMessages (100);
+                view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+            }
+            if (exe)
+                for (auto* child : exe->getParentComponent()->getChildren())
+                    if (auto* icon = dynamic_cast<IconButton*> (child); icon && icon->getTitle() == tr (Text::appSettings, { "Discord +1" }))
+                        icon->onClick();
+            auto* close = findButton (view, tr (Text::close));
+            auto* sheet = close ? close->findParentComponentOfClass<ApplicationSheet>() : nullptr;
+            expect (sheet != nullptr);
+            if (sheet)
+            {
+                for (auto* child : sheet->getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (0).startsWith ("Discord.exe"))
+                    {
+                        expect (box->getSelectedItemIndex() == 0);
+                    }
+                expectTextsFit (*sheet, "applications " + code);
+                int meters = 0;
+                bool selected = false;
+                for (auto* child : sheet->getChildren())
+                {
+                    expect (! dynamic_cast<juce::ToggleButton*> (child), "Power belongs to the application row");
+                    if (dynamic_cast<LevelMeter*> (child)) ++meters;
+                    if (auto* box = dynamic_cast<ProfileBox*> (child)) selected = box->getText() == "Voice chat";
+                    if (auto* field = dynamic_cast<juce::ComboBox*> (child))
+                        for (const int x : { 8, field->getWidth() / 2, field->getWidth() - 10 })
+                            expect (field->getComponentAt (x, field->getHeight() / 2) == field);
+                    expect (sheet->getLocalBounds().contains (child->getBounds()));
+                }
+                expect (meters == 2 && selected);
+                snapshot (view, "applications-" + code);
+                bool selectedSfx = false;
+                for (auto* child : sheet->getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (1).contains ("SFX"))
+                    {
+                        expectEquals (box->getSelectedId(), 3, "Preserve saved manual mode");
+                        box->setSelectedId (2, juce::sendNotificationSync);
+                        selectedSfx = box->getSelectedId() == 2;
+                    }
+                expect (selectedSfx);
+                bool follows = false;
+                for (auto* child : sheet->getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (0).startsWith (tr (Text::cableFollow)))
+                    {
+                        expect (box->getSelectedItemIndex() > 0, "Opening settings keeps the saved device pinned");
+                        box->setSelectedItemIndex (0, juce::sendNotificationSync);
+                        follows = box->getSelectedItemIndex() == 0;
+                    }
+                expect (follows);
+                expectTextsFit (*sheet, "SFX " + code);
+                snapshot (view, "applications-sfx-" + code);
+                if (auto* remove = findButton (*sheet, tr (Text::remove)))
+                {
+                    remove->onClick();
+                    expect (remove->getButtonText() != tr (Text::remove));
+                }
+            }
+            closeSheet (view);
+            {
+                ApplicationAudio audio (controller.paths());
+                expect (audio.rules().size() == 1 && ! audio.rules().front().sfx && ! audio.rules().front().enabled);
+                ApplicationSheet fresh (controller, audio, "C:\\Tools\\New.exe");
+                bool defaultsToSfx = false;
+                for (auto* child : fresh.getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (1).contains ("SFX"))
+                        defaultsToSfx = box->getSelectedId() == 2
+                            && box->getText() == juce::String::fromUTF8 (code == "ru" ? "SFX без кабеля" : "Cable-free SFX");
+                expect (defaultsToSfx, "New apps default to SFX");
+            }
+            if (exe)
+            {
+                auto& row = *exe->getParentComponent();
+                auto button = [&] (const juce::String& title)
+                {
+                    for (auto* child : row.getChildren())
+                        if (auto* icon = dynamic_cast<IconButton*> (child); icon && icon->getTitle() == title)
+                        {
+                            icon->onClick();
+                            return true;
+                        }
+                    return false;
+                };
+                expect (button (tr (Text::appSettings, { "Discord +1" })));
+                expect (page->selectedApplication() == "C:\\Voice Chat\\Discord.exe" && ! page->selectedRoute());
+                closeSheet (view);
+                expect (button (tr (Text::unfoldGroup)));
+                expectTextsFit (row, "app row " + code);
+                expect (button (tr (Text::newProfile)));
+                const auto accept = [&] (Text text)
+                {
+                    for (auto* child : view.getChildren())
+                        if (auto* dialog = dynamic_cast<Sheet*> (child))
+                            if (auto* ok = findButton (*dialog, tr (text))) { ok->onClick(); break; }
+                    test::pumpMessages (50);
+                };
+                accept (Text::create);
+                const auto created = page->selectedProfile();
+                expect (created.isNotEmpty() && created != profile && controller.activeProfileId() == profile);
+                auto& chain = dynamic_cast<ChainController&> (row);
+                // Keep the real VST3 class name for the editor test below.
+                auto compressor = controller.chain()[9].record.plugin;
+                compressor.name = compressor.descriptiveName = "Compressor";
+                page->catalog().onAdd (compressor);
+                view.setSize (1247, 620);
+                snapshot (view, "application-profile-" + code);
+                view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+                chain.removeEffect (chain.chain()[0].record.id);
+                page->catalog().onAdd (controller.chain()[9].record.plugin);
+                expect (page->canEditApplication (page->selectedApplication()));
+                const auto checkHeader = [&] (bool enabled)
+                {
+                    for (auto* child : view.header().getChildren())
+                        if (auto* box = dynamic_cast<ProfileBox*> (child)) return box->isEnabled() == enabled;
+                    return false;
+                };
+                expect (checkHeader (true));
+                Profile saved;
+                juce::String warning;
+                const ProfileStore store (controller.paths().profiles());
+                expect (store.load (created, saved, warning).wasOk() && saved.effects.size() == 1);
+                const auto count = controller.profiles().size();
+                expect (checkHeader (true) && page->selectedProfile() == created);
+                const auto id = chain.chain()[0].record.id;
+                const auto before = ProfileStore::serialise (saved);
+                const auto edit = [&] (bool change)
+                {
+                    chain.openEditor (id);
+                    auto* editor = dynamic_cast<juce::DocumentWindow*> (chain.chain()[0].editorWindow.get());
+                    if (! editor) return expect (false, "Missing application editor");
+                    if (change) chain.chain()[0].processor()->getParameters()[0]->setValueNotifyingHost (0.75f);
+                    editor->closeButtonPressed();
+                    test::pumpMessages (80);
+                    expect (store.load (created, saved, warning).wasOk() && checkHeader (true));
+                };
+                edit (false);
+                expect (ProfileStore::serialise (saved) == before, "Opening an editor does not edit the profile");
+                edit (true);
+                expect (! saved.effects.front().state.isEmpty(), "Editor changes persist on close");
+                chain.setBypassed (id, true);
+                chain.setAllBypassed (true);
+                expect (store.load (created, saved, warning).wasOk() && saved.effects.front().bypassed
+                        && ApplicationAudio (controller.paths()).rules().front().bypassed);
+                chain.setAllBypassed (false);
+                page->catalog().onAdd (controller.chain()[1].record.plugin);
+                saved.effects.clear();
+                expect (store.save (saved).wasOk());
+                chain.setBypassed (id, false);
+                expect (page->selectedProfile() == created && controller.profiles().size() == count, "No automatic copies");
+                page->saveApplicationProfile ("Manual copy");
+                const auto copy = page->selectedProfile();
+                expect (copy != created && checkHeader (true) && controller.profiles().size() == count + 1);
+                expect (store.load (created, saved, warning).wasOk() && saved.effects.empty(), "Original stays untouched");
+                page->chooseProfile (profile);
+                expect (page->selectedProfile() == profile);
+                expect (button (tr (Text::foldGroup)));
+                if (created.isNotEmpty() && created != profile) controller.deleteProfile (created);
+                if (copy != created && copy != profile) controller.deleteProfile (copy);
+                view.refresh();
+                expect (ApplicationAudio (controller.paths()).rules().front().profile == profile);
+            }
+            view.setBounds (original);
+        }
         auto* menuButton = findButton (view.header(), tr (Text::profilesButton));
         expect (menuButton && menuButton->isVisible());
         expect (findButton (view, tr (Text::importApo)) == nullptr);
@@ -497,6 +785,15 @@ private:
             {
                 for (auto* child : parent.getChildren())
                 {
+                    if (auto* source = dynamic_cast<DropDown*> (child); source && source->getTitle() == tr (Text::appSource))
+                        return;
+                }
+                for (auto* child : parent.getChildren())
+                {
+                    if (auto* device = dynamic_cast<DeviceBox*> (child); device && device->getTitle() == tr (Text::output))
+                    {
+                        expect (! device->extraActions, "Output selectors list playback devices only");
+                    }
                     if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::profile))
                         profiles.add (box);
                     if (auto* meter = dynamic_cast<LevelMeter*> (child))
@@ -579,6 +876,21 @@ private:
                     auto* devices = profiles[0]->findParentComponentOfClass<GroupPanel>();
                     expect (panel && devices && panel->getY() > devices->getBottom() && panel->getX() == devices->getX(),
                             "Monitoring follows Audio devices");
+                    if (panel)
+                        for (auto* child : panel->getChildren())
+                            if (auto* slider = dynamic_cast<TrackSlider*> (child))
+                            {
+                                const auto saved = controller.appSettings().monitorLevelDb;
+                                for (const auto db : { -9.0f, saved })
+                                {
+                                    const auto before = controller.appSettings().monitorLevelDb;
+                                    slider->setValue (db, juce::sendNotificationSync);
+                                    panel->refresh();
+                                    expect (controller.appSettings().monitorLevelDb == before && slider->getValue() == db);
+                                    findButton (*panel, tr (Text::cableApply))->onClick();
+                                    expect (controller.appSettings().monitorLevelDb == db);
+                                }
+                            }
                     listen->onClick(); // the synthetic endpoints cannot be opened through WASAPI
                     expect (! controller.audioState().isListening() && controller.notice (AppController::Page::direct)
                             && ! controller.notice(), "Monitor failure stays on the direct tab");
@@ -626,6 +938,13 @@ private:
                     expect (face.getPixelAt (0, 0) == theme::border
                             && face.getPixelAt (2, 2).getBrightness() > face.getPixelAt (2, face.getHeight() - 3).getBrightness(),
                             "Device power uses a bordered, shaded button even without hover");
+                    const auto corner = power[0]->getBounds().removeFromRight (4).expanded (3, 0).removeFromTop (10);
+                    const auto header = power[0]->getParentComponent()->createComponentSnapshot (corner);
+                    bool dot = false;
+                    for (int y = 0; y < header.getHeight(); ++y)
+                        for (int x = 0; x < header.getWidth(); ++x)
+                            dot |= header.getPixelAt (x, y) == theme::accent;
+                    expect (! dot, "The status dot must not overlap the power button");
                     expectEquals (power[0]->getX() - folds[0]->getRight(), 8);
                     folds[0]->onClick();
                     expect (power[0]->isVisible() && ! mic.isExpanded());
@@ -687,11 +1006,11 @@ private:
                     return x + 2;
             return -1;
         };
-        const auto event = [&] (float x)
+        const auto event = [&] (float x, int keys = juce::ModifierKeys::leftButtonModifier)
         {
             const auto now = juce::Time::getCurrentTime();
             return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), { x, 12.0f },
-                                      juce::ModifierKeys::leftButtonModifier, juce::MouseInputSource::defaultPressure,
+                                      keys, juce::MouseInputSource::defaultPressure,
                                       0, 0, 0, 0, &slider, &slider, now, { 275.0f, 12.0f }, now, 1, x != 275.0f };
         };
         expectEquals (thumb(), 5);
@@ -719,6 +1038,17 @@ private:
         slider.mouseUp (event (65));
         slider.setValue (75, juce::dontSendNotification);
         expectEquals (thumb(), 230);
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaY = 0.1f;
+        const auto hover = event (125, 0);
+        slider.mouseWheelMove (hover, wheel);
+        expectEquals (juce::roundToInt (slider.getValue()), 76);
+        wheel.deltaY = -0.1f;
+        slider.mouseWheelMove (hover, wheel);
+        expectEquals (juce::roundToInt (slider.getValue()), 75);
+        wheel.isInertial = true;
+        slider.mouseWheelMove (hover, wheel);
+        expectEquals (juce::roundToInt (slider.getValue()), 75);
     }
 
     void verifyAnimations (AppController& controller)
@@ -746,6 +1076,48 @@ private:
         expect (test::pumpUntil ([&] { return ! box.isVisible(); }, 1500));
         verifySliderMotion (window);
 
+        beginTest ("Tools fade in and the tab indicator follows rapid changes at minimum window size");
+        {
+            window.setSize (960, 524);
+            CableTools tools (controller, 0);
+            tools.placeIn (window.getLocalBounds());
+            window.addAndMakeVisible (tools);
+            tools.fadeIn();
+            if (theme::animationsAreEnabled())
+                expect (test::pumpUntil ([&] { return tools.getAlpha() > 0 && tools.getAlpha() < 1; }, 1500));
+            expect (test::pumpUntil ([&] { return tools.getAlpha() == 1; }, 1500));
+            const auto ru = currentLanguage() == Language::russian;
+            auto* batch = findButton (tools, juce::String::fromUTF8 (ru ? "Группа" : "Batch"));
+            auto* copies = findButton (tools, juce::String::fromUTF8 (ru ? "Копии" : "Backups"));
+            auto* diagnostics = findButton (tools, juce::String::fromUTF8 (ru ? "Диагностика" : "Diagnostics"));
+            if (! batch || ! copies || ! diagnostics) return expect (false, "Missing tools tabs");
+            auto indicatorX = [&]
+            {
+                juce::Image strip (juce::Image::ARGB, tools.getWidth(), 2, true, juce::SoftwareImageType());
+                {
+                    juce::Graphics g (strip);
+                    g.setOrigin (0, 2 - batch->getBottom());
+                    tools.paintOverChildren (g);
+                }
+                for (int x = 0; x < strip.getWidth(); ++x)
+                    if (strip.getPixelAt (x, 0).getAlpha() > 127) return x;
+                return -1;
+            };
+            expectEquals (indicatorX(), diagnostics->getX());
+            batch->onClick();
+            if (theme::animationsAreEnabled())
+            {
+                expect (test::pumpUntil ([&]
+                {
+                    const int x = indicatorX();
+                    return x > diagnostics->getX() && x < batch->getX();
+                }, 1500), "intermediate position");
+            }
+            copies->onClick();
+            batch->onClick();
+            expect (test::pumpUntil ([&] { return indicatorX() == batch->getX(); }, 1500), "last tab selected");
+        }
+
         beginTest ("Opening one input above five outputs leaves the headers aligned throughout the animation");
         DirectRoutes routes (controller, {}, {});
         routes.open (false);
@@ -753,7 +1125,7 @@ private:
         for (int i = 0; i < 5; ++i)
             routes.add (EndpointDirection::render).setExpanded (false);
         DirectPage page (controller, routes);
-        window.setSize (1080, 570);
+        window.setSize (1080, 570 + RowMotion::height);
         page.setBounds (window.getLocalBounds());
         page.refresh (true);
         window.addAndMakeVisible (page);
@@ -777,6 +1149,8 @@ private:
                 snapshot (page, "devices-opening");
                 test::pumpMessages (220);
                 snapshot (page, "devices-open");
+                expectEquals (viewport->getViewPositionY(), RowMotion::height, "Input revealed below the application");
+                viewport->setViewPosition (0, 0);
                 verifyDeviceWheel (page, *first, *viewport);
                 verifyNoticeOverlay (controller, page, *first, *viewport);
                 fold->onClick();
@@ -864,6 +1238,28 @@ private:
                 expect (plugins->getListBoxModel()->getNumRows() > before, "the vendor still opens on click");
                 expectEquals (plugins->getSelectedRow(), 0);
             }
+        {
+            DropDown field;
+            page.addAndMakeVisible (field);
+            field.setBounds (20, 40, 260, 30);
+            for (int i = 1; i <= 32; ++i) field.addItem ("Output " + juce::String (i), i);
+            field.showPopup();
+            auto* popup = juce::Component::getCurrentlyModalComponent();
+            auto* rows = popup ? dynamic_cast<juce::ListBox*> (popup->getChildComponent (0)) : nullptr;
+            if (! rows) return expect (false, "Missing output list");
+            expect (test::pumpUntil ([&] { return popup->getHeight() == rows->getHeight() + 2; }, 1200));
+            scroll (*rows, *rows->getViewport(), "output list", 2);
+            expectEquals (devices.getViewPositionY(), 0, "The page stays still under the popup");
+            const auto selected = rows->getRowContainingPosition (60, 16) + 1;
+            expect (selected > 1);
+            if (auto* target = rows->getComponentAt (60, 16))
+            {
+                sendMouse (*target, &juce::Component::mouseDown, 16, 16);
+                sendMouse (*target, &juce::Component::mouseUp, 16, 16);
+            }
+            expect (test::pumpUntil ([&] { return field.getSelectedId() == selected; }, 1000),
+                    "Click selects the visible output after scrolling");
+        }
         const auto height = page.getHeight();
         page.setSize (page.getWidth(), 740 + MonitorPanel::height + theme::gap);
         expect (! list->getVerticalScrollBar().isVisible() && devices.getVerticalScrollBar().isVisible());
@@ -922,7 +1318,7 @@ private:
             for (auto* child : parent.getChildren())
                 if (auto* box = dynamic_cast<NoticeBox*> (child))
                 {
-                    if (! box->findParentComponentOfClass<VoicePanel>())
+                    if (! box->findParentComponentOfClass<VoicePanel>() && ! box->findParentComponentOfClass<CablePage>())
                         (box->findParentComponentOfClass<DirectPage>() ? direct : view.panels().isParentOf (box) ? cable : asio) = box;
                 }
                 else
@@ -1069,6 +1465,9 @@ private:
                     const auto image = lifted->createComponentSnapshot (lifted->getLocalBounds());
                     for (int x = 0; x < 2; ++x)
                         expect (image.getPixelAt (area.getX() + x, area.getY() + 16) == theme::accent, "keep both pixels of the stripe");
+                    if (area.getHeight() > RowMotion::height + 1)
+                        expect (image.getPixelAt (area.getX(), area.getY() + RowMotion::height) == theme::panel,
+                                "the selection stripe ends at the header while dragging");
                     expect (image.getPixelAt (area.getRight() - 1, area.getY() + 16) == theme::selectedRow, "no border");
                     expect (image.getPixelAt (area.getX() - 2, area.getY() + 16).getAlpha() > 0, "shadow outside the row");
                     return;
@@ -1088,10 +1487,34 @@ private:
         const auto row = first.createComponentSnapshot (first.getLocalBounds());
         expect (row.getPixelAt (1, 16) == theme::panel, "unselected device has the same background as an effect");
         expect (row.getPixelAt (1, first.getHeight() - 1) == theme::separator);
+        juce::Component* appRow = nullptr;
+        for (auto* sibling : first.getParentComponent()->getChildren())
+            for (auto* child : sibling->getChildren())
+                if (auto* field = dynamic_cast<DropDown*> (child); field && field->getTitle() == tr (Text::appSource))
+                    appRow = sibling;
+        expect (appRow && appRow->getY() == 0);
+        if (appRow)
+        {
+            const auto moveApp = [&] (int delta)
+            {
+                sendMouse (*appRow, &juce::Component::mouseDown, 20, 20);
+                sendMouse (*appRow, &juce::Component::mouseDrag, 20 + delta, 20);
+                sendMouse (*appRow, &juce::Component::mouseUp, 20, 20);
+            };
+            moveApp (RowMotion::height);
+            expect (appRow->getY() == first.getBottom() && second.getY() == appRow->getBottom());
+            expect (! page.selectedRoute() && page.selectedApplication().endsWith ("Discord.exe"));
+            juce::String warning;
+            const auto order = Settings::load (controller.paths().settings(), warning).directRowOrder;
+            expect (order == juce::StringArray { "", page.selectedApplication() } && routes.all().front().get() == input);
+            snapshot (view, "application-between-devices");
+            moveApp (-RowMotion::height);
+            expect (appRow->getY() == 0 && controller.appSettings().directRowOrder.size() == 1);
+        }
         const auto pullUp = [&]
         {
             sendMouse (second, &juce::Component::mouseDown, 20, 20);
-            sendMouse (second, &juce::Component::mouseDrag, 20 - second.getY(), 20);
+            sendMouse (second, &juce::Component::mouseDrag, 20 - RowMotion::height, 20);
             expect (first.getY() > second.getY() && routes.all().front().get() == input);
         };
         pullUp();
@@ -1100,7 +1523,7 @@ private:
         expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
         expect (second.getAlpha() == 1.0f);
         sendMouse (second, &juce::Component::mouseUp, 20, 20);
-        expect (first.getY() == 0 && routes.all().front().get() == input);
+        expect (first.getY() == RowMotion::height && routes.all().front().get() == input, "Keep the application above the restored input");
         pullUp();
         sendMouse (second, &juce::Component::mouseUp, 20, 20);
         expect (routes.all().front().get() == output && page.selectedRoute() == output);
@@ -1183,6 +1606,15 @@ private:
         output->selectRow (2);
         output->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
         expect (chain[2].isLoaded() && chain[2].editorWindow != nullptr, "open the draft plugin editor");
+        if (auto* editor = dynamic_cast<juce::DocumentWindow*> (chain[2].editorWindow.get()))
+        {
+            expectEquals (editor->getName(), chain[2].record.plugin.name);
+            auto* close = editor->getCloseButton();
+            auto* minimise = editor->getMinimiseButton();
+            expect (close && minimise && close->isVisible() && minimise->isVisible()
+                    && close->getX() >= minimise->getRight() && close->getBottom() <= editor->getContentComponent()->getY());
+            expect (test::snapshot (*editor, "plugin-title"));
+        }
         expect (chain[2].processor() != controller.chain()[9].processor() && ! controller.chain()[9].editorWindow);
         draft.setBypassed (chain[2].record.id, true);
         if (auto* unload = findButton (second, tr (Text::unloadEffect)))
@@ -1305,10 +1737,1107 @@ private:
             DirectRoutes routes (controller, {}, {});
             routes.open (false);
             DirectPage page (controller, routes);
+            page.setSize (960, 400);
             page.refresh (true);
-            expect (! findButton (page, tr (Text::addInput))->isEnabled() && ! page.catalog().isEnabled());
+            expect (! findButton (page, tr (Text::addInput))->isEnabled(), "Unsupported device drafts are read-only");
+            expect (page.catalog().isEnabled(), "App editing is independent of device drafts");
+            expectEquals (page.selectedApplication(), juce::String ("C:\\Voice Chat\\Discord.exe"));
         }
         expectEquals (file.loadFileAsString(), newer);
+    }
+
+    void verifySharedApplications (AppController& controller)
+    {
+        beginTest ("Two app rows share one named profile until an explicit Save As");
+        ApplicationAudio saved (controller.paths());
+        if (saved.rules().size() != 1) return expect (false, "Missing application fixture");
+        auto discord = saved.rules().front();
+        const auto music = std::ranges::find_if (controller.profiles(), [] (const auto& entry) { return entry.name == "Music"; });
+        if (music == controller.profiles().end()) return expect (false, "Missing Music profile");
+        discord.profile = music->id;
+        ApplicationAudio::Rule player { "C:\\Tools\\LiveChanger.exe", ApplicationAudio::Rule::windowsDefault, discord.profile, false };
+        expect (saved.save (discord) && saved.save (player));
+        const auto count = controller.profiles().size();
+        DirectRoutes routes (controller, {}, {});
+        routes.open (false);
+        DirectPage page (controller, routes);
+        page.setSize (1180, 800);
+        page.refresh (true);
+        ChainController* first = nullptr;
+        ChainController* second = nullptr;
+        const auto locate = [&] (auto& self, juce::Component& parent) -> void
+        {
+            for (auto* child : parent.getChildren())
+            {
+                if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::appSource))
+                {
+                    auto*& row = box->getText().startsWith ("Discord") ? first : second;
+                    row = dynamic_cast<ChainController*> (&parent);
+                    for (auto* item : parent.getChildren())
+                        if (auto* fold = dynamic_cast<IconButton*> (item); fold && fold->getTitle() == tr (Text::unfoldGroup))
+                            fold->onClick();
+                }
+                self (self, *child);
+            }
+        };
+        locate (locate, page);
+        if (! first || ! second || first->chain().size() != 3 || second->chain().size() != 3)
+            return expect (false, "Expected two Music rows");
+        const auto id = first->chain()[2].record.id;
+        first->setBypassed (id, true);
+        expect (second->chain()[2].record.bypassed);
+        second->setBypassed (id, false);
+        expect (! first->chain()[2].record.bypassed);
+        first->setAllBypassed (true);
+        expect (first->chain().isAllBypassed() && ! second->chain().isAllBypassed());
+        first->setAllBypassed (false);
+        second->openEditor (id);
+        auto* unchanged = dynamic_cast<juce::DocumentWindow*> (second->chain()[2].editorWindow.get());
+        if (! unchanged) return expect (false, "Missing second Music editor");
+        first->openEditor (id);
+        auto* editor = dynamic_cast<juce::DocumentWindow*> (first->chain()[2].editorWindow.get());
+        if (! editor) return expect (false, "Missing Music editor");
+        first->chain()[2].processor()->getParameters()[0]->setValueNotifyingHost (0.625f);
+        editor->closeButtonPressed();
+        test::pumpMessages (80);
+        const auto edited = first->chain()[2].record.state;
+        expect (! edited.isEmpty() && edited == second->chain()[2].record.state);
+        if (second->chain()[2].editorWindow.get() != unchanged)
+            return expect (false, "A shared change closed the other editor");
+        unchanged->closeButtonPressed();
+        test::pumpMessages (80);
+        expect (first->chain()[2].record.state == edited && second->chain()[2].record.state == edited,
+                "Closing an unchanged editor cannot undo the other app's changes");
+        second->openEditor (id);
+        auto* reopened = dynamic_cast<juce::DocumentWindow*> (second->chain()[2].editorWindow.get());
+        if (! reopened) return expect (false, "Could not reopen the shared effect");
+        expectWithinAbsoluteError (second->chain()[2].processor()->getParameters()[0]->getValue(), 0.625f, 0.0001f);
+        reopened->closeButtonPressed();
+        test::pumpMessages (80);
+        second->moveEffect (id, 0);
+        expect (first->chain().indexOf (id) == 0);
+        first->removeEffect (id);
+        expect (second->chain().size() == 2 && controller.profiles().size() == count);
+        const auto rules = ApplicationAudio (controller.paths()).rules();
+        expect (rules.size() == 2 && rules[0].profile == discord.profile && rules[1].profile == discord.profile);
+        page.saveApplicationProfile ("My own Music");
+        expect (controller.profiles().size() == count + 1 && page.selectedProfile() != discord.profile);
+        second->removeEffect (second->chain()[0].record.id);
+        expect (first->chain().size() == 2);
+    }
+
+    void verifyCableAnimation (AppController& controller)
+    {
+        CablePage page (controller);
+        page.setBounds (0, 0, 960, 400);
+        page.setAlpha (0.0f);
+        page.addToDesktop (juce::ComponentPeer::windowIsTemporary | juce::ComponentPeer::windowIgnoresKeyPresses
+                           | juce::ComponentPeer::windowIgnoresMouseClicks);
+        page.setVisible (true);
+        page.visit();
+        page.refresh();
+        auto* viewport = page.listPanel().findParentComponentOfClass<juce::Viewport>();
+        if (! viewport)
+            return expect (false, "Missing cable viewport");
+        const auto wheel = [] (juce::Component& target, float delta)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const auto point = target.getLocalBounds().getCentre().toFloat();
+            target.mouseWheelMove ({ juce::Desktop::getInstance().getMainMouseSource(), point, {}, juce::MouseInputSource::defaultPressure,
+                                     0, 0, 0, 0, &target, &target, now, point, now, 0, false },
+                                   { 0, delta, false, false, false });
+        };
+        auto& settings = page.settingsPanel();
+        const int startY = settings.getY();
+        for (auto* child : settings.getChildren())
+            if (auto* slider = dynamic_cast<TrackSlider*> (child))
+            {
+                const auto before = slider->getValue();
+                wheel (*slider, -0.2f);
+                expect (slider->getValue() == before - 1 && controller.virtualCables().front().mix.db == -1);
+                wheel (*slider, 0.2f);
+                test::pumpMessages (100);
+                expect (slider->getValue() == before && settings.getY() == startY, "Wheel over the slider leaves its panel in place");
+                break;
+            }
+        wheel (settings, -0.2f);
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil ([&] { return settings.getY() < startY && settings.getY() > startY - 45; }, 1200),
+                    "Intermediate frame in the settings column");
+        expect (test::pumpUntil ([&] { return settings.getY() == startY - 45; }, 1500));
+        expectEquals (viewport->getViewPositionY(), 0, "The list stays still while the right column scrolls");
+        juce::Component* columnBar = nullptr;
+        for (auto* child : settings.getParentComponent()->getChildren())
+            if (dynamic_cast<juce::ScrollBar*> (child) && child->isVisible() && child->getX() >= settings.getRight())
+                columnBar = child;
+        if (! columnBar)
+            return expect (false, "Missing settings scrollbar");
+        wheel (*columnBar, 0.2f);
+        if (theme::animationsAreEnabled())
+            expect (test::pumpUntil ([&] { return settings.getY() > startY - 45 && settings.getY() < startY; }, 1200),
+                    "Wheel over the scrollbar also moves smoothly");
+        expect (test::pumpUntil ([&] { return settings.getY() == startY; }, 1500));
+        const auto animating = [&]
+        {
+            return std::ranges::any_of (viewport->getParentComponent()->getChildren(), [] (auto* item)
+            {
+                return dynamic_cast<GroupAnimation*> (item) && item->isVisible();
+            });
+        };
+        for (auto* item : page.listPanel().getChildComponent (0)->getChildren())
+            if (auto* button = dynamic_cast<IconButton*> (item); button && button->getTitle() == tr (Text::cableUnfold, { "Discord" }))
+            {
+                const int width = page.listPanel().getWidth();
+                for (bool opening : { true, false })
+                {
+                    button->onClick();
+                    expect (page.formatPanel().isVisible() == opening && page.listPanel().getWidth() == width);
+                    expect (animating() == theme::animationsAreEnabled(), "Cable fold follows Windows animation settings");
+                    expect (test::pumpUntil ([&] { return ! animating(); }, 1500), "Cable animation completes");
+                    if (opening)
+                    {
+                        page.setSize (960, 200);
+                        viewport->setViewPosition (0, 0);
+                        const auto end = page.listPanel().getHeight() - viewport->getViewHeight();
+                        expect (end > 0);
+                        wheel (*viewport, -10.0f);
+                        if (theme::animationsAreEnabled())
+                            expect (test::pumpUntil ([&] { return viewport->getViewPositionY() > 0 && viewport->getViewPositionY() < end; }, 1200),
+                                    "Intermediate frame in the cable list");
+                        expect (test::pumpUntil ([&] { return viewport->getViewPositionY() == end; }, 1500));
+                        wheel (viewport->getVerticalScrollBar(), 10.0f);
+                        expect (test::pumpUntil ([&] { return viewport->getViewPositionY() == 0; }, 1500));
+                        page.setSize (960, 400);
+                    }
+                }
+                return;
+            }
+        expect (false, "Missing fold button");
+    }
+
+    void verifyCableDrag (AppController& controller, MainView& view, CablePage& page, const juce::String& code)
+    {
+        beginTest ("Drag an expanded cable with its format controls; save only on drop");
+        auto* row = dynamic_cast<juce::Button*> (page.listPanel().getChildComponent (1));
+        if (! row || row->getButtonText() != "Discord")
+            return expect (false, "Missing second cable");
+        for (auto* child : row->getChildren())
+            if (auto* fold = dynamic_cast<IconButton*> (child); fold && fold->getTitle() == tr (Text::cableUnfold, { "Discord" }))
+            {
+                fold->onClick();
+                break;
+            }
+        auto& format = page.formatPanel();
+        expect (format.getParentComponent() == row && format.isVisible() && row->getHeight() > RowMotion::height);
+        const auto initial = controller.virtualCables();
+        const auto lift = [&]
+        {
+            sendMouse (*row, &juce::Component::mouseDown, 20, 20);
+            sendMouse (*row, &juce::Component::mouseDrag, 20 - row->getY(), 20);
+            verifyLiftedRow (*row);
+            expect (row->getY() == 0 && controller.virtualCables() == initial);
+        };
+        lift();
+        snapshot (view, "virtual-dragging-" + code);
+        expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+        sendMouse (*row, &juce::Component::mouseUp, 20, 20);
+        expect (row->getAlpha() == 1.0f && row->getY() == RowMotion::height && controller.virtualCables() == initial);
+        lift();
+        sendMouse (*row, &juce::Component::mouseUp, 20, 20);
+        auto expected = initial;
+        std::swap (expected[0], expected[1]);
+        CableStore::List saved;
+        expect (controller.virtualCables() == expected && CableStore::load (controller.paths().cables(), saved) == CableStore::Status::loaded
+                && saved == expected);
+        expect (format.getParentComponent() == row && format.isVisible() && row->getToggleState() && row->getY() == 0);
+        const auto image = row->createComponentSnapshot (row->getLocalBounds());
+        for (int x = 0; x < 2; ++x)
+        {
+            expect (image.getPixelAt (x, RowMotion::height - 1) == theme::accent);
+            expect (image.getPixelAt (x, RowMotion::height) == theme::panel);
+            expect (image.getPixelAt (x, row->getHeight() - 2) == theme::panel);
+        }
+    }
+
+    void verifyCablePage (AppController& controller, MainView& view, const juce::String& code)
+    {
+        view.refresh();
+        auto* open = findButton (view, tr (Text::virtualDevices));
+        expect (open != nullptr && controller.simulatesCables());
+        if (! open || ! controller.simulatesCables())
+            return;
+        open->onClick();
+        auto* add = findButton (view, tr (Text::cableAdd));
+        auto* sheet = add ? add->findParentComponentOfClass<CablePage>() : nullptr;
+        expect (sheet != nullptr, "Open virtual devices: " + code);
+        if (! sheet)
+            return;
+        const auto size = view.getBounds();
+        view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+        expect (open->getToggleState() && view.canOpenSheet() && sheet->isVisible());
+        int right = 0;
+        for (const auto& tab : { tr (Text::cableTab), tr (Text::virtualDevices), tr (Text::directTab), juce::String ("ASIO"), tr (Text::voiceSpeed) })
+        {
+            const auto* button = findButton (view, tab);
+            expect (button && button->getX() >= right, tab);
+            if (button)
+                right = button->getRight();
+        }
+        expect (! findButton (*sheet, tr (Text::openSoundSettings)));
+        for (auto* child : sheet->getChildren())
+            expect (! dynamic_cast<juce::TextEditor*> (child), "Dragging panels cannot focus a name field");
+        const auto press = [&] (Text text)
+        {
+            if (text == Text::cancel)
+                for (auto* child : sheet->getChildren())
+                    if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->getButtonText() == tr (text)
+                        && button->isVisible() && button->isEnabled())
+                        return button->onClick();
+            juce::Component& scope = text == Text::cableApply ? sheet->formatPanel() : static_cast<juce::Component&> (*sheet);
+            if (auto* button = findButton (scope, tr (text)); button && button->isEnabled() && button->onClick)
+                return button->onClick();
+            expect (false, tr (text));
+        };
+        const auto startEdit = [&] (Text command) -> juce::TextEditor*
+        {
+            press (command);
+            for (auto* child : view.getChildren())
+                if (auto* dialog = dynamic_cast<Sheet*> (child))
+                    for (auto* field : dialog->getChildren())
+                        if (auto* input = dynamic_cast<juce::TextEditor*> (field))
+                            return input;
+            expect (false, "Missing cable editor");
+            return nullptr;
+        };
+        const auto enterName = [] (juce::TextEditor& input, const juce::String& text)
+        {
+            input.setText (text, false);
+            input.onTextChange();
+        };
+        const auto saveName = [&] (Text command, const juce::String& text)
+        {
+            if (auto* input = startEdit (command))
+            {
+                enterName (*input, text);
+                input->onReturnKey();
+                test::pumpMessages (30);
+                expect (view.canOpenSheet(), "Save with Enter");
+            }
+        };
+        auto* editor = startEdit (Text::cableAdd);
+        if (! editor) return;
+        auto* dialog = editor->getParentComponent();
+        auto* create = findButton (*dialog, tr (Text::cableCreate));
+        expect (create && ! create->isEnabled());
+        if (! create) return;
+        enterName (*editor, "   ");
+        editor->onReturnKey();
+        expect (! create->isEnabled());
+        enterName (*editor, "Discord");
+        expect (create->isEnabled());
+        snapshot (view, "virtual-create-" + code);
+        expect (controller.virtualCables().empty());
+        const auto tray = menus::tray (controller, view, [] {}, [] {});
+        int disabled = 0;
+        juce::StringArray trayItems;
+        for (juce::PopupMenu::MenuItemIterator item (tray); item.next();)
+        {
+            trayItems.add (item.getItem().text);
+            if (item.getItem().text == tr (Text::settings) || item.getItem().text == tr (Text::virtualDevices))
+                disabled += ! item.getItem().isEnabled;
+        }
+        const auto count = trayItems.size();
+        expect (count >= 3 && trayItems[count - 3] == tr (Text::exitAll) && trayItems[count - 2] == tr (Text::exitApo)
+                && trayItems[count - 1] == tr (Text::exitProgram));
+        expectEquals (disabled, 2, "Tray shortcuts must preserve a pending confirmation");
+        closeSheet (view);
+        expect (controller.virtualCables().empty());
+        saveName (Text::cableAdd, "  Discord  ");
+        if (controller.virtualCables().size() != 1)
+            return expect (false);
+        const auto first = controller.virtualCables().front();
+        auto* sound = findButton (*sheet, tr (Text::openSoundSettings));
+        expect (sound && sound->onClick && sound->getTooltip() == tr (Text::cableSoundHint));
+        expectEquals (first.name, juce::String ("Discord"));
+        expect (first.listen == true && first.enabled && first.range.selected() == sar::Format()
+                && first.destination == "*" && sheet->getTitle() == tr (Text::virtualDevices));
+        auto* cableList = sheet->listPanel().findParentComponentOfClass<juce::Viewport>();
+        if (! cableList)
+            return expect (false, "Missing cable list");
+        NoticeBox* createdBox = nullptr;
+        for (auto* child : cableList->getParentComponent()->getChildren())
+            if (auto* box = dynamic_cast<NoticeBox*> (child))
+                createdBox = box;
+        if (! createdBox || ! createdBox->isVisible())
+            return expect (false, "Missing creation notice");
+        const auto listBounds = cableList->getBounds();
+        const auto settingsBounds = sheet->settingsPanel().getBounds();
+        expect (listBounds.contains (createdBox->getBounds()) &&
+                createdBox->getTooltip() == tr (Text::cableCreated, { first.name }));
+        snapshot (view, "virtual-created-" + code);
+        auto* dismiss = dynamic_cast<IconButton*> (createdBox->getComponentAt (createdBox->getWidth() - 20, createdBox->getHeight() / 2));
+        expect (dismiss && dismiss->getTitle() == tr (Text::dismiss));
+        if (code == "ru" && dismiss)
+            dismiss->onClick();
+        expect (test::pumpUntil ([&] { return ! createdBox->isVisible(); }, code == "ru" ? 800 : 4000),
+                "The close button and timeout both dismiss the creation notice");
+        expect (listBounds == cableList->getBounds() && settingsBounds == sheet->settingsPanel().getBounds());
+        expect (! controller.notice (AppController::Page::virtualCable) && controller.virtualCables().front() == first);
+        auto* heading = sheet->settingsPanel().getComponentAt (32, 40);
+        auto* selectedName = dynamic_cast<TextLabel*> (heading);
+        expect (selectedName && selectedName->getText() == first.name
+                && selectedName->findColour (juce::Label::textColourId) == theme::accent
+                && selectedName->getFont() == theme::font (24, true), "Selected cable uses the voice speed style");
+        for (const int height : { 825, 784, 900, MainView::minimumHeight })
+        {
+            view.setSize (1247, height);
+            expectEquals (sheet->enginePanel().getHeight(), 298, "Engine keeps its full height while the column scrolls");
+            if (height == 825 || height == 784)
+                snapshot (view, "virtual-fixed-" + juce::String (height) + "-" + code);
+            if (height == 825)
+                snapshot (view, "virtual-aligned-" + code);
+        }
+        view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+        const auto cablePage = AppController::Page::virtualCable;
+        controller.reportTemporary (cablePage, "first", 20);
+        controller.reportTemporary (cablePage, "second", 2000);
+        test::pumpMessages (100);
+        expect (controller.notice (cablePage) && controller.notice (cablePage)->text == "second",
+                "The first timeout must not dismiss a newer notice");
+        controller.dismissNotice (cablePage);
+        expect (test::pumpUntil ([&] { return ! createdBox->isVisible(); }, 800));
+        if (auto* log = findButton (*sheet, tr (Text::engineLog)))
+        {
+            auto& enginePanel = *log->getParentComponent();
+            snapshot (enginePanel, "virtual-engine-" + code);
+            int explained = 0;
+            for (auto* child : enginePanel.getChildren())
+                if (child->isVisible() && (dynamic_cast<DropDown*> (child) || dynamic_cast<TextLabel*> (child)))
+                {
+                    auto* hovered = enginePanel.getComponentAt (child->getBounds().getCentre());
+                    auto* client = dynamic_cast<juce::TooltipClient*> (hovered);
+                    expect (client && client->getTooltip().length() > 60, "Hovering the caption or value explains the setting");
+                    ++explained;
+                }
+            expectEquals (explained, 10);
+            for (auto* child : enginePanel.getChildren())
+                if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::enginePreset))
+                {
+                    box->setSelectedId (3, juce::sendNotificationSync);
+                    expect (controller.cableOptions().interval == 1 && box->getSelectedId() == 3);
+                    findButton (enginePanel, tr (Text::cancel))->onClick();
+                    expectEquals (box->getSelectedId(), 1);
+                }
+            for (auto* child : enginePanel.getChildren())
+                if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::engineWorkers))
+                {
+                    box->setSelectedId (4, juce::sendNotificationSync);
+                    sheet->refresh();
+                    expect (controller.cableOptions().workers == 1 && box->getSelectedId() == 4);
+                    findButton (enginePanel, tr (Text::cancel))->onClick();
+                    expectEquals (box->getSelectedId(), 1);
+                    for (int workers : { 2, 1 })
+                    {
+                        box->setSelectedId (workers, juce::sendNotificationSync);
+                        findButton (enginePanel, tr (Text::cableApply))->onClick();
+                        expectEquals (controller.cableOptions().workers, workers);
+                    }
+                }
+        }
+        else
+            expect (false, "Missing engine panel");
+        DropDown* vstBuffer = nullptr;
+        for (auto* child : sheet->settingsPanel().getChildren())
+            if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::cableBuffer))
+                vstBuffer = box;
+        expect (vstBuffer != nullptr, "Missing VST buffer");
+        if (! vstBuffer)
+            return;
+        const auto checkAutoBuffer = [&] (int ms)
+        {
+            expectEquals (vstBuffer->getSelectedId(), 1);
+            expectEquals (vstBuffer->getText(), tr (Text::cableBufferAuto, { juce::String (ms) }));
+        };
+        checkAutoBuffer (10);
+        vstBuffer->setSelectedId (6, juce::sendNotificationSync);
+        sheet->refresh();
+        expectEquals (vstBuffer->getText(), tr (Text::milliseconds, { "5" }));
+        expectEquals (controller.virtualCables().front().bufferMs, 5);
+        expect (! findButton (sheet->settingsPanel(), tr (Text::cancel)) && ! findButton (sheet->settingsPanel(), tr (Text::cableApply)));
+        vstBuffer->setSelectedId (1, juce::sendNotificationSync);
+        expectEquals (controller.virtualCables().front().bufferMs, 0);
+        checkAutoBuffer (10);
+        {
+            int controls = 0, channelMeters = 0;
+            for (auto* child : sheet->settingsPanel().getChildren())
+            {
+                if (auto* meter = dynamic_cast<LevelMeter*> (child))
+                {
+                    meter->setPeak (0.5f, 0.2);
+                    expect (meter->heldPeakDb() > -7.0f && meter->valueText().isEmpty(), "Channel meters have no duplicate dB readout");
+                    meter->setPeak (1.0f, 0.2);
+                    expect (meter->getTooltip() != tr (Text::clipping));
+                    meter->setPeak (1.0f, 0.2, true);
+                    expect (meter->getTooltip() == tr (Text::clipping));
+                    meter->setPeak (1.0f, 2.0);
+                    expect (meter->getTooltip() != tr (Text::clipping));
+                    meter->reset();
+                    ++channelMeters;
+                }
+                if (auto* slider = dynamic_cast<TrackSlider*> (child))
+                {
+                    expect (slider->getTitle() != tr (Text::cableCorrection));
+                    expect (slider->getTooltip().isEmpty());
+                    slider->setValue (-12, juce::sendNotificationSync);
+                    ++controls;
+                }
+                if (auto* box = dynamic_cast<DropDown*> (child))
+                    expect (box->getTitle() != tr (Text::cableChannels));
+                if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child))
+                    expect (toggle->getButtonText() != tr (Text::mute) && toggle->getButtonText() != tr (Text::requireVst));
+            }
+            expectEquals (channelMeters, 2);
+            auto* cableMute = findButton (*sheet, tr (Text::mute));
+            if (! cableMute || ! cableMute->onClick || ! sound)
+                return expect (false, "Missing cable mute or sound settings button");
+            expect (cableMute->isVisible() && cableMute->isEnabled() && cableMute->getWidth() == 136
+                    && cableMute->getRight() + 10 == sound->getX() && cableMute->getY() == sound->getY()
+                    && cableMute->getTooltip().contains (first.name));
+            for (const bool muted : { true, false, true })
+            {
+                cableMute->onClick();
+                sheet->refresh();
+                expect (controller.virtualCables().front().mix.muted == muted && cableMute->getToggleState() == muted);
+                expectEquals (cableMute->getButtonText(), tr (muted ? Text::unmute : Text::mute));
+            }
+            expect (controls == 2 && controller.virtualCables().front().mix == sar::Mix { -12, -12, sar::Mix::stereo, true });
+            expectEquals (controller.virtualCables().front().ppm, first.ppm);
+            expect (! controller.virtualCables().front().requireEffects);
+            expect (! sheet->confirming() && first.samePair (controller.virtualCables().front()));
+            snapshot (view, "virtual-mix-" + code);
+            {
+                CableTools tools (controller, 0);
+                tools.placeIn (view.getLocalBounds());
+                snapshot (tools, "tools-status-" + code);
+                const bool ru = code == "ru";
+                auto click = [&] (const char* r, const char* e)
+                {
+                    auto* button = findButton (tools, juce::String::fromUTF8 (ru ? r : e));
+                    expect (button && button->isVisible());
+                    if (button && button->onClick) button->onClick();
+                };
+                click ("Подробнее", "Details");
+                snapshot (tools, "tools-detail-" + code);
+                click ("Кратко", "Summary");
+                const auto* latencyButton = findButton (tools, juce::String::fromUTF8 (ru ? "Задержка…" : "Latency…"));
+                expect (latencyButton && ! latencyButton->isEnabled(), "No audio probe in simulation");
+                auto* monitor = findButton (tools, "CPU / RAM");
+                if (! monitor) return expect (false, "Missing VST monitor");
+                monitor->setToggleState (true, juce::dontSendNotification);
+                click ("CPU / RAM", "CPU / RAM");
+                snapshot (tools, "tools-resources-" + code);
+                expect (tools.diagnosticReport().contains ("100% CPU"));
+                click ("К кабелям", "Back to cables");
+                CableEngine::Reading health;
+                health.state = CableEngine::State::ready;
+                expect (CableTools::canProbe (health.cable, &health, false) && CableTools::canProbe (health.cable, &health, true));
+                health.playback = true;
+                expect (! CableTools::canProbe (health.cable, &health, false) && CableTools::canProbe (health.cable, &health, true),
+                        "Only latency can mix with active playback");
+                health.cable.mix.muted = true;
+                expect (! CableTools::canProbe (health.cable, &health, true));
+                health.cable.mix.muted = false;
+                health.state = CableEngine::State::blocked;
+                expect (! CableTools::canProbe (health.cable, &health, true));
+                health.state = CableEngine::State::ready;
+                health.playback = false;
+                expect (CableTools::recommendations (health).isEmpty());
+                health.stats.clipped = health.stats.late = 1;
+                health.stats.processed = true;
+                health.stats.load = 80;
+                const auto advice = CableTools::recommendations (health);
+                expect (advice.contains (juce::String::fromUTF8 (ru ? "усиление" : "gain"))
+                        && advice.contains (juce::String::fromUTF8 (ru ? "буфер" : "buffer")) && advice.contains ("VST"));
+                health.cable.bufferMs = 40;
+                expect (! CableTools::recommendations (health).contains (juce::String::fromUTF8 (ru ? "буфер" : "buffer")));
+                health.state = CableEngine::State::failed;
+                expect (CableTools::recommendations (health).isEmpty());
+                UsageSampler sampler;
+                const auto usage = sampler.read (GetCurrentProcess());
+                expect (usage.pid == GetCurrentProcessId() && usage.residentMiB > 0 && usage.cpu < 0);
+                expect (sampler.read (nullptr).pid == 0 && sampler.read (GetCurrentThread(), true).residentMiB < 0);
+                click ("Приложения", "Applications");
+                snapshot (tools, "tools-apps-" + code);
+                for (const auto& actionName : { juce::String::fromUTF8 (ru ? "Назначить" : "Assign"),
+                                                juce::String::fromUTF8 (ru ? "Снять привязку" : "Remove binding") })
+                {
+                    const auto* button = findButton (tools, actionName);
+                    expect (button && ! button->isEnabled(), "Choose an app before changing an assignment");
+                }
+                if (controller.simulatesCables())
+                {
+                    const auto journal = controller.paths().root.getChildFile ("cables.log.txt");
+                    const auto original = journal.loadFileAsString();
+                    expect (journal.appendText ("\n12:00  " + first.name + ": ready render capture profile failed=7 retry_s=5\n"
+                                                "12:01  Other: test-excluded\n12:02  SAR skipped: 12\n"));
+                    const auto diagnostics = tools.diagnosticReport();
+                    expect (diagnostics.contains ("profile failed=7") && ! diagnostics.contains ("test-excluded")
+                            && diagnostics.contains ("timer_us_requested=") && ! diagnostics.contains (controller.paths().root.getFullPathName()));
+                    click ("Журнал", "Events");
+                    snapshot (tools, "tools-events-" + code);
+                    juce::String eventsText;
+                    for (auto* child : tools.getChildren())
+                        if (auto* events = dynamic_cast<juce::TextEditor*> (child); events && events->isVisible())
+                            eventsText = events->getText();
+                    expect (eventsText.contains (juce::String::fromUTF8 (ru ? "повтор через 5 с" : "retry in 5 s"))
+                            && eventsText.contains ("12:02") && ! eventsText.contains ("test-excluded"));
+                    expect (journal.replaceWithText (original));
+                }
+                click ("Каналы", "Channels");
+                TrackSlider* trim = nullptr;
+                juce::ToggleButton* strict = nullptr;
+                DropDown *stereo = nullptr, *vst = nullptr, *profile = nullptr;
+                for (auto* child : tools.getChildren())
+                {
+                    if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child); toggle && toggle->getButtonText() == tr (Text::requireVst))
+                        strict = toggle;
+                    if (auto* track = dynamic_cast<TrackSlider*> (child); track && track->getTitle() == tr (Text::cableCorrection))
+                        trim = track;
+                    if (auto* box = dynamic_cast<DropDown*> (child))
+                    {
+                        if (box->getTitle() == tr (Text::cableChannels)) stereo = box;
+                        if (box->getTitle().contains ("VST")) vst = box;
+                        if (box->getTitle() == juce::String::fromUTF8 (ru ? "Профиль" : "Profile")) profile = box;
+                    }
+                }
+                expect (trim && trim->isVisible() && trim->getTooltip().isNotEmpty());
+                expect (stereo && stereo->isVisible() && vst && vst->getNumItems() == 2 && profile && ! profile->isVisible());
+                if (! trim || ! stereo || ! vst || ! profile || ! strict) return expect (false, "Missing channel controls");
+                expect (strict->isVisible() && ! strict->getToggleState() && strict->getTooltip().isNotEmpty()
+                        && strict->getY() >= vst->getBottom());
+                strict->setToggleState (true, juce::sendNotificationSync);
+                expect (! controller.virtualCables().front().requireEffects);
+                vst->setSelectedId (2, juce::sendNotificationSync);
+                expect (profile->isVisible() && ! findButton (tools, tr (Text::cableApply))->isEnabled());
+                snapshot (tools, "tools-profile-" + code);
+                vst->setSelectedId (1, juce::sendNotificationSync);
+                expect (! profile->isVisible());
+                stereo->setSelectedId (sar::Mix::swap + 1, juce::sendNotificationSync);
+                expectEquals (controller.virtualCables().front().mix.mode, first.mix.mode);
+                trim->setValue (-12, juce::sendNotificationSync);
+                expectEquals (controller.virtualCables().front().ppm, first.ppm);
+                click ("Применить", "Apply");
+                const auto expected = controller.virtualCables().front();
+                expect (expected.mix.mode == sar::Mix::swap && expected.isolatedProfile.isEmpty() && expected.requireEffects);
+                expectEquals (expected.ppm, -12);
+                trim->setValue (25, juce::sendNotificationSync);
+                click ("Диагностика", "Diagnostics");
+                expect (! trim->isVisible() && ! strict->isVisible());
+                click ("Каналы", "Channels");
+                expect (strict->isVisible() && strict->getToggleState());
+                expectEquals (juce::roundToInt (trim->getValue()), -12);
+                snapshot (tools, "tools-channels-" + code);
+                click ("Копии", "Backups");
+                snapshot (tools, "tools-backup-" + code);
+                click ("Дублировать", "Duplicate");
+                const auto& list = controller.virtualCables();
+                expect (list.size() == 2 && ! list.back().enabled && list.back().id != first.id
+                        && list.back().mix == list.front().mix && list.back().name != first.name);
+                expect (list.front() == expected && list.back().ppm == -12);
+                auto wide = list.back();
+                wide.range.low.count = wide.range.high.count = 8;
+                wide.ppm = 50;
+                wide.autoClock = true;
+                wide.isolatedProfile = juce::Uuid().toDashedString();
+                expect (controller.saveCables ({ expected, wide }).wasOk());
+                click ("Каналы", "Channels");
+                for (auto* child : tools.getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getText() == first.name)
+                        box->setSelectedId (3, juce::sendNotificationSync);
+                expectEquals (juce::roundToInt (trim->getValue()), 50);
+                trim->setValue (42, juce::sendNotificationSync);
+                snapshot (tools, "tools-channels-wide-" + code);
+                click ("Применить", "Apply");
+                wide.ppm = 42;
+                expect (list.front() == expected && list.back() == wide, "Trim changes only the selected cable's ppm");
+                click ("Матрица", "Matrix");
+                click ("По порядку", "Sequential");
+                snapshot (tools, "tools-matrix-" + code);
+                click ("Применить", "Apply");
+                expect (list.back().matrix && (*list.back().matrix)[7][7] == 100 && (*list.back().matrix)[7][0] == 0);
+                click ("Группа", "Batch");
+                auto* applyBatch = findButton (tools, juce::String::fromUTF8 (ru ? "Применить…" : "Apply…"));
+                if (! applyBatch) return expect (false, "Missing batch controls");
+                expect (! applyBatch->isEnabled());
+                TrackSlider* amount = nullptr;
+                SmoothViewport* batchList = nullptr;
+                for (auto* child : applyBatch->getParentComponent()->getChildren())
+                {
+                    if (auto* track = dynamic_cast<TrackSlider*> (child)) amount = track;
+                    if (auto* scroll = dynamic_cast<SmoothViewport*> (child)) batchList = scroll;
+                }
+                if (! amount || ! batchList) return expect (false, "Missing batch slider or list");
+                const auto row = [&] (int i) { return dynamic_cast<juce::ToggleButton*> (batchList->getViewedComponent()->getChildComponent (i)); };
+                if (! row (0) || ! row (1)) return expect (false, "Missing batch rows");
+                const auto beforeBatch = list;
+                snapshot (tools, "tools-batch-empty-" + code);
+                click ("Выбрать все", "Select all");
+                expect (row (0)->getToggleState() && row (1)->getToggleState());
+                expect (! applyBatch->isEnabled(), "Both cables are already muted");
+                click ("Вернуть звук", "Unmute");
+                expect (applyBatch->isEnabled() && row (1)->getDescription().contains (juce::String::fromUTF8 ("→")));
+                snapshot (tools, "tools-batch-" + code);
+                click ("Применить…", "Apply…");
+                expect (list == beforeBatch, "Batch waits for confirmation");
+                click ("Отмена", "Cancel");
+                click ("Баланс", "Balance");
+                expect (amount->isVisible() && amount->getMinimum() == -100 && amount->getMaximum() == 100);
+                expect (! row (1)->isEnabled() && ! row (1)->getToggleState() && row (0)->getToggleState());
+                amount->setValue (25, juce::sendNotificationSync);
+                click ("Применить…", "Apply…");
+                snapshot (tools, "tools-batch-balance-" + code);
+                amount->setValue (-35, juce::sendNotificationSync);
+                expect (list == beforeBatch && applyBatch->getButtonText() == juce::String::fromUTF8 (ru ? "Применить…" : "Apply…"));
+                click ("Применить…", "Apply…");
+                click ("Подтвердить", "Confirm");
+                auto changed = beforeBatch;
+                changed.front().mix.balance = -35;
+                expect (list == changed && ! row (0)->getToggleState() && ! applyBatch->isEnabled());
+                click ("Громкость", "Volume");
+                expect (amount->getMinimum() == -60 && amount->getMaximum() == 12 && row (1)->isEnabled());
+                click ("Выбрать все", "Select all");
+                amount->setValue (-6, juce::sendNotificationSync);
+                changed.front().ppm = 17;
+                expect (controller.saveCables (changed).wasOk());
+                click ("Применить…", "Apply…");
+                expect (list == changed && applyBatch->getButtonText() == juce::String::fromUTF8 (ru ? "Применить…" : "Apply…"),
+                        "Refresh stale preview before confirmation");
+                click ("Применить…", "Apply…");
+                changed.front().ppm = 18;
+                expect (controller.saveCables (changed).wasOk());
+                click ("Подтвердить", "Confirm");
+                expect (list == changed, "Do not overwrite a change made during confirmation");
+                click ("Применить…", "Apply…");
+                click ("Снять выбор", "Clear selection");
+                expect (list == changed && ! applyBatch->isEnabled());
+                row (1)->setToggleState (true, juce::sendNotificationSync);
+                click ("Применить…", "Apply…");
+                click ("Подтвердить", "Confirm");
+                changed.back().mix.db = -6;
+                expect (list == changed, "Disabled cable keeps its state and matrix");
+                click ("Если VST недоступен", "If VST is unavailable");
+                click ("Выбрать все", "Select all");
+                expect (! amount->isVisible() && applyBatch->isEnabled());
+                click ("Применить…", "Apply…");
+                click ("Подтвердить", "Confirm");
+                for (auto& c : changed) c.requireEffects = false;
+                expect (list == changed);
+                click ("Звук", "Sound");
+                click ("Вернуть звук", "Unmute");
+                click ("Выбрать все", "Select all");
+                click ("Применить…", "Apply…");
+                click ("Подтвердить", "Confirm");
+                for (auto& c : changed) c.mix.muted = false;
+                expect (list == changed);
+                click ("Компоненты", "Components");
+                auto* refreshButton = findButton (tools, juce::String::fromUTF8 (ru ? "Обновить статус" : "Refresh status"));
+                expect (refreshButton && ! refreshButton->getMouseClickGrabsKeyboardFocus() && refreshButton->getWantsKeyboardFocus());
+                click ("Обновить статус", "Refresh status");
+                click ("Копии", "Backups");
+                expect (refreshButton == findButton (tools, juce::String::fromUTF8 (ru ? "Дублировать" : "Duplicate")));
+                click ("Компоненты", "Components");
+                juce::String serviceReport;
+                DropDown* components = nullptr;
+                for (auto* child : tools.getChildren())
+                {
+                    if (auto* reportEditor = dynamic_cast<juce::TextEditor*> (child))
+                        serviceReport = reportEditor->getText();
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->isVisible() && box->getNumItems() == 3)
+                        components = box;
+                }
+                expect (serviceReport.contains ("VST Connector") && serviceReport.contains ("SAR:") && serviceReport.contains ("APO:"));
+                snapshot (tools, "tools-service-" + code);
+                if (! components) return expect (false, "Missing component selector");
+                for (int id = 1; id <= 3; ++id)
+                {
+                    components->setSelectedId (id, juce::sendNotificationSync);
+                    int disabledActions = 0;
+                    for (auto* child : tools.getChildren())
+                        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->isVisible() && ! button->isEnabled())
+                            ++disabledActions;
+                    expect (disabledActions >= 2, "Component maintenance is unavailable in simulations");
+                    if (id > 1) snapshot (tools, (id == 2 ? "tools-driver-" : "tools-apo-") + code);
+                }
+            }
+            DetailsSheet details (controller, AppController::Page::virtualCable);
+            details.placeIn (view.getLocalBounds());
+            for (auto* child : details.getChildren())
+                if (auto* box = dynamic_cast<DropDown*> (child))
+                {
+                    box->setSelectedId (2, juce::sendNotificationSync);
+                    expect (box->getText() == first.name);
+                    snapshot (details, "virtual-one-" + code);
+                }
+            expect (controller.saveCables ({ first }).wasOk());
+            sheet->refresh();
+        }
+        const auto rowAction = [&] (Text command)
+        {
+            for (auto* child : sheet->listPanel().getChildComponent (0)->getChildren())
+                if (auto* button = dynamic_cast<juce::Button*> (child); button && button->getTitle() == tr (command, { "Discord" })
+                    && button->isEnabled() && button->onClick)
+                    return button->onClick();
+            expect (false, tr (command, { "Discord" }));
+        };
+        expect (! sheet->formatPanel().isVisible());
+        rowAction (Text::cableDisable);
+        expect (! controller.needsCables() && ! controller.virtualCables().front().enabled);
+        auto* disabledMute = findButton (*sheet, tr (Text::mute));
+        expect (disabledMute && ! disabledMute->isEnabled());
+        sheet->updateMeters (0.25);
+        expect (std::ranges::any_of (sheet->listPanel().getChildComponent (0)->getChildren(), [] (auto* child)
+        {
+            const auto* meter = dynamic_cast<LevelMeter*> (child);
+            return meter && meter->isVisible() && meter->valueText() == juce::String::fromUTF8 ("−∞ dB");
+        }), "Disabled cable shows silence");
+        snapshot (view, "virtual-disabled-" + code);
+        CableStore::List savedDisabled;
+        expect (CableStore::load (controller.paths().cables(), savedDisabled) == CableStore::Status::loaded
+                && savedDisabled == controller.virtualCables());
+        rowAction (Text::cableEnable);
+        expect (controller.virtualCables().front() == first);
+        if (code == "ru")
+            verifyCableAnimation (controller);
+        rowAction (Text::cableUnfold);
+        expect (sheet->formatPanel().isVisible());
+        expect (sheet->formatPanel().getMouseCursor() == juce::MouseCursor::NormalCursor);
+        expect (sheet->formatPanel().getTitle() == tr (Text::cableFormats));
+        std::vector<juce::ComboBox*> limits;
+        juce::ToggleButton* processing = nullptr;
+        for (auto* child : sheet->formatPanel().getChildren())
+            if (auto* box = dynamic_cast<juce::ComboBox*> (child))
+            {
+                expect (box->isVisible() && box->isEnabled() == (limits.size() < 3) && box->getTooltip().isNotEmpty());
+                limits.push_back (box);
+            }
+            else if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child))
+                processing = toggle;
+        if (limits.size() != 6)
+            return expect (false, "Expected device and processing formats");
+        for (auto* box : limits)
+            expect (! box->isTextEditable());
+        for (auto* box : { limits[0], limits[3] })
+        {
+            expectEquals (box->getSelectedId(), 48000);
+            expectEquals (box->getNumItems(), 15);
+            expectEquals (box->getItemId (0), 8000);
+            expectEquals (box->getItemId (14), 192000);
+        }
+        expectEquals (limits[1]->getItemId (0), 8);
+        expect (! findButton (sheet->formatPanel(), tr (Text::cableApply))->isEnabled());
+        if (! processing)
+            return expect (false, "Missing audio processing toggle");
+        expect (! processing->getToggleState() && processing->getButtonText() == tr (Text::cableProcessing));
+        processing->setToggleState (true, juce::sendNotificationSync);
+        expect (limits[3]->isEnabled() && ! limits[3]->isItemEnabled (96000) && ! limits[4]->isItemEnabled (24));
+        limits[3]->setSelectedId (8000, juce::sendNotificationSync);
+        limits[4]->setSelectedId (8, juce::sendNotificationSync);
+        press (Text::cableApply);
+        expect (! sheet->confirming() && first.samePair (controller.virtualCables().front()));
+        expect (controller.virtualCables().front().processing == sar::Format { 8000, 8, 2 });
+        expect (std::ranges::any_of (sheet->formatPanel().getChildren(), [] (auto* item)
+        {
+            auto* label = dynamic_cast<TextLabel*> (item);
+            return label && label->isVisible() && label->getText() == tr (Text::cableWindowsFormat,
+                   { tr (Text::cableSelected, { formatRate (48000), "16", "2" }) });
+        }));
+        snapshot (view, "virtual-processing-" + code);
+        processing->setToggleState (false, juce::sendNotificationSync);
+        press (Text::cableApply);
+        expect (! sheet->confirming() && controller.virtualCables().front() == first);
+        limits[0]->setSelectedId (32000, juce::sendNotificationSync);
+        expectEquals (limits[3]->getSelectedId(), 32000);
+        limits[1]->setSelectedId (24, juce::sendNotificationSync);
+        expectEquals (limits[4]->getSelectedId(), 24);
+        press (Text::cableApply);
+        expect (sheet->confirming() && first.samePair (controller.virtualCables().front()));
+        press (Text::cancel);
+        expectEquals (limits[0]->getSelectedId(), 48000);
+        expectEquals (limits[4]->getSelectedId(), 16);
+        limits[2]->setSelectedId (1, juce::sendNotificationSync);
+        limits[1]->setSelectedId (24, juce::sendNotificationSync);
+        limits[0]->setSelectedId (44100, juce::sendNotificationSync);
+        snapshot (view, "virtual-device-" + code);
+        press (Text::cableApply);
+        snapshot (view, "virtual-format-confirm-" + code);
+        press (Text::cableConfirm);
+        expect (controller.virtualCables().front().id == first.id
+                && controller.virtualCables().front().range.selected() == sar::Format { 44100, 24, 1 });
+        limits[0]->setSelectedId (192000, juce::sendNotificationSync);
+        press (Text::cableApply);
+        press (Text::cableConfirm);
+        checkAutoBuffer (10);
+        for (int i = 0; i < 3; ++i)
+            limits[i]->setSelectedId (std::array { 48000, 16, 2 }[i % 3], juce::sendNotificationSync);
+        press (Text::cableApply);
+        press (Text::cableConfirm);
+        checkAutoBuffer (10);
+        editor = startEdit (Text::cableAdd);
+        if (! editor) return;
+        dialog = editor->getParentComponent();
+        enterName (*editor, " discord ");
+        create = findButton (*dialog, tr (Text::cableCreate));
+        expect (create && ! create->isEnabled());
+        const auto duplicate = [&]
+        {
+            return std::ranges::any_of (dialog->getChildren(), [] (auto* child)
+            {
+                const auto* label = dynamic_cast<TextLabel*> (child);
+                return label && label->getText() == tr (Text::cableDuplicateName);
+            });
+        };
+        expect (duplicate());
+        snapshot (view, "virtual-duplicate-" + code);
+        enterName (*editor, "Voice chat");
+        expect (create && create->isEnabled() && ! duplicate());
+        closeSheet (view);
+        editor = startEdit (Text::rename);
+        if (! editor) return;
+        dialog = editor->getParentComponent();
+        expect (controller.virtualCables().front() == first && ! findButton (*dialog, tr (Text::cableRecreate))->isEnabled());
+        enterName (*editor, "Voice chat");
+        snapshot (view, "virtual-recreate-" + code);
+        const auto originalLanguage = currentLanguage();
+        for (auto language : { originalLanguage == Language::russian ? Language::english : Language::russian, originalLanguage })
+        {
+            controller.setLanguage (language);
+            view.refresh();
+            auto* confirm = findButton (*dialog, tr (Text::cableRecreate));
+            expect (confirm && confirm->isEnabled());
+            expect (std::ranges::any_of (dialog->getChildren(), [] (auto* child)
+            {
+                auto* label = dynamic_cast<TextLabel*> (child);
+                return label && label->isVisible() && label->getText() == tr (Text::cableRenameWarning);
+            }));
+            expect (controller.virtualCables().front() == first && ! view.canOpenSheet());
+        }
+        closeSheet (view);
+        expect (controller.virtualCables().front() == first);
+        saveName (Text::rename, "Voice chat");
+        const auto recreated = controller.virtualCables().front();
+        expect (recreated.name == "Voice chat" && recreated.id != first.id);
+        CableStore::List saved;
+        expect (CableStore::load (controller.paths().cables(), saved) == CableStore::Status::loaded
+                && saved == CableStore::List { recreated });
+        const auto longName = juce::String::repeatedString ("W", 62) + "1";
+        const auto nextName = longName.dropLastCharacters (1) + "2";
+        saveName (Text::rename, longName);
+        editor = startEdit (Text::rename);
+        if (! editor) return;
+        expectEquals (editor->getText(), longName);
+        enterName (*editor, nextName);
+        expectEquals (editor->getText(), nextName);
+        snapshot (view, "virtual-long-name-" + code);
+        closeSheet (view);
+        expect (controller.virtualCables().front().name == longName);
+        saveName (Text::rename, recreated.name);
+        for (auto cableName : { "Discord", "Music", "Browser", "Games", "OBS", "Microphone" })
+            saveName (Text::cableAdd, cableName);
+        expect (controller.virtualCables().size() == 7 && view.canOpenSheet() && findButton (*sheet, tr (Text::cableAdd)));
+        for (auto* row : sheet->listPanel().getChildren())
+        {
+            LevelMeter* meter = nullptr;
+            TextLabel* status = nullptr;
+            TextLabel* cableName = nullptr;
+            for (auto* child : row->getChildren())
+            {
+                if (auto* level = dynamic_cast<LevelMeter*> (child))
+                    meter = level;
+                if (auto* label = dynamic_cast<TextLabel*> (child))
+                    (label->getText() == tr (Text::cableWaiting) ? status : cableName) = label;
+            }
+            expect (meter && cableName && status && status->getWidth() >= 78 && cableName->getRight() == status->getX()
+                    && cableName->getBottom() == meter->getY() && meter->getRight() == status->getRight()
+                    && meter->getBottom() == status->getBottom() + LevelMeter::deviceBarSpace,
+                    "At minimum width the level sits under the name and the scale under the status");
+        }
+        for (auto* child : sheet->getChildren())
+            if (child->isVisible())
+                expect (! child->getBounds().isEmpty() && sheet->getLocalBounds().contains (child->getBounds()));
+        expectTextsFit (*sheet, code);
+        snapshot (view, "virtual-devices-" + code);
+        for (auto* child : sheet->getChildren())
+            expect (! dynamic_cast<juce::ToggleButton*> (child), "Listen belongs only in cable settings");
+        saveName (Text::cableAdd, longName);
+        expect (controller.virtualCables().size() == 8 && controller.virtualCables().back().listen == true);
+        {
+            CableTools tools (controller, 0);
+            tools.placeIn ({ 0, 0, 960, 524 });
+            const auto click = [&] (const char* r, const char* e)
+            {
+                auto* button = findButton (tools, juce::String::fromUTF8 (code == "ru" ? r : e));
+                if (! button) return expect (false, "Missing batch button");
+                button->onClick();
+            };
+            click ("Группа", "Batch");
+            click ("Если VST недоступен", "If VST is unavailable");
+            click ("Тишина", "Silence");
+            click ("Выбрать все", "Select all");
+            auto* apply = findButton (tools, juce::String::fromUTF8 (code == "ru" ? "Применить…" : "Apply…"));
+            if (! apply) return expect (false, "Missing batch apply");
+            SmoothViewport* scroll = nullptr;
+            for (auto* child : apply->getParentComponent()->getChildren())
+                if (auto* viewport = dynamic_cast<SmoothViewport*> (child)) scroll = viewport;
+            if (! scroll) return expect (false, "Missing batch viewport");
+            auto* rows = scroll->getViewedComponent();
+            auto* last = dynamic_cast<juce::ToggleButton*> (rows->getChildComponent (7));
+            if (! last) return expect (false, "Missing eighth cable");
+            expect (last->getToggleState() && last->getTooltip().startsWith (longName));
+            expect (scroll->getViewArea().getBottom() == last->getY(), "Seven whole rows fit at minimum size");
+            rows->getChildComponent (7)->focusGained (juce::Component::focusChangedByTabKey);
+            expect (scroll->getViewPositionY() == last->getHeight() && scroll->getViewArea().contains (last->getBounds()));
+            snapshot (tools, "tools-batch-many-" + code);
+            rows->getChildComponent (0)->focusGained (juce::Component::focusChangedByTabKey);
+            expectEquals (scroll->getViewPositionY(), 0);
+            click ("Громкость", "Volume");
+            for (auto* child : apply->getParentComponent()->getChildren())
+                if (auto* track = dynamic_cast<TrackSlider*> (child)) track->setValue (-6, juce::sendNotificationSync);
+            snapshot (tools, "tools-batch-volume-" + code);
+        }
+        saveName (Text::rename, "Eighth");
+        const auto rowControl = [&] (const juce::String& cable, const juce::String& title) -> juce::Component*
+        {
+            for (auto* row : sheet->listPanel().getChildren())
+                if (auto* button = dynamic_cast<juce::Button*> (row); button && button->getButtonText() == cable)
+                    for (auto* child : row->getChildren())
+                        if (child->getTitle() == title)
+                            return child;
+            return nullptr;
+        };
+        const auto appField = [&] (const juce::String& cable)
+        {
+            return dynamic_cast<juce::ComboBox*> (rowControl (cable, tr (Text::cableApp) + ": " + cable));
+        };
+        for (auto* child : sheet->settingsPanel().getChildren())
+        {
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child); toggle && toggle->getButtonText() == tr (Text::cableListen))
+            {
+                expect (toggle->getTooltip() == tr (Text::cableListenHint));
+                expect (toggle->isEnabled() && toggle->getToggleState());
+                toggle->setToggleState (false, juce::dontSendNotification);
+                toggle->onClick();
+            }
+        }
+        expect (controller.virtualCables().back().listen == false);
+        auto* apps = appField ("Eighth");
+        auto* music = appField ("Music");
+        auto* mixer = dynamic_cast<juce::Button*> (rowControl ("Eighth", tr (Text::cableMixer)));
+        auto* resetApp = dynamic_cast<juce::Button*> (rowControl ("Eighth", tr (Text::cableReset)));
+        auto* reload = dynamic_cast<juce::Button*> (rowControl ("Eighth", tr (Text::asioReset)));
+        if (! apps || ! music || ! mixer || ! resetApp || ! reload)
+            return expect (false);
+        expect (apps->getRight() <= mixer->getX() && mixer->getRight() <= reload->getX()
+                && reload->getRight() <= resetApp->getX() && resetApp->getRight() == apps->getParentWidth() - 6,
+                "Each app list is followed by the Windows mixer, refresh and reset");
+        expectEquals (apps->getItemText (0), tr (Text::cableReset));
+        expect (apps->getTooltip().contains (tr (Text::cableAppHint)) && ! resetApp->isEnabled());
+        expectEquals (apps->getTextWhenNothingSelected(), tr (Text::cableChooseApp));
+        view.setSize (MainView::preferredWidth + 180, MainView::preferredHeight);
+        expectEquals (apps->getTextWhenNothingSelected(), tr (Text::cableChooseApp));
+        for (const bool fromList : { false, true })
+        {
+            apps->setSelectedItemIndex (1, juce::sendNotificationSync);
+            expectEquals (apps->getText(), juce::String ("Browser.exe"));
+            expect (resetApp->isEnabled() && music->getItemText (1).contains ("Eighth"));
+            expect (controller.cableBindings().size() == 1 && controller.cableBindings().front().id == controller.virtualCables().back().id);
+            reload->onClick();
+            expect (apps->getSelectedItemIndex() == 1 && apps->isItemEnabled (apps->getItemId (0)));
+            if (! fromList)
+            {
+                apps->setSelectedItemIndex (2, juce::sendNotificationSync);
+                expect (music->getItemText (1).contains ("Eighth") && music->getItemText (2).contains ("Eighth"));
+                expect (controller.cableBindings().size() == 2);
+                snapshot (view, "virtual-notice-" + code);
+                resetApp->onClick();
+                expect (controller.cableBindings().size() == 1);
+                expect (apps->getSelectedItemIndex() == 1 && ! music->getItemText (2).contains ("Eighth"));
+            }
+            if (fromList)
+            {
+                apps->showPopup();
+                auto* popup = juce::Component::getCurrentlyModalComponent();
+                auto* rows = popup ? dynamic_cast<juce::ListBox*> (popup->getChildComponent (0)) : nullptr;
+                if (! rows)
+                    return expect (false, "Application list did not open");
+                expectEquals (rows->getSelectedRow(), 1);
+                rows->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+                rows->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+                expect (test::pumpUntil ([&] { return ! resetApp->isEnabled(); }, 1000));
+            }
+            else
+                resetApp->onClick();
+            expectEquals (apps->getSelectedItemIndex(), -1);
+            expectEquals (apps->getItemText (1), juce::String ("Browser.exe"));
+            expect (! resetApp->isEnabled() && ! music->getItemText (1).contains ("Eighth") && controller.cableBindings().empty());
+        }
+        snapshot (view, "virtual-default-" + code);
+        apps->setSelectedItemIndex (1, juce::sendNotificationSync);
+        view.setSize (MainView::minimumWidth, MainView::minimumHeight + 260);
+        const auto chooseCable = [&] (const juce::String& label)
+        {
+            for (auto* child : sheet->listPanel().getChildren())
+                if (auto* button = dynamic_cast<juce::Button*> (child); button && button->isVisible()
+                    && button->getButtonText() == label && button->onClick)
+                    return button->onClick();
+            expect (false, label);
+        };
+        chooseCable ("Music");
+        expect (! music->isItemEnabled (music->getItemId (0)));
+        music->setSelectedItemIndex (0, juce::sendNotificationSync);
+        expect (music->getItemText (1).contains ("Eighth") && controller.cableBindings().size() == 1, "Keep another cable's assignment");
+        music->setSelectedItemIndex (1, juce::sendNotificationSync);
+        expect (apps->getItemText (1).contains ("Music") && controller.cableBindings().size() == 1 && ! resetApp->isEnabled());
+        chooseCable ("Eighth");
+        apps->setSelectedItemIndex (1, juce::sendNotificationSync);
+        expect (resetApp->isEnabled() && controller.cableBindings().size() == 1);
+        press (Text::remove);
+        press (Text::cableConfirm);
+        expect (controller.cableBindings().empty());
+        expect (controller.virtualCables().size() == 7 && controller.virtualCables().back().name == "Microphone");
+        press (Text::remove);
+        expect (! findButton (*sheet, tr (Text::openSoundSettings)));
+        press (Text::cancel);
+        expect (controller.virtualCables().size() == 7);
+        press (Text::remove);
+        press (Text::cableConfirm);
+        expect (controller.virtualCables().size() == 6 && view.canOpenSheet());
+        verifyCableDrag (controller, view, *sheet, code);
+        editor = startEdit (Text::cableAdd);
+        if (! editor) return;
+        dialog = editor->getParentComponent();
+        enterName (*editor, "Offline");
+        for (auto* child : dialog->getChildren())
+        {
+            if (auto* box = dynamic_cast<DropDown*> (child))
+            {
+                if (box->getTitle() == tr (Text::cableRate)) box->setSelectedId (44100, juce::sendNotificationSync);
+                if (box->getTitle() == tr (Text::cableDepth)) box->setSelectedId (24, juce::sendNotificationSync);
+                if (box->getTitle() == tr (Text::cableChannels)) box->setSelectedId (1, juce::sendNotificationSync);
+            }
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child))
+                toggle->setToggleState (false, juce::sendNotificationSync);
+        }
+        for (auto* child : dialog->getChildren())
+            if (child->getTitle() == tr (Text::cableTarget)) expect (! child->isEnabled());
+        snapshot (view, "virtual-create-offline-" + code);
+        findButton (*dialog, tr (Text::cableCreate))->onClick();
+        test::pumpMessages (40);
+        const auto& offline = controller.virtualCables().back();
+        expect (offline.name == "Offline" && ! offline.enabled && offline.listen == false
+                && offline.range.selected() == sar::Format { 44100, 24, 1 });
+        expect (controller.saveCables ({}).wasOk());
+        view.showDirectPage (false);
+        view.setBounds (size);
     }
 
     void verifySheets (AppController& controller, MainView& view)
@@ -1319,6 +2848,7 @@ private:
         for (const auto& [language, code] : { std::pair (Language::russian, "ru"), std::pair (Language::english, "en") })
         {
             controller.setLanguage (language);
+            verifyCablePage (controller, view, code);
             const auto show = [&, suffix = juce::String ("-") + code] (std::unique_ptr<Sheet> sheet, const juce::String& sheetName)
             {
                 view.openSheet (std::move (sheet));
@@ -1382,7 +2912,10 @@ private:
 
             auto import = std::make_unique<ImportSheet> (controller);
             import->open (importFile);
+            auto* dialog = import.get();
             show (std::move (import), "import");
+            dialog->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            expect (test::pumpUntil ([&] { return view.canOpenSheet(); }, 1000), "Close import before opening another dialog");
         }
 
         NameSheet nameSheet (Text::saveProfileAs, Text::create, "Name", [] (const juce::String&) {});
@@ -1390,7 +2923,6 @@ private:
         expect (findButton (nameSheet, tr (Text::create))->getRight() < findButton (nameSheet, tr (Text::cancel))->getX(), "the action comes first");
 
         importFile.deleteFile();
-        view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
         beginTest ("The tray menu offers the commands and all effects");
         const auto menu = menus::tray (controller, view, [] {}, [] {});
         auto entries = 0, effects = 0;
@@ -1461,7 +2993,7 @@ private:
         };
         expect (! isVisible (listen));
         turnWheel (-5.0f);
-        expect (isVisible (listen), "the monitoring can be reached by scrolling");
+        expect (test::pumpUntil ([&] { return isVisible (listen); }, 1500), "the monitoring can be reached by scrolling");
         snapshot (view, "main-small-scrolled");
         turnWheel (5.0f);
 
@@ -1521,29 +3053,37 @@ private:
         expect (at (300.0f, 300.0f) == Kind::client);
     }
 
-    void verifyStatusBar (MainView& view)
+    void verifyStatusBar (MainView& view, bool virtualCable = false, bool asio = false, bool voice = false)
     {
-        beginTest ("A click on the numbers in the status bar opens the audio details");
+        beginTest ("Only interactive status bars show a pointer and open details");
         const auto hasDetails = [&view]
         {
             return std::any_of (view.getChildren().begin(), view.getChildren().end(),
-                                [] (juce::Component* child) { return dynamic_cast<DetailsSheet*> (child) != nullptr; });
+                                [] (juce::Component* child) { return dynamic_cast<DetailsSheet*> (child) || dynamic_cast<AsioDetails*> (child); });
         };
         closeSheet (view);
         expect (! hasDetails());
 
-        const juce::Point<int> numbers { 200, MainView::preferredHeight - 26 };
+        const juce::Point<int> numbers { view.getWidth() - 120, MainView::preferredHeight - 26 };
         auto* target = view.getComponentAt (numbers);
         expect (dynamic_cast<StatusBar*> (target) != nullptr, "nothing covers the status bar");
 
         if (target == nullptr)
             return;
+        expect (target->getMouseCursor() == (voice ? juce::MouseCursor::NormalCursor : juce::MouseCursor::PointingHandCursor));
+        expect (dynamic_cast<StatusBar*> (target) && static_cast<StatusBar*> (target)->getTooltip().isEmpty());
 
         const auto position = target->getLocalPoint (&view, numbers).toFloat();
         const auto now = juce::Time::getCurrentTime();
         target->mouseUp ({ juce::Desktop::getInstance().getMainMouseSource(), position, juce::ModifierKeys::leftButtonModifier,
                            juce::MouseInputSource::defaultPressure, 0.0f, 0.0f, 0.0f, 0.0f, target, target, now, position, now, 1, false });
-        expect (hasDetails());
+        expect (hasDetails() == ! voice);
+        if (asio)
+            expect (std::ranges::any_of (view.getChildren(), [] (auto* child) { return dynamic_cast<AsioDetails*> (child) != nullptr; }));
+        if (virtualCable)
+            for (auto* child : view.getChildren())
+                if (auto* sheet = dynamic_cast<DetailsSheet*> (child))
+                    expect (sheet->getTitle() == tr (Text::cableTiming) && findButton (*sheet, tr (Text::resetCounters)));
         closeSheet (view);
     }
 
@@ -1777,6 +3317,22 @@ private:
         panels.restoreStandard();
         expectEquals (controller.appSettings().panelArrangement, standard);
 
+        beginTest ("Virtual cable panels drag independently and remember their layout");
+        view.openVirtualDevices();
+        auto& devices = view.virtualCablePage();
+        auto& routing = devices.enginePanel();
+        auto& layout = dynamic_cast<Workspace&> (*routing.getParentComponent());
+        expectEquals (layout.arrangement(), juce::String ("cables|settings,engine"));
+        pull (routing, { 0, -230 });
+        expectEquals (layout.arrangement(), juce::String ("cables|engine,settings"));
+        expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+        expectEquals (layout.arrangement(), juce::String ("cables|settings,engine"));
+        const auto finish = pull (routing, { 0, -230 });
+        send (routing, &juce::Component::mouseUp, finish, finish);
+        expectEquals (Settings::load (controller.paths().settings(), warning).virtualCableArrangement, juce::String ("cables|engine,settings"));
+        expectEquals (panels.arrangement(), standard);
+        layout.restoreStandard();
+
         beginTest ("Cable-free panels share the movement controls and save their own layout");
         view.showDirectPage (true);
         auto& page = *findButton (view, tr (Text::addOutput))->findParentComponentOfClass<DirectPage>();
@@ -1804,11 +3360,12 @@ private:
     {
         beginTest ("Every line of the audio details is explained in one fixed place");
 
-        for (const auto direct : { false, true })
+        for (const auto page : { AppController::Page::cable, AppController::Page::direct, AppController::Page::virtualCable })
         for (const auto language : { Language::english, Language::russian })
         {
             controller.setLanguage (language);
-            DetailsSheet sheet (controller, direct);
+            const bool direct = page == AppController::Page::direct, virtualCable = page == AppController::Page::virtualCable;
+            DetailsSheet sheet (controller, page);
             sheet.placeIn ({ MainView::minimumWidth, MainView::minimumHeight });
             auto* reset = findButton (sheet, tr (Text::resetCounters));
             auto* close = findButton (sheet, tr (Text::close));
@@ -1827,6 +3384,14 @@ private:
             const auto place = hint->getBounds();
             juce::StringArray hints;
             const auto now = juce::Time::getCurrentTime();
+            const auto checkHint = [&] (const juce::String& message)
+            {
+                juce::AttributedString text;
+                text.append (message, hint->getFont());
+                juce::TextLayout layout;
+                layout.createLayout (text, static_cast<float> (hint->getWidth()));
+                expect (layout.getHeight() <= static_cast<float> (hint->getHeight()), message);
+            };
 
             for (int y = 0; y < sheet.getHeight(); ++y)
             {
@@ -1837,18 +3402,20 @@ private:
                 if (! hints.contains (hint->getText()))
                 {
                     hints.add (hint->getText());
-                    juce::AttributedString text;
-                    text.append (hint->getText(), hint->getFont());
-                    juce::TextLayout layout;
-                    layout.createLayout (text, static_cast<float> (hint->getWidth()));
-                    expect (layout.getHeight() <= static_cast<float> (hint->getHeight()), hint->getText());
+                    checkHint (hint->getText());
                 }
 
-                if (y == 180)
-                    snapshot (sheet, juce::String (direct ? "apo-details-" : "details-") + (language == Language::russian ? "ru" : "en"));
+                if (y == (virtualCable ? 95 : 180))
+                    snapshot (sheet, juce::String (virtualCable ? "virtual-details-" : direct ? "apo-details-" : "details-")
+                                     + (language == Language::russian ? "ru" : "en"));
             }
 
-            expectEquals (hints.size(), 12, "eleven lines and the invitation");
+            expectEquals (hints.size(), 12, "Each row and the invitation have distinct text");
+            if (virtualCable)
+            {
+                expect (hints.contains (tr (Text::serviceNoData)));
+                checkHint (tr (Text::serviceHint, { "152204", "0" }));
+            }
             expect (hint->getBounds() == place);
 
             for (auto* child : sheet.getChildren())
@@ -1916,6 +3483,8 @@ private:
         popup->inputAttemptWhenModal();
         test::pumpMessages (50);
         expectEquals (layer.getNumChildComponents(), 1);
+        expect (! field.hasKeyboardFocus (true) && field.createComponentSnapshot (field.getLocalBounds()).getPixelAt (0, 0) == theme::border,
+                "Clicking outside dismisses the list without a focus outline");
         expectEquals (field.getSelectedId(), 21);
         expectEquals (changes, 1);
 
@@ -1979,7 +3548,19 @@ private:
         }
 
         meter.setPeak (1.0f, step);
-        expect (meter.getTooltip().isNotEmpty(), "clipping is reported at once");
+        expect (meter.getTooltip().isEmpty(), "An exact full-scale peak is valid");
+        meter.setPeak (1.01f, step);
+        expect (meter.getTooltip() == tr (Text::clipping), "clipping is reported at once");
+        meter.setPeak (0, 1.75);
+        meter.setPeak (1.01f, step);
+        meter.setPeak (gain (-53.0f), 1.75);
+        expect (meter.getTooltip() == tr (Text::clipping), "A new overload extends the warning");
+        meter.setPeak (0, 0.25);
+        expect (meter.getTooltip().isEmpty(), "The warning clears two seconds after the last overshoot");
+        meter.setPeak (0.99f, step, true);
+        expect (meter.getTooltip() == tr (Text::clipping));
+        sendMouse (meter, &juce::Component::mouseDown, 5, 5);
+        expect (meter.getTooltip().isEmpty(), "Clicking clears the warning immediately");
 
         LevelMeter compact (LevelMeter::Layout::deviceHeader);
         for (int i = 0; i < 49; ++i)
@@ -1990,8 +3571,19 @@ private:
         expectWithinAbsoluteError (compact.levelDb(), -24.76f, 0.05f);
         expect (compact.valueText().endsWith ("24.8 dB"), "The number follows the falling bar instead of jumping to the next peak");
         compact.setPeak (1.0f, 0.02);
-        expect (compact.levelDb() < -15.0f && compact.heldPeakDb() == 0.0f && compact.getTooltip() == tr (Text::clipping),
-                "The bar rises gradually while clipping and the peak marker respond immediately");
+        expect (compact.levelDb() < -15.0f && compact.heldPeakDb() == 0.0f && compact.getTooltip() != tr (Text::clipping));
+        compact.setPeak (1.01f, 0.02);
+        expect (compact.getTooltip() == tr (Text::clipping));
+        compact.setPeak (0, 2.0);
+        expect (compact.getTooltip() == tr (Text::devicePeak));
+        compact.setSize (210, 20);
+        compact.setInterceptsMouseClicks (false, false);
+        expect (! compact.hitTest (10, 5), "An ordinary click selects the cable");
+        compact.setPeak (1.0f, step, true);
+        expect (compact.hitTest (10, 5) && ! compact.hitTest (110, 5));
+        sendMouse (compact, &juce::Component::mouseDown, 5, 5);
+        expect (! compact.hitTest (10, 5));
+        compact.setInterceptsMouseClicks (true, false);
         const auto left = LevelMeter::deviceLabelWidth;
         for (const int width : { 112, 193, 258, 351 })
         {
@@ -2006,6 +3598,9 @@ private:
 
     static void findChainList (juce::Component& parent, juce::ListBox*& result)
     {
+        for (auto* child : parent.getChildren())
+            if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::appSource))
+                return;
         for (auto* child : parent.getChildren())
         {
             if (auto* list = dynamic_cast<juce::ListBox*> (child); list != nullptr && dynamic_cast<ChainPanel*> (&parent) != nullptr)

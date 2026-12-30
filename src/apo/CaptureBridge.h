@@ -229,6 +229,21 @@ private:
     float dryLevel = 0.0f;
     bool sent = false;       // the previous packet was handed to the host
     bool hostSeen = false;
+
+public:
+    // Keep diagnostics out of the Windows APO binary: its bytes determine the registered CLSID.
+    struct Packets { std::uint64_t busy = 0, late = 0; };
+    void processTracked (const APO_CONNECTION_PROPERTY& input, APO_CONNECTION_PROPERTY& output, Packets& packets) noexcept
+    {
+        const bool waiting = sent;
+        process (input, output);
+        if (output.u32ValidFrameCount == 0)
+            return;
+        if (waiting && unanswered != 0)
+            ++packets.late;
+        if (! sent)
+            ++packets.busy;
+    }
 };
 
 } // namespace apo

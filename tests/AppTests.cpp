@@ -2,6 +2,8 @@
 #include "app/AppController.h"
 #include "app/DirectRoutes.h"
 #include "app/Strings.h"
+#include "audio/LiveProfile.h"
+#include "ui/EditorWindow.h"
 
 #include <windows.h>
 
@@ -41,6 +43,7 @@ public:
         verifyChainAndRestart();
         verifyUnload();
         verifyEditors();
+        verifyApplicationEditors();
         verifyProfiles();
         verifyMissingPlugin();
         verifyRejectedState();
@@ -237,8 +240,26 @@ private:
         test::pumpMessages (100);
         expect (window (0) != nullptr && window (1) != nullptr && window (2) != nullptr && window (1) != window (2));
         const auto* second = window (1);
+        if (auto* editor = dynamic_cast<juce::DocumentWindow*> (window (1)))
+        {
+            expectEquals (editor->getName(), app->chain()[1].record.plugin.name);
+            expect (! editor->isUsingNativeTitleBar() && editor->getTitleBarHeight() == 34);
+            editor->setMinimised (true);
+        }
+        window (0)->toFront (true);
+        const auto ownedForeground = GetForegroundWindow() == window (0)->getWindowHandle();
         app->openEditor (app.id (1));
         expect (window (1) == second, "the same window again");
+        if (auto* editor = dynamic_cast<juce::DocumentWindow*> (window (1)))
+        {
+            expect (editor->isVisible() && ! editor->isMinimised() && ! editor->isAlwaysOnTop());
+            expect (GetActiveWindow() == editor->getWindowHandle(), "active editor on the UI thread");
+            if (ownedForeground)
+                expect (GetForegroundWindow() == editor->getWindowHandle(), "foreground follows the open command");
+            wchar_t caption[512] {};
+            GetWindowTextW (static_cast<HWND> (editor->getWindowHandle()), caption, 512);
+            expectEquals (juce::String (caption), app->chain()[1].record.plugin.name);
+        }
 
         const auto movedId = app.id (1);
         app->moveEffect (movedId, 0);
@@ -259,6 +280,97 @@ private:
         app->createProfile ("Second");
         test::pumpMessages (100);
         expectEquals (app->chain().size(), 0);
+    }
+
+    void verifyApplicationEditors()
+    {
+        beginTest ("Application windows edit the live processor and share changes with a separate chain only on close");
+        const test::TemporaryFolder folder;
+        const AppPaths paths { folder.path };
+        PluginCatalog catalog;
+        Profile profile;
+        profile.name = "Two apps";
+        const auto& plugin = plugins[1];
+        profile.effects.emplace_back().plugin = plugin;
+        catalog.put ({ { plugin.fileOrIdentifier, plugin.pluginFormatName, {} }, ScanOutcome::ok, { plugin } });
+        expect (catalog.save (paths.catalog()).wasOk() && ProfileStore (paths.profiles()).save (profile).wasOk());
+        struct Runner : ChainRunner
+        {
+            Runner() { signalPath.prepare (48000, 128); }
+            bool isProcessing() const noexcept override { return false; }
+            float run (float value)
+            {
+                juce::AudioBuffer<float> packet (2, 128);
+                packet.clear();
+                packet.setSample (0, 0, value);
+                signalPath.processProfile (packet);
+                return packet.getSample (0, 0);
+            }
+        } first, second, offline, separate;
+        EffectRack preview (offline);
+        expect (preview.setRecords (profile.effects));
+        preview.prepare (48000, 128);
+        preview.loadNext();
+        expect (preview[0].isLoaded());
+        const auto token = "Local\\VstcGroupTest-" + juce::Uuid().toString();
+        liveProfile::Channel ui (token, true), a (token, false), b (token, false);
+        liveProfile::Channel mirror (token + "-other", true), c (token + "-other", false);
+        if (! ui || ! a || ! b || ! mirror || ! c) return expect (false, "Application controls");
+        liveProfile::Host left (first, a), right (second, b), other (separate, c);
+        if (! left.load (paths, profile.id, 128) || ! right.load (paths, profile.id, 128) || ! other.load (paths, profile.id, 128))
+            return expect (false, "Loading saved test effect");
+        const auto open = [&] (liveProfile::Channel& channel, liveProfile::Host& host) -> juce::DocumentWindow*
+        {
+            if (! channel.open (profile.effects[0].id, GetCurrentProcessId())) return nullptr;
+            host.update();
+            for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+                if (auto* found = dynamic_cast<EditorWindow*> (juce::TopLevelWindow::getTopLevelWindow (i)))
+                    return found;
+            return nullptr;
+        };
+        for (const auto change : { false, true })
+        {
+            auto* window = open (ui, left);
+            if (! window) return expect (false, "Live editor not open");
+            auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (window->getContentComponent());
+            if (! editor) return expect (false, "Editor missing");
+            if (change) editor->getAudioProcessor()->getParameters()[0]->setValueNotifyingHost (0.25f);
+            expectWithinAbsoluteError (first.run (0.5f), change ? 0.25f : 0.5f, 0.0001f);
+            expectWithinAbsoluteError (second.run (0.75f), 0.75f, 0.0001f);
+            window->closeButtonPressed();
+            expect (test::pumpUntil ([&] { return ui.editing() == 0; }, 1000));
+            expect (ui.changed() == change && ! ui.failed());
+            expect (ui.collect (profile.effects, false) && ! ui.changed());
+            expect (profile.effects[0].state.isEmpty() != change);
+            if (change)
+            {
+                auto* untouched = open (mirror, other);
+                if (! untouched) return expect (false, "Second row's editor missing");
+                expect (mirror.apply (profile.effects[0]));
+                other.update();
+                expectWithinAbsoluteError (separate.run (0.5f), 0.5f, 0.0001f);
+                untouched->closeButtonPressed();
+                expect (test::pumpUntil ([&] { return mirror.editing() == 0; }, 1000));
+            }
+            other.update();
+            expect (! mirror.changed(), "Receiving a shared profile update does not publish a second edit");
+            expectWithinAbsoluteError (separate.run (0.5f), change ? 0.25f : 0.5f, 0.0001f);
+            preview.rememberApplicationState (profile.effects[0]);
+            expect (preview[0].isLoaded() != change, "Replace the offline instance only after a live edit");
+            right.update();
+            expectWithinAbsoluteError (second.run (0.75f), change ? 0.375f : 0.75f, 0.0001f);
+        }
+        preview.loadNext();
+        expect (preview[0].isLoaded());
+        expectWithinAbsoluteError (offline.run (0.5f), 0.25f, 0.0001f);
+        preview.release();
+        expect (ui.bypass (profile.effects[0].id, true));
+        left.update();
+        right.update();
+        expect (first.run (0.25f) == 0.25f && second.run (0.5f) == 0.5f);
+        left.release();
+        right.release();
+        other.release();
     }
 
     void verifyProfiles()

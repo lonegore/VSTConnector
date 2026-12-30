@@ -51,14 +51,15 @@ PluginHost::PluginHost()
 }
 
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& description,
-                                                               double sampleRateHz, int blockFrames, juce::String& error)
+                                                               double sampleRateHz, int blockFrames, juce::String& error, int width)
 {
     auto plugin = formats.createPluginInstance (description, sampleRateHz, blockFrames, error);
 
     if (plugin == nullptr)
         return nullptr;
 
-    if (! negotiateVoiceLayout (*plugin))
+    const auto layout = width == 6 ? juce::AudioChannelSet::create5point1() : juce::AudioChannelSet::create7point1();
+    if (width > 2 ? ! tryMainLayout (*plugin, layout, layout, true) : ! negotiateVoiceLayout (*plugin))
     {
         error = tr (Text::pluginNotVoice);
         return nullptr;

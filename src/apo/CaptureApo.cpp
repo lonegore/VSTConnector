@@ -1,5 +1,11 @@
 #include "apo/CaptureApo.h"
 #include "apo/LockedPages.h"
+#if defined(VSTC_STREAM_PROBE)
+ #include "apo/StreamProbe.h"
+#elif defined(VSTC_STREAM_SFX)
+ #include "apo/StreamRoute.h"
+ #include <evntprov.h>
+#endif
 
 #include <baseaudioprocessingobject.h>
 #include <cstring>
@@ -47,8 +53,16 @@ std::atomic<long> outstanding { 0 };
 
 /** The class is filled in by DllGetClassObject: a loaded DLL serves only one. */
 APO_REG_PROPERTIES properties {
+#if defined(VSTC_STREAM_SFX)
+    apo::streamClass, static_cast<APO_FLAG> (APO_FLAG_DEFAULT | APO_FLAG_INPLACE),
+    L"VST Connector SFX", L"VST Connector", 1, 0, 1, 1, 1, 1, ULONG_MAX, 1, { __uuidof (IAudioProcessingObject) }
+#elif defined(VSTC_STREAM_PROBE)
+    apo::probe::classId, static_cast<APO_FLAG> (APO_FLAG_DEFAULT | APO_FLAG_INPLACE),
+    L"VST Connector Stream Probe", L"VST Connector", 1, 0, 1, 1, 1, 1, ULONG_MAX, 1, { __uuidof (IAudioProcessingObject) }
+#else
     apo::captureClass, static_cast<APO_FLAG> (APO_FLAG_DEFAULT | APO_FLAG_INPLACE),
     L"VST Connector Capture", L"VST Connector", 1, 0, 1, 1, 1, 1, ULONG_MAX, 1, { __uuidof (IAudioProcessingObject) }
+#endif
 };
 
 class Capture final : public CBaseAudioProcessingObject, public IAudioSystemEffects3
@@ -64,6 +78,10 @@ public:
     {
         bridge.reset();
         unlockMemory();
+#if defined(VSTC_STREAM_PROBE)
+        if (pulse)
+            UnmapViewOfFile (pulse);
+#endif
         --outstanding;
     }
 
@@ -83,6 +101,13 @@ public:
 
     HRESULT STDMETHODCALLTYPE Initialize (UINT32 size, BYTE* bytes) override
     {
+#if defined(VSTC_STREAM_PROBE)
+        // Read before any COM call can change the calling thread's activity.
+        activity = apo::probe::currentActivity();
+        apo::probe::report (apo::probe::initializeEntered);
+#elif defined(VSTC_STREAM_SFX)
+        if (EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_ID, &activity) != ERROR_SUCCESS) activity = {};
+#endif
         if (m_bIsInitialized)
             return APOERR_ALREADY_INITIALIZED;
         if (! bytes)
@@ -115,6 +140,9 @@ public:
             return E_POINTER;
         if (! m_bIsInitialized)
             return APOERR_NOT_INITIALIZED;
+#if defined(VSTC_STREAM_SFX)
+        if (! sent) { *latency = 0; return S_OK; }
+#endif
         *latency = session.exchange() ? (10000000LL * format.maxFrames + format.sampleRate / 2) / format.sampleRate : 0;
         return S_OK;
     }
@@ -142,9 +170,27 @@ public:
         // Windows creates more instances than it uses, so only the one that gets the sound offers it.
         format = { frames, audio.dwSamplesPerFrame, static_cast<UINT32> (audio.fFramesPerSecond) };
         // A third overlapping capture must never bypass the mute of the two existing streams.
+#if defined(VSTC_STREAM_SFX)
+        sent = false;
+        if (assigned && apo::isSupported (format) && format.channels == 2 && format.sampleRate == 48000)
+            session.open (place, endpointId, format);
+#else
         silence = assigned && apo::isSupported (format) && FAILED (session.open (place, endpointId, format)) && microphone;
+#endif
+#if defined(VSTC_STREAM_PROBE)
+        if (vst && apo::isSupported (format) && format.channels == 2 && format.sampleRate == 48000)
+            session.open (place, endpointId, format);
+#endif
 
         auto result = lockMemory();
+#if defined(VSTC_STREAM_SFX)
+        if (FAILED (result))
+        {
+            unlockMemory();
+            session.close();
+            result = S_OK; // Resource pressure must not prevent other apps from opening the speakers.
+        }
+#endif
         if (SUCCEEDED (result))
             result = CBaseAudioProcessingObject::LockForProcess (inputs, in, outputs, out);
         if (FAILED (result))
@@ -174,6 +220,9 @@ public:
 
     HRESULT STDMETHODCALLTYPE Reset() override
     {
+#if defined(VSTC_STREAM_SFX)
+        sent = false;
+#endif
         if (! m_bIsInitialized)
             return APOERR_NOT_INITIALIZED;
         if (bridge)
@@ -191,8 +240,69 @@ public:
             (*out)->u32ValidFrameCount = 0;
             (*out)->u32BufferFlags = BUFFER_INVALID;
         }
+#if defined(VSTC_STREAM_PROBE)
+        else if (vst)
+        {
+            // A diagnostic window is one-shot. On a missed deadline stay dry until the stream closes.
+            const auto now = GetTickCount64();
+            const bool active = pulseReady && pulse->applies (activity, now);
+            auto* meter = pulseReady ? pulse->meter (activity, now) : nullptr;
+            const auto peak = [this] (const APO_CONNECTION_PROPERTY& packet)
+            {
+                float value = 0;
+                if (packet.u32BufferFlags == BUFFER_VALID && packet.pBuffer && packet.u32ValidFrameCount <= format.maxFrames)
+                    for (size_t i = 0; i < size_t (packet.u32ValidFrameCount) * format.channels; ++i)
+                        value = std::max (value, std::abs (reinterpret_cast<const float*> (packet.pBuffer)[i]));
+                return value;
+            };
+            const float before = meter ? peak (**in) : 0;
+            if (! (*in)->u32ValidFrameCount)
+                passThrough (**in, **out);
+            else if (bridge && active
+                && ! session.exchange()->left.load() && (! sent || session.exchange()->state == apo::Exchange::State::output))
+            {
+                bridge->process (**in, **out);
+                sent = true;
+            }
+            else
+            {
+                if (sent && active)
+                    ++session.exchange()->lost;
+                if (sent)
+                    pulseReady = false;
+                passThrough (**in, **out);
+            }
+            if (meter && before > 0)
+            {
+                meter->input.store (std::max (meter->input.load(), before));
+                meter->output.store (std::max (meter->output.load(), peak (**out)));
+                ++meter->packets;
+            }
+        }
+#endif
+#if defined(VSTC_STREAM_SFX)
+        else if (bridge && (*in)->u32ValidFrameCount)
+        {
+            auto& block = *session.exchange();
+            const auto state = block.state.load();
+            if (block.left || state == apo::Exchange::State::input || (sent && state != apo::Exchange::State::output))
+            {
+                if (sent && ! block.left) ++block.lost;
+                sent = false;
+                passThrough (**in, **out);
+            }
+            else
+            {
+                // Discard the delay line and any late response on (re)attachment.
+                if (! sent) bridge.emplace (block, format, session.requestEvent());
+                bridge->process (**in, **out);
+                sent = true;
+            }
+        }
+#else
         else if (bridge)
             bridge->process (**in, **out);
+#endif
         else
             passThrough (**in, **out);
     }
@@ -229,17 +339,36 @@ private:
     /** Everything APOProcess touches, except the stack and the buffers of the caller. */
     HRESULT lockMemory() noexcept
     {
+#if defined(VSTC_STREAM_SFX)
+        if (place.name[0] == L'L') return S_OK;
+#endif
+#if defined(VSTC_STREAM_PROBE)
+        // The offline peer has no real-time thread or working-set privilege. Session 0 always pins pages.
+        if (vst && place.name[0] == L'L')
+        {
+            sent = false;
+            pulseReady = true;
+            return S_OK;
+        }
+#endif
         auto result = image.acquire();
         imageLocked = SUCCEEDED (result);
         if (SUCCEEDED (result))
             result = instancePages.lock (this, sizeof (*this));
         if (SUCCEEDED (result) && session.exchange())
             result = viewPages.lock (session.exchange(), sizeof (apo::Exchange));
+#if defined(VSTC_STREAM_PROBE)
+        sent = false;
+        pulseReady = SUCCEEDED (result) && pulse && SUCCEEDED (controlPages.lock (pulse, sizeof (*pulse)));
+#endif
         return result;
     }
 
     void unlockMemory() noexcept
     {
+#if defined(VSTC_STREAM_PROBE)
+        controlPages.unlock();
+#endif
         viewPages.unlock();
         instancePages.unlock();
         if (std::exchange (imageLocked, false))
@@ -275,11 +404,44 @@ private:
         if (FAILED (result))
             return result;
 
+#if defined(VSTC_STREAM_PROBE)
+        discovery = init.InitializeForDiscoveryOnly != FALSE;
+        if (discovery)
+            apo::probe::report (apo::probe::discoveryOnly);
+        else if (flow != eRender)
+            apo::probe::report (apo::probe::captureStream);
+        else if (init.AudioProcessingMode == AUDIO_SIGNALPROCESSINGMODE_RAW)
+            apo::probe::report (apo::probe::rawStream);
+        else
+        {
+            if (activity != GUID {})
+                pulse = apo::probe::openPulse();
+            vst = pulse && pulse->vst.load();
+            if (vst)
+            {
+                // The offline peer runs in the user's session; audiodg uses the global exchange.
+                DWORD sessionId {};
+                if (! ProcessIdToSessionId (GetCurrentProcessId(), &sessionId)
+                    || ! apo::probe::streamName (place.name, activity, sessionId != 0))
+                    return E_FAIL;
+                if (! sessionId) StringCchCopyW (place.user, ARRAYSIZE (place.user), L"BA");
+            }
+            apo::probe::report (activity == GUID {} ? apo::probe::missingActivity : apo::probe::initialized, activity);
+        }
+#else
+ #if defined(VSTC_STREAM_SFX)
+        DWORD sessionId {};
+        discovery = init.InitializeForDiscoveryOnly != FALSE;
+        assigned = ! discovery && flow == eRender && init.AudioProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW
+                && ProcessIdToSessionId (GetCurrentProcessId(), &sessionId) && apo::streamPlace (place, activity, sessionId != 0);
+ #else
         // A program that asks for the raw microphone gets it. An unreadable entry must not cost the user the sound.
         microphone = flow == eCapture;
         assigned = init.AudioProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW
                 && apo::findSessionPlace (endpointId, place) == S_OK;
         discovery = init.InitializeForDiscoveryOnly != FALSE;
+ #endif
+#endif
         m_bIsInitialized = true;
         return S_OK;
     }
@@ -320,6 +482,11 @@ private:
             std::fill_n (destination, samples, 0.0f);
         else if (input.pBuffer != output.pBuffer)
             std::memmove (destination, reinterpret_cast<const float*> (input.pBuffer), samples * sizeof (float));
+#if defined(VSTC_STREAM_PROBE)
+        if (! vst && flags == BUFFER_VALID && pulseReady && pulse->applies (activity, GetTickCount64()))
+            for (size_t i = 0; i < samples; ++i)
+                destination[i] *= 0.25f;
+#endif
         output.u32ValidFrameCount = frames;
         output.u32BufferFlags = flags;
     }
@@ -347,6 +514,15 @@ private:
     OwnIdentity own { *this };
     IUnknown& outer;
     wchar_t endpointId[apo::Exchange::maxIdLength] {};
+#if defined(VSTC_STREAM_PROBE)
+    GUID activity {};
+    apo::probe::GainPulse* pulse = nullptr;
+    apo::LockedPages controlPages;
+    bool pulseReady = false, vst = false, sent = false;
+#elif defined(VSTC_STREAM_SFX)
+    GUID activity {};
+    std::atomic<bool> sent { false };
+#endif
     apo::SessionPlace place;
     bool assigned = false, discovery = false, isReady = false;
     bool microphone = false, silence = false;
@@ -382,6 +558,9 @@ public:
 
     HRESULT STDMETHODCALLTYPE CreateInstance (IUnknown* outer, REFIID iid, void** result) override
     {
+#if defined(VSTC_STREAM_PROBE)
+        apo::probe::report (apo::probe::createRequested);
+#endif
         if (! result)
             return E_POINTER;
         *result = nullptr;
@@ -405,9 +584,18 @@ STDAPI DllGetClassObject (REFCLSID clsid, REFIID iid, void** result)
     if (! result)
         return E_POINTER;
     *result = nullptr;
+#if defined(VSTC_STREAM_PROBE)
+    if (clsid != apo::probe::classId)
+        return CLASS_E_CLASSNOTAVAILABLE;
+    apo::probe::report (apo::probe::factoryRequested);
+#elif defined(VSTC_STREAM_SFX)
+    if (! apo::isStreamClass (clsid)) return CLASS_E_CLASSNOTAVAILABLE;
+    properties.clsid = clsid;
+#else
     if (! apo::isCaptureClass (clsid))
         return CLASS_E_CLASSNOTAVAILABLE;
     properties.clsid = clsid;
+#endif
     return factory.QueryInterface (iid, result);
 }
 

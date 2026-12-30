@@ -4,6 +4,7 @@
 #include "app/DirectRoutes.h"
 #include "app/BackgroundAudio.h"
 #include "app/Strings.h"
+#include "audio/AppOutputs.h"
 #include "audio/Wasapi.h"
 #include "plugins/Vst3Factory.h"
 #include "state/LightHostImport.h"
@@ -123,9 +124,148 @@ AppController::~AppController()
     log.write ("Exit");
 }
 
+const CableEngine::Reading* AppController::cableReading (const VirtualCable& cable) const
+{
+    for (const auto& reading : cableReadings)
+        if (cable.acceptsReading (reading.cable))
+            return &reading;
+    return nullptr;
+}
+
+AppController::Status AppController::virtualCableStatus() const noexcept
+{
+    using State = CableEngine::State;
+    if (! needsCables())
+        return Status::stopped;
+    if (cableOffline)
+        return Status::error;
+    const auto enabled = static_cast<size_t> (std::ranges::count_if (cables, &VirtualCable::enabled));
+    auto result = cableReadings.size() == enabled ? Status::ready : Status::waiting;
+    for (const auto& pair : cableReadings)
+    {
+        if (pair.state == State::failed)
+            return Status::error;
+        if (pair.state != State::ready && pair.state != State::simulated)
+            result = Status::waiting;
+        else if (pair.playback && pair.recording)
+            result = std::max (result, Status::running);
+    }
+    return result;
+}
+
+void AppController::retryCableProfile (const juce::String& id)
+{
+    if (direct->background && id.length() == 32)
+        direct->background->resetCableCounters ("!" + id);
+}
+
+void AppController::resetCableCounters (const juce::String& id)
+{
+    if (direct->background && needsCables())
+        direct->background->resetCableCounters (id);
+}
+
+bool AppController::routeApplication (appOutputs::Session& session, const VirtualCable& cable, bool reset)
+{
+    if (options.role == Role::engine || cableFile != CableStore::Status::loaded || (! cable.enabled && (! reset || session.pid))
+        || std::ranges::find (cables, cable) == cables.end())
+        return false;
+    auto next = bindings;
+    std::erase_if (next, [&] (const auto& b) { return b.capture == session.capture && session.path.equalsIgnoreCase (b.path) && (! reset || b.id == cable.id); });
+    if (! reset)
+        next.push_back ({ session.path, cable.id, {}, session.capture });
+    const auto file = paths().cables();
+    juce::InterProcessLock lock (CableStore::lockName (file));
+    if (! lock.enter (1500))
+        return false;
+    if (next != bindings && CableStore::save (file, cables, tuning, next).failed())
+        return false;
+    if (simulatesCables())
+        session.output = session.console = session.cableId = reset ? juce::String() : cable.id;
+    else if (session.pid && ! appOutputs::assign (session, cable, reset))
+    {
+        if (next != bindings && CableStore::save (file, cables, tuning, bindings).failed())
+        {
+            bindings = std::move (next);
+            log.write ("Could not roll back application output preference");
+        }
+        return false;
+    }
+    bindings = std::move (next);
+    if (direct->background)
+        direct->background->refresh();
+    return true;
+}
+
+juce::Result AppController::saveCables (CableStore::List list, juce::String listenId, juce::String renamedId)
+{
+    if (options.role == Role::engine || ! CableStore::valid (list))
+        return juce::Result::fail (tr (Text::cableInvalid));
+    // The Windows checkbox can change independently of the saved preference.
+    if (listenId.isNotEmpty() && list == cables && cableFile == CableStore::Status::loaded)
+    {
+        if (direct->background)
+            direct->background->refresh (listenId);
+        return juce::Result::ok();
+    }
+    auto next = bindings;
+    if (renamedId.isNotEmpty() && list.size() == cables.size())
+        for (size_t i = 0; i < cables.size(); ++i)
+            if (cables[i].id == renamedId)
+                for (auto& b : next)
+                    if (b.id == renamedId)
+                    {
+                        b.previousId = renamedId;
+                        b.id = list[i].id;
+                    }
+    std::erase_if (next, [&] (const auto& b) { return std::ranges::find (list, b.id, &VirtualCable::id) == list.end(); });
+    juce::InterProcessLock lock (CableStore::lockName (paths().cables()));
+    if (! lock.enter (1500))
+        return juce::Result::fail (tr (Text::cableAppError));
+    if (const auto saved = CableStore::save (paths().cables(), list, tuning, next); saved.failed())
+        return saved;
+    bindings = std::move (next);
+    cables = std::move (list);
+    cableFile = CableStore::Status::loaded;
+    std::erase_if (cableReadings, [this] (const auto& r)
+    {
+        return std::ranges::none_of (cables, [&] (const auto& cable) { return cable.acceptsReading (r.cable); });
+    });
+    if (! needsCables())
+        cableTiming = {};
+    if (direct->background)
+        direct->background->refresh (listenId);
+    sendChangeMessage();
+    return juce::Result::ok();
+}
+
+bool AppController::muteCables (const juce::String& id, bool mute)
+{
+    auto list = cables;
+    for (auto& cable : list)
+        if (cable.enabled && (id.isEmpty() || id == cable.id))
+            cable.mix.muted = mute;
+    if (list == cables)
+        return false;
+    const auto saved = saveCables (std::move (list));
+    if (saved.failed())
+        report (Page::virtualCable, saved.getErrorMessage());
+    return saved.wasOk();
+}
+
+juce::Result AppController::setCableOptions (CableOptions next)
+{
+    const auto old = std::exchange (tuning, next);
+    auto result = saveCables (cables);
+    if (result.failed())
+        tuning = old;
+    return result;
+}
+
 void AppController::launch()
 {
     log.write ("Start " + juce::String (VSTC_RELEASE));
+    cableFile = CableStore::load (paths().cables(), cables, &tuning, &bindings);
     if (options.role != Role::engine)
         refreshProfiles();
 
@@ -322,11 +462,24 @@ void AppController::start()
     startNow();
 }
 
+bool AppController::wouldFeedBack (const juce::String& input, const juce::String& output) const
+{
+    const auto& monitored = engine.monitoredInput().isEmpty() ? settings.input.id : engine.monitoredInput();
+    return endpointCatalog.wouldFeedBack (input, output, {
+        { settings.input.id, audio.isRunning() ? settings.output.id : juce::String() },
+        { settings.voiceInput.id, voiceEngine.isOpen() ? settings.voiceOutput.id : juce::String() },
+        { monitored, audio.isListening() ? settings.monitor.id : juce::String() },
+        { settings.voiceInput.id, voiceEngine.isMonitorOpen() ? settings.monitor.id : juce::String() }
+    });
+}
+
 void AppController::startNow()
 {
     startAfterLoading = false;
     if (voiceEngine.isOpen() && settings.output.id == settings.voiceOutput.id)
         return report (tr (Text::voiceOutputBusy));
+    if (wouldFeedBack (settings.input.id, settings.output.id))
+        return report (tr (Text::cableLoop));
     audio.refreshRoute();
     if (direct->isChangingSetup() || cableInUseByApo())
     {
@@ -402,6 +555,9 @@ void AppController::setListening (bool listening, const juce::String& directInpu
         audio.stopListening();
         voiceEngine.stopMonitor();
     }
+    else if (wouldFeedBack (directInput.isNotEmpty() ? directInput : page == Page::voice ? settings.voiceInput.id : settings.input.id,
+                            settings.monitor.id))
+        report (page, tr (Text::cableLoop));
     else if (voiceEngine.isOpen() && settings.monitor.id == settings.voiceOutput.id)
         report (page, tr (Text::sameAsOutput));
     else if (page == Page::voice && directInput.isEmpty())
@@ -458,6 +614,8 @@ juce::Result AppController::startVoiceCable (VoiceSpeed::Options value)
         return juce::Result::fail (tr (Text::voiceStartCable));
     if ((audio.isRunning() && settings.output.id == output) || (isListening() && settings.monitor.id == output))
         return juce::Result::fail (tr (Text::voiceOutputBusy));
+    if (wouldFeedBack (input, output))
+        return juce::Result::fail (tr (Text::cableLoop));
     if (settings.voice (input).enabled)
         return juce::Result::fail (tr (Text::voiceTwice));
 
@@ -573,6 +731,34 @@ void AppController::setChannels (ChannelChoice input, ChannelChoice output)
 
 void AppController::devicesChanged()
 {
+    // Windows can publish the SAR identity after the stream opens. Break a new loop at
+    // the monitor first, then recheck the remaining routes before stopping anything else.
+    if (audio.isListening())
+    {
+        const auto directInput = engine.monitoredInput();
+        if (wouldFeedBack (directInput.isEmpty() ? settings.input.id : directInput, settings.monitor.id))
+        {
+            audio.stopListening();
+            report (directInput.isEmpty() ? Page::cable : Page::direct, tr (Text::cableLoop));
+        }
+    }
+    if (voiceEngine.isMonitorOpen() && wouldFeedBack (settings.voiceInput.id, settings.monitor.id))
+    {
+        voiceEngine.stopMonitor();
+        report (Page::voice, tr (Text::cableLoop));
+    }
+    if (voiceEngine.isOpen() && wouldFeedBack (settings.voiceInput.id, settings.voiceOutput.id))
+    {
+        settings.voices[{}].enabled = false;
+        settingsChanged = true;
+        report (Page::voice, tr (voiceEngine.stop() ? Text::cableLoop : Text::pluginStuck));
+    }
+    if (audio.isRunning() && wouldFeedBack (settings.input.id, settings.output.id))
+    {
+        stop();
+        if (! audio.isRunning())
+            report (tr (Text::cableLoop));
+    }
     audio.refreshRoute();
     direct->refresh();
     if (audio.isRunning() && cableInUseByApo())
@@ -1096,6 +1282,20 @@ juce::String AppController::createProfile (const juce::String& name, std::vector
     return profile.id;
 }
 
+bool AppController::saveApplicationProfile (const juce::String& id, std::vector<EffectRecord> effects)
+{
+    const auto entry = std::ranges::find (profileList, id, &ProfileStore::Entry::id);
+    if (entry == profileList.end()) return false;
+    if (id != activeProfileId())
+        return storeProfile ({ id, entry->name, std::move (effects) }, Page::direct);
+
+    // Keep the cable rack's next autosave from restoring its old version of this profile.
+    if (hasUnsavedChanges() || ! rack.setRecords (std::move (effects))) return false;
+    structureChanged = true;
+    scheduleLoading();
+    return writeProfile();
+}
+
 bool AppController::storeProfile (const Profile& profile, Page page)
 {
     // The cable rack owns its active file and autosaves to it.
@@ -1128,11 +1328,16 @@ void AppController::saveProfile()
 
 void AppController::confirmProfileSaved (const juce::String& name, Page page)
 {
+    reportTemporary (page, tr (Text::profileSaved, { name }), confirmationMs);
+}
+
+void AppController::reportTemporary (Page page, const juce::String& text, int durationMs, bool success)
+{
     // The confirmation goes away by itself and gives way to a question that is still open.
     const auto previous = notice (page);
-    report (page, tr (Text::profileSaved, { name }), NoticeAction::none, false);
-    notices[static_cast<int> (page)]->isConfirmation = true;
-    juce::Timer::callAfterDelay (confirmationMs, [self = juce::WeakReference<AppController> (this), page, previous, serial = noticeSerial]
+    report (page, text, NoticeAction::none, ! success);
+    notices[static_cast<int> (page)]->isConfirmation = success;
+    juce::Timer::callAfterDelay (durationMs, [self = juce::WeakReference<AppController> (this), page, previous, serial = noticeSerial]
     {
         if (self == nullptr || ! self->notice (page) || self->notice (page)->serial != serial)
             return;
@@ -1335,8 +1540,21 @@ void AppController::setPanelArrangement (const juce::String& arrangement)
     saveSettings();
 }
 
+void AppController::setDirectRowOrder (juce::StringArray order)
+{
+    if (settings.directRowOrder == order) return;
+    settings.directRowOrder = std::move (order);
+    saveSettings();
+}
+
 void AppController::setDirectPanelArrangement (const juce::String& arrangement)
 {
     settings.directPanelArrangement = arrangement;
+    saveSettings();
+}
+
+void AppController::setVirtualCableArrangement (const juce::String& arrangement)
+{
+    settings.virtualCableArrangement = arrangement;
     saveSettings();
 }

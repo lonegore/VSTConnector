@@ -2,6 +2,7 @@
 #include "apo/CaptureSession.h"
 #include "apo/CaptureHost.h"
 #include "audio/OutputFeed.h" // raisePeak
+#include "audio/CableInsert.h"
 
 #include <aclapi.h>
 #include <avrt.h>
@@ -29,7 +30,8 @@ bool belongsToWindowsAudio (HANDLE object) noexcept
 /** Held by the audio thread for as long as it serves one stream. */
 struct CaptureHost::Connection
 {
-    apo::View exchange;
+    apo::View mapping;
+    apo::Exchange* exchange = nullptr;
     apo::Handle requested;
     apo::Handle onlyHost; // a mutex, so that a second program does not answer the same packets
     apo::BlockFormat format;
@@ -71,6 +73,8 @@ void CaptureHost::start (const juce::String& endpointId)
     endpoint = endpointId;
     if (endpoint.startsWith ("{0.0.1.00000000}."))
         guitar.open();
+    else if (endpoint.startsWith ("{0.0.0.00000000}."))
+        insert = std::make_shared<CableInsert>();
     ResetEvent (stopRequested.get());
     worker = std::thread ([this] { run(); });
 }
@@ -89,6 +93,7 @@ bool CaptureHost::stop()
         return false;
 
     cancelPendingUpdate();
+    insert.reset();
     guitar.close();
     voiceSpeed().prepare (0);
     outputPeak = 0;
@@ -139,6 +144,14 @@ void CaptureHost::handleAsyncUpdate()
         onChange();
 }
 
+void CaptureHost::setEffectsStopped (bool stopped) noexcept
+{
+    if (effectsStopped.exchange (stopped) != stopped)
+        SetEvent (nudged.get());
+    if (stopped)
+        voiceSpeed().reset();
+}
+
 void CaptureHost::setMuted (bool shouldBeMuted) noexcept
 {
     voiceSpeed().setMuted (shouldBeMuted);
@@ -158,7 +171,8 @@ std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
 
     auto result = std::make_unique<Connection>();
     result->requested.reset (OpenEventW (SYNCHRONIZE, FALSE, names.request));
-    result->exchange.reset (static_cast<apo::Exchange*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (apo::Exchange))));
+    result->mapping.reset (static_cast<apo::Exchange*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (apo::Exchange))));
+    result->exchange = result->mapping.get();
     apo::Handle mutex (CreateMutexW (nullptr, FALSE, (name + L"-host").c_str()));
     const auto owned = mutex ? WaitForSingleObject (mutex.get(), 0) : WAIT_FAILED;
     if (owned == WAIT_OBJECT_0 || owned == WAIT_ABANDONED)
@@ -185,6 +199,12 @@ void CaptureHost::run()
     DWORD taskIndex = 0;
     const auto task = AvSetMmThreadCharacteristicsW (L"Pro Audio", &taskIndex);
     std::unique_ptr<Connection> streams[apo::sessionSlots];
+    Connection cable;
+    std::shared_ptr<cableService::Link> remote;
+    if (insert)
+    {
+        cable.exchange = &insert->exchange;
+    }
     Connection* active = nullptr;
     lastPacket.store (0, std::memory_order_relaxed);
     ULONGLONG nextSearch = 0;
@@ -192,6 +212,7 @@ void CaptureHost::run()
     const auto selectStream = [&] (Connection* stream)
     {
         active = stream;
+        fromCable = stream == &cable;
         voiceSpeed().reset();
         outputPeak = 0;
         connected = stream != nullptr;
@@ -253,8 +274,53 @@ void CaptureHost::run()
         }
         if (now >= nextSearch)
             nextSearch = now + searchIntervalMs;
+        // Prefer a real Windows session even before its first packet. The two
+        // sources never share a wait set or process the same signal twice.
+        if (insert)
+        {
+            auto next = insert->remote.load();
+            if (next != remote)
+            {
+                if (remote)
+                    remote->data->host = 0;
+                remote = std::move (next);
+                cable.exchange = remote ? &remote->data->exchange : &insert->exchange;
+                if (active == &cable)
+                    active = nullptr;
+                if (remote)
+                {
+                    // A previous host may have died while owning an input packet.
+                    cable.exchange->state = apo::Exchange::State::idle;
+                    remote->data->version.fetch_add (2);
+                    remote->data->hostStarted = GetTickCount64();
+                    remote->data->maxLoad = 0;
+                }
+            }
+        }
+        // Power off releases the cable insert. Native APO sessions still need replies.
+        const bool available = insert && insert->event && ! count && ! effectsStopped.load();
+        if (remote)
+        {
+            auto& data = *remote->data;
+            data.native = count != 0;
+            if (! count && ! available)
+                data.processed = 0;
+            if ((data.version.load() & 1u) != static_cast<unsigned> (available))
+                ++data.version;
+            data.host = now;
+        }
+        if (insert)
+            insert->enable (available);
+        if (active == &cable && (! available || ! receivingPackets()))
+            active = nullptr;
         if (! active && (count || connected.load()))
             selectStream (clients[0]);
+        if (available)
+        {
+            clients[0] = &cable;
+            events[2] = remote ? remote->event.get() : insert->event.get();
+            count = 1;
+        }
 
         const auto event = WaitForMultipleObjects (2 + count, events, FALSE, static_cast<DWORD> (nextSearch - now));
         if (event == WAIT_OBJECT_0 || event == WAIT_FAILED)
@@ -273,6 +339,27 @@ void CaptureHost::run()
         if (connection->exchange->closed.load())
             continue;
 
+        if (connection == &cable)
+        {
+            auto format = insert->format();
+            if (remote)
+            {
+                const auto rate = remote->data->rate.load();
+                if (rate < 8000 || rate > 192000)
+                    continue;
+                format = { remote->data->frames.load(), 2, rate };
+                if (! apo::isSupported (format))
+                    continue;
+            }
+            if (format != cable.format)
+            {
+                cable.format = format;
+                cable.session = UINT64_MAX - (static_cast<uint64_t> (format.sampleRate) << 16) - format.maxFrames;
+                if (active == &cable)
+                    active = nullptr;
+            }
+        }
+
         if (active != connection)
         {
             // Never mix two Windows sessions in one stateful plugin chain.
@@ -289,13 +376,21 @@ void CaptureHost::run()
             selectStream (connection);
         }
         lastPacket.store (received, std::memory_order_relaxed);
+        const auto before = processed.load();
         answer (*connection);
+        if (remote)
+            remote->data->processed = processed.load() != before ? received : 0;
     }
 
+    if (remote)
+        remote->data->host = 0;
+    if (insert)
+        insert->enable (false);
     for (auto& connection : streams)
         if (connection)
             connection->exchange->muted.store (muted.load());
     connected = false;
+    fromCable = false;
     if (task != nullptr)
         AvRevertMmThreadCharacteristics (task);
 }
@@ -309,6 +404,8 @@ void CaptureHost::answer (Connection& connection) noexcept
 
     juce::AudioBuffer<float> packet (block.getArrayOfWritePointers(), 2, frames);
     const auto isMuted = muted.load();
+    const auto link = insert ? insert->remote.load() : nullptr;
+    const bool strict = link && link->data->strict;
     exchange.muted.store (isMuted, std::memory_order_relaxed);
     level.setTargetValue (isMuted ? 0.0f : 1.0f);
     trackQuiet (packet.getMagnitude (0, frames), frames / static_cast<double> (connection.format.sampleRate));
@@ -322,7 +419,9 @@ void CaptureHost::answer (Connection& connection) noexcept
         // Keep answering Windows and acknowledge chain edits even while passing dry audio.
         signalPath.idle();
         lastFrames = ready ? frames : 0;
-        connection.dryFrames = connection.waitingForChain ? fadeFrames : 0;
+        if (strict)
+            packet.clear();
+        connection.dryFrames = connection.waitingForChain && ! strict ? fadeFrames : 0;
         load = 0;
     }
     else if (ready)
@@ -330,7 +429,7 @@ void CaptureHost::answer (Connection& connection) noexcept
         const auto startTime = juce::Time::getMillisecondCounterHiRes();
         signalPath.process (packet);
         connection.waitingForChain = false;
-        if (connection.dryFrames > 0)
+        if (connection.dryFrames > 0 && ! strict)
         {
             // Until reply() the exchange still holds our dry input. Complement SignalPath's fade-in.
             const auto count = std::min (frames, connection.dryFrames);
@@ -342,6 +441,11 @@ void CaptureHost::answer (Connection& connection) noexcept
         lastFrames = frames;
         const auto percent = (juce::Time::getMillisecondCounterHiRes() - startTime) * connection.format.sampleRate / (10.0 * frames);
         load = 0.95f * load.load() + 0.05f * static_cast<float> (percent);
+        if (link)
+        {
+            link->data->load = load.load();
+            link->data->maxLoad = std::max (link->data->maxLoad.load(), static_cast<float> (percent));
+        }
         processed.fetch_add (1, std::memory_order_relaxed);
     }
     else
@@ -351,10 +455,10 @@ void CaptureHost::answer (Connection& connection) noexcept
         signalPath.idle();
     }
 
-    guitar.mix (packet, ready && stage == Loading::ready && ! stopped && ! isMuted, connection.format.channels == 1);
+    const auto mixPeak = guitar.mix (packet, ready && stage == Loading::ready && ! stopped && ! isMuted, connection.format.channels == 1);
     level.applyGain (packet, frames);
     const auto peak = connection.format.channels == 1 ? packet.getMagnitude (0, 0, frames) : packet.getMagnitude (0, frames);
-    raisePeak (outputPeak, peak);
+    raisePeak (outputPeak, mixPeak > 1.0f ? mixPeak : peak);
     apo::reply (exchange, block, frames);
     // Count only new losses: resetting the host must leave the Windows stream untouched.
     const auto total = exchange.lost.load (std::memory_order_relaxed);

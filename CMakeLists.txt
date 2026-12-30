@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.5.0 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.6.0 LANGUAGES C CXX)
 set(VSTC_RELEASE "${PROJECT_VERSION}")
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -42,6 +42,11 @@ vstc_add_capture_apo(VstcCaptureApo src/apo/CaptureRoute.cpp)
 target_link_options(VstcCaptureApo PRIVATE /Brepro)
 set(capture_apo "${CMAKE_CURRENT_BINARY_DIR}/apo/VstcCaptureApo.dll")
 set_target_properties(VstcCaptureApo PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/apo" PREFIX "")
+vstc_add_capture_apo(VstcStreamApo src/apo/StreamRoute.h)
+target_compile_definitions(VstcStreamApo PRIVATE VSTC_STREAM_SFX)
+target_link_options(VstcStreamApo PRIVATE /Brepro)
+set(stream_apo "${CMAKE_CURRENT_BINARY_DIR}/apo/VstcStreamApo.dll")
+set_target_properties(VstcStreamApo PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/apo" PREFIX "")
 
 # Compile JUCE once for both the application and the tests.
 add_library(vstc_core STATIC)
@@ -57,6 +62,13 @@ target_sources(vstc_core PRIVATE
     src/app/AsioRoute.cpp
     src/app/AudioController.cpp
     src/app/BackgroundAudio.cpp
+    src/audio/CableEngine.cpp
+    src/audio/CableService.cpp
+    src/audio/CableProfile.cpp
+    src/audio/AppOutputs.cpp
+    src/audio/ApplicationAudio.cpp
+    src/audio/LiveProfile.cpp
+    src/audio/StreamAudio.cpp
     src/app/CaptureSetup.cpp
     src/app/DirectRoutes.cpp
     src/app/Log.cpp
@@ -81,6 +93,8 @@ target_sources(vstc_core PRIVATE
     src/plugins/ScanProcess.cpp
     src/plugins/Vst3Factory.cpp
     src/state/AtomicFile.cpp
+    src/state/CableStore.cpp
+    src/state/ConfigArchive.cpp
     src/state/DirectDrafts.cpp
     src/state/EqualizerImport.cpp
     src/state/LightHostImport.cpp
@@ -94,8 +108,11 @@ target_sources(vstc_core PRIVATE
     src/ui/NoticeBox.cpp
     src/ui/DevicePanels.cpp
     src/ui/DirectPage.cpp
+    src/ui/ApplicationSheet.cpp
     src/ui/DropDown.cpp
     src/ui/EditorWindow.cpp
+    src/ui/CablePage.cpp
+    src/ui/CableTools.cpp
     src/ui/FoldersSheet.cpp
     src/ui/HeaderBar.cpp
     src/ui/ImportSheet.cpp
@@ -142,12 +159,17 @@ target_link_libraries(vstc_core
     PUBLIC
         juce::juce_recommended_config_flags
         avrt
+        tdh
         bcrypt
         cfgmgr32
         ktmw32
         ntdll
         version
         winhttp
+        wintrust
+        winmm
+        mmdevapi
+        runtimeobject
         ole32
         propsys)
 
@@ -165,9 +187,10 @@ get_target_property(app_info VSTConnector JUCE_INFO_FILE)
 add_custom_command(OUTPUT "${app_generated}/VSTConnector_resources.rc" APPEND DEPENDS "${app_info}")
 
 # The program carries the effect with it and stays a single file.
-file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" CONTENT "CAPTURE_APO RCDATA \"${capture_apo}\"\n" @ONLY)
-set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" PROPERTIES OBJECT_DEPENDS "${capture_apo}")
-add_dependencies(VSTConnector VstcCaptureApo)
+set(service_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake/cable-service.ps1")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" CONTENT "CAPTURE_APO RCDATA \"${capture_apo}\"\nSTREAM_APO RCDATA \"${stream_apo}\"\nCABLE_SETUP RCDATA \"${service_script}\"\n" @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc" PROPERTIES OBJECT_DEPENDS "${capture_apo};${stream_apo};${service_script}")
+add_dependencies(VSTConnector VstcCaptureApo VstcStreamApo)
 
 target_sources(VSTConnector PRIVATE src/Main.cpp src/resources/Icons.rc "${CMAKE_CURRENT_BINARY_DIR}/apo/CaptureApo.rc")
 target_include_directories(VSTConnector PRIVATE src/resources)
@@ -186,7 +209,8 @@ endif()
 # Package only the app component, excluding JUCE development files.
 install(TARGETS VSTConnector RUNTIME DESTINATION . COMPONENT app)
 install(FILES docs/ASIO.md LICENSE DESTINATION . COMPONENT app)
-install(FILES docs/ARCHITECTURE.md docs/THIRD_PARTY.md DESTINATION docs COMPONENT app)
+install(FILES docs/ARCHITECTURE.md docs/THIRD_PARTY.md docs/CABLES-0.6.0.md docs/CHANGES-0.6.0.md DESTINATION docs COMPONENT app)
+install(FILES tests/sar/README.md DESTINATION tests/sar COMPONENT app)
 install(FILES docs/assets/icon.png docs/assets/download-en.png docs/assets/download-ru.png DESTINATION docs COMPONENT app)
 
 # The portable ZIP keeps both READMEs and the ASIO guide beside the executable.
@@ -203,6 +227,8 @@ function(vstc_package_doc source folder)
         string(REPLACE "](../" "](" text "${text}")
         string(REPLACE "](screenshots/" "](docs/screenshots/" text "${text}")
         string(REPLACE "](TESTING.md)" "](docs/TESTING.md)" text "${text}")
+        string(REPLACE "](CABLES-0.6.0.md)" "](docs/CABLES-0.6.0.md)" text "${text}")
+        string(REPLACE "](CHANGES-0.6.0.md)" "](docs/CHANGES-0.6.0.md)" text "${text}")
         string(REPLACE "](THIRD_PARTY.md)" "](docs/THIRD_PARTY.md)" text "${text}")
     elseif(source STREQUAL "docs/TESTING.md")
         string(REPLACE "](ASIO.md)" "](../ASIO.md)" text "${text}")
@@ -215,9 +241,9 @@ vstc_package_doc(README.md .)
 vstc_package_doc(docs/README.ru.md .)
 vstc_package_doc(docs/TESTING.md docs)
 
-set(screenshots "docs/screenshots/0.5.0")
+set(screenshots "docs/screenshots/${PROJECT_VERSION}")
 foreach(lang IN ITEMS en ru)
-    foreach(page IN ITEMS main direct asio asio-mix voice voice-cable settings import folders)
+    foreach(page IN ITEMS main direct asio asio-mix voice voice-cable settings import folders application-profile application-group virtual-aligned)
         install(FILES "${screenshots}/${page}-${lang}.png" DESTINATION "${screenshots}" COMPONENT app)
     endforeach()
 endforeach()

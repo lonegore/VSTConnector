@@ -11,20 +11,31 @@ constexpr int openSoundSettingsId = 1000;
 
 } // namespace
 
+void openRecordingDevices()
+{
+    const auto system = juce::File::getSpecialLocation (juce::File::windowsSystemDirectory);
+    system.getChildFile ("control.exe").startAsProcess ("mmsys.cpl,,1");
+}
+
 void DeviceBox::show (const EndpointCatalog& catalog, EndpointDirection direction, const DeviceChoice& chosen, const juce::String& exceptId)
 {
     std::vector<Endpoint> devices;
     std::copy_if (catalog.endpoints().begin(), catalog.endpoints().end(), std::back_inserter (devices), [&] (const Endpoint& endpoint)
-                  { return endpoint.direction == direction && endpoint.id != exceptId; });
+                  { return endpoint.direction == direction && endpoint.id != exceptId && ! endpoint.sarId.startsWithIgnoreCase ("VstcApp"); });
     const auto selected = std::find_if (devices.begin(), devices.end(), [&chosen] (const Endpoint& device) { return device.id == chosen.id; });
     const auto isMissing = chosen.isSet() && selected == devices.end();
     juce::StringArray labels;
 
+    const auto display = [] (const juce::String& name)
+    {
+        const juce::String suffix (" (Synchronous Audio Router)");
+        return name.endsWithIgnoreCase (suffix) ? name.dropLastCharacters (suffix.length()) + " (SAR)" : name;
+    };
     for (const auto& device : devices)
-        labels.add (device.name);
+        labels.add (display (device.name));
 
     if (isMissing)
-        labels.add (tr (Text::deviceMissing, { chosen.label }));
+        labels.add (tr (Text::deviceMissing, { display (chosen.label) }));
 
     setTextWhenNothingSelected (tr (Text::chooseDevice));
     setTextWhenNoChoicesAvailable (tr (Text::chooseDevice));
@@ -68,7 +79,7 @@ AudioPanel::AudioPanel (AppController& appController) : controller (appControlle
     {
         // Windows owns the rate of a shared device, so the list leads to its settings.
         if (rateBox.getSelectedId() == openSoundSettingsId)
-            juce::URL ("ms-settings:sound").launchInDefaultBrowser();
+            openRecordingDevices();
 
         rateBox.setSelectedId (1, juce::dontSendNotification);
     };
@@ -167,7 +178,7 @@ void AudioPanel::resized()
 MonitorPanel::MonitorPanel (AppController& appController, std::function<const Endpoint*()> source)
     : controller (appController), directInput (std::move (source))
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &deviceBox, &levelSlider, &levelLabel, &listenButton })
+    for (auto* child : std::initializer_list<juce::Component*> { &deviceBox, &levelSlider, &levelLabel, &listenButton, &applyLevel })
         addAndMakeVisible (child);
 
     deviceBox.onChoose = [this] (const Endpoint& device) { controller.chooseMonitor (device); };
@@ -176,7 +187,15 @@ MonitorPanel::MonitorPanel (AppController& appController, std::function<const En
     levelSlider.setMouseClickGrabsKeyboardFocus (false);
     levelSlider.onValueChange = [this]
     {
+        applyLevel.setEnabled (levelSlider.getValue() != controller.appSettings().monitorLevelDb);
+        levelLabel.setText (juce::String (juce::roundToInt (levelSlider.getValue())).replace ("-", juce::String::charToString (0x2212)) + " dB",
+                            juce::dontSendNotification);
+    };
+    applyLevel.setEnabled (false);
+    applyLevel.onClick = [this]
+    {
         controller.setMonitorLevel (static_cast<float> (levelSlider.getValue()));
+        applyLevel.setEnabled (false);
         refresh();
     };
     listenButton.onClick = [this]
@@ -201,9 +220,11 @@ void MonitorPanel::refresh()
     deviceBox.show (controller.endpoints(), EndpointDirection::render, settings.monitor, exclude);
     levelSlider.setTitle (tr (Text::monitorLevel));
     levelSlider.setTooltip (tr (Text::monitorLevel));
-    levelSlider.setValue (settings.monitorLevelDb, juce::dontSendNotification);
-    levelLabel.setText (juce::String (juce::roundToInt (settings.monitorLevelDb)).replace ("-", juce::String::charToString (0x2212)) + " dB",
-                        juce::dontSendNotification);
+    applyLevel.setButtonText (tr (Text::cableApply));
+    if (! applyLevel.isEnabled() || levelDevice != settings.monitor.id)
+        levelSlider.setValue (settings.monitorLevelDb, juce::dontSendNotification);
+    levelDevice = settings.monitor.id;
+    levelSlider.onValueChange();
     listenButton.setButtonText (tr (isListening ? Text::stopListening : Text::listen));
     listenButton.setToggleState (isListening, juce::dontSendNotification);
     const auto* input = direct ? directInput() : nullptr;
@@ -221,6 +242,8 @@ void MonitorPanel::resized()
     deviceBox.setBounds (area.removeFromTop (theme::controlHeight));
     area.removeFromTop (10);
     auto level = area.removeFromTop (24);
+    applyLevel.setBounds (level.removeFromRight (97).expanded (0, 2));
+    level.removeFromRight (6);
     levelLabel.setBounds (level.removeFromRight (52));
     levelSlider.setBounds (level);
     area.removeFromTop (10);

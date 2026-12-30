@@ -2,12 +2,105 @@
 
 #include "app/Strings.h"
 #include "ui/ChainPanel.h"
+#include "ui/ApplicationSheet.h"
 #include "state/EqualizerImport.h"
 
-class DirectPage::Group final : public juce::Component, public ChainController
+namespace
+{
+void layoutSource (juce::Rectangle<int> line, DropDown& source, ProfileBox& profiles)
+{
+    profiles.setBounds (line.removeFromRight (juce::jmin (300, line.getWidth() / 3)));
+    source.setBounds (line.withTrimmedRight (76));
+}
+
+void drawProfileLabel (juce::Graphics& g, const ProfileBox& profiles)
+{
+    g.setColour (theme::secondaryText);
+    g.drawText (profiles.getTitle(), profiles.getX() - 76, 0, 66, RowMotion::height, juce::Justification::centredRight);
+}
+}
+
+class DirectPage::Row : public juce::Component
 {
 public:
-    Group (DirectPage& page, DirectRoute& shownRoute) : owner (page), controller (page.controller), route (shownRoute)
+    explicit Row (DirectPage& page) : owner (page) {}
+    virtual int preferredHeight() const = 0;
+    virtual void selectRow() = 0;
+
+    juce::MouseCursor getMouseCursor() override
+    {
+        return onHandle (getMouseXYRelative()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
+    }
+
+    void mouseDown (const juce::MouseEvent& event) override
+    {
+        selectRow();
+        canDrag = event.originalComponent == this && event.mods.isLeftButtonDown() && onHandle (event.getPosition());
+        grabbedAt = event.y;
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
+    {
+        // Child listeners also receive wheel events already handled by the plugin list.
+        if (event.eventComponent == this && ! owner.deviceScroll.move (event, wheel))
+            juce::Component::mouseWheelMove (event, wheel);
+    }
+
+    void mouseDrag (const juce::MouseEvent& event) override
+    {
+        if (! canDrag || (owner.dragged != this && event.getDistanceFromDragStart() <= RowMotion::dragThreshold))
+            return;
+        owner.dragGroup (*this, event.getEventRelativeTo (&owner.viewport).y);
+    }
+
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        canDrag = false;
+        if (owner.dragged == this)
+            owner.endGroupDrag (true);
+    }
+
+    void stopDragging() { canDrag = false; }
+
+    int dragTop (int pointer) const
+    {
+        return RowMotion::visibleTop (pointer - grabbedAt, getHeight(), owner.content.getHeight(), owner.viewport.getHeight());
+    }
+
+    void positionAt (int top)
+    {
+        position = top;
+        setTopLeftPosition (0, top);
+    }
+
+    bool slideTo (int top, double share)
+    {
+        const auto moving = RowMotion::approach (position, top, share);
+        setTopLeftPosition (0, juce::roundToInt (position));
+        return moving;
+    }
+
+    void focusOfChildComponentChanged (FocusChangeType) override
+    {
+        if (hasKeyboardFocus (true)) selectRow();
+    }
+
+protected:
+    DirectPage& owner;
+private:
+    bool onHandle (juce::Point<int> point) const
+    {
+        return point.x < 24 && point.y < RowMotion::height && owner.rows.size() > 1 && ! owner.routes.isChangingSetup();
+    }
+    bool canDrag = false;
+    int grabbedAt = 0;
+    double position = 0.0;
+};
+
+class DirectPage::Group final : public Row, public ChainController
+{
+public:
+    Group (DirectPage& page, DirectRoute& shownRoute) : Row (page), controller (page.controller), route (shownRoute)
     {
         for (auto* child : std::initializer_list<juce::Component*> { &fold, &power, &devices, &meter, &profiles, &check, &link, &remove, &details, &enable, &panel })
         {
@@ -91,64 +184,7 @@ public:
         owner.layoutGroups();
     }
 
-    juce::MouseCursor getMouseCursor() override
-    {
-        return onHandle (getMouseXYRelative()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor;
-    }
-
-    void mouseDown (const juce::MouseEvent& event) override
-    {
-        owner.select (this);
-        canDrag = event.originalComponent == this && event.mods.isLeftButtonDown() && onHandle (event.getPosition());
-        grabbedAt = event.y;
-    }
-
-    void mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override
-    {
-        // Child listeners also receive wheel events already handled by the plugin list.
-        if (event.eventComponent == this && ! owner.deviceScroll.move (event, wheel))
-            juce::Component::mouseWheelMove (event, wheel);
-    }
-
-    void mouseDrag (const juce::MouseEvent& event) override
-    {
-        if (! canDrag || (owner.dragged != this && event.getDistanceFromDragStart() <= RowMotion::dragThreshold))
-            return;
-        owner.dragGroup (*this, event.getEventRelativeTo (&owner.viewport).y);
-    }
-
-    void mouseUp (const juce::MouseEvent&) override
-    {
-        canDrag = false;
-        if (owner.dragged == this)
-            owner.endGroupDrag (true);
-    }
-
-    void stopDragging() { canDrag = false; }
-
-    int dragTop (int pointer) const
-    {
-        return RowMotion::visibleTop (pointer - grabbedAt, getHeight(), owner.content.getHeight(), owner.viewport.getHeight());
-    }
-
-    void positionAt (int top)
-    {
-        position = top;
-        setTopLeftPosition (0, top);
-    }
-
-    bool slideTo (int top, double share)
-    {
-        const auto moving = RowMotion::approach (position, top, share);
-        setTopLeftPosition (0, juce::roundToInt (position));
-        return moving;
-    }
-
-    void focusOfChildComponentChanged (FocusChangeType) override
-    {
-        if (hasKeyboardFocus (true))
-            owner.select (this);
-    }
+    void selectRow() override { owner.select (this); }
 
     const EffectRack& chain() const noexcept override { return route.chain(); }
     bool effectsStopped() const noexcept override { return route.effectsStopped(); }
@@ -210,7 +246,7 @@ public:
 
     void refresh (bool recheck)
     {
-        const auto& choice = route.device();
+        const auto& choice = route.liveDevice();
         const auto label = tr (isInput() ? Text::input : Text::output);
         const auto isBusy = owner.routes.isChangingSetup();
         const auto isEnabled = route.isEnabled();
@@ -221,7 +257,9 @@ public:
         power.setTitle (tr (power.getToggleState() ? Text::deviceEffectsOff : Text::deviceEffectsOn));
         power.setTooltip (power.getTitle());
         devices.setTitle (label);
-        devices.show (controller.endpoints(), route.direction, choice);
+        devices.show (controller.endpoints(), route.direction, route.canMoveApo() ? route.device() : choice);
+        if (route.followsCable())
+            devices.setTooltip (tr (Text::followingHint));
         devices.setEnabled ((! isEnabled && ! isBusy) || route.canMoveApo());
         profiles.refresh (controller, route.sourceProfile(), true);
         check.setTitle (tr (Text::directRefresh));
@@ -283,18 +321,31 @@ public:
                     others.add (peer->device().label.isNotEmpty() ? peer->device().label : tr (Text::directSelect));
         if (! others.isEmpty())
             text << "\n" << tr (Text::linkedDevices, { others.joinIntoString (", ") });
+        if (const auto usage = route.hostUsage(); route.isEnabled() && usage.pid)
+        {
+            const auto ru = currentLanguage() == Language::russian;
+            if (route.workerCpu() >= 0)
+                text << juce::String::fromUTF8 (ru ? "\nCPU аудиопотока (% ядра): " : "\nAudio thread CPU (% of one core): ")
+                     << juce::String (route.workerCpu(), 1);
+            if (usage.residentMiB >= 0)
+                text << juce::String::fromUTF8 (ru ? "\nRAM общего процесса: " : "\nShared host RAM: ")
+                     << juce::String (usage.residentMiB, 1) << " MiB";
+        }
         details.setTooltip (text);
+        if (route.isEnabled())
+            power.setTooltip (power.getTitle() + "\n" + text);
+        repaint (0, 0, getWidth(), headerHeight);
         link.setToggleState (! others.isEmpty(), juce::dontSendNotification);
         link.setTooltip (others.isEmpty() ? tr (Text::linkDevice) : text);
     }
 
-    int preferredHeight() const { return route.isExpanded() ? expandedHeight() : headerHeight; }
+    int preferredHeight() const override { return route.isExpanded() ? expandedHeight() : headerHeight; }
 
     int expandedHeight() const
     {
         const auto fixed = headerHeight + detailsHeight + ChainPanel::embeddedHeader + 8;
         // Keep the neighbouring device header in view even with a long chain.
-        const auto reserve = owner.groups.size() > 1 ? headerHeight : 0;
+        const auto reserve = owner.rows.size() > 1 ? headerHeight : 0;
         const auto available = juce::jmax (2, (owner.viewport.getHeight() - reserve - fixed) / ChainPanel::rowHeight);
         return fixed + ChainPanel::rowHeight * juce::jlimit (1, available, chain().size());
     }
@@ -309,13 +360,13 @@ public:
         power.setBounds (line.removeFromLeft (30));
         line.removeFromLeft (LevelMeter::deviceLabelWidth);
         remove.setBounds (line.removeFromRight (30));
-        line.removeFromRight (8);
+        const auto gap = getWidth() < 610 ? 2 : 8;
+        line.removeFromRight (gap);
         check.setBounds (line.removeFromRight (30));
-        line.removeFromRight (8);
+        line.removeFromRight (gap);
         link.setBounds (line.removeFromRight (30));
-        line.removeFromRight (8);
-        profiles.setBounds (line.removeFromRight (juce::jmin (300, line.getWidth() / 3)));
-        devices.setBounds (line.withTrimmedRight (76));
+        line.removeFromRight (gap);
+        layoutSource (line, devices, profiles);
         meter.setBounds (power.getRight(), headerHeight / 2, devices.getRight() - power.getRight(),
                          devices.getBottom() + LevelMeter::deviceBarSpace - headerHeight / 2);
 
@@ -338,16 +389,10 @@ public:
             g.drawText (devices.getTitle(), label.withHeight (headerHeight / 2).withTrimmedTop (devices.getY()), juce::Justification::centred);
         else
             g.drawText (devices.getTitle(), label.withTrimmedLeft (6), juce::Justification::centredLeft);
-        g.setColour (theme::secondaryText);
-        g.drawText (profiles.getTitle(), header.withLeft (devices.getRight()).withRight (profiles.getX() - 10), juce::Justification::centredRight);
+        drawProfileLabel (g, profiles);
     }
 
 private:
-    bool onHandle (juce::Point<int> point) const
-    {
-        return point.x < fold.getX() && point.y < headerHeight && owner.groups.size() > 1 && ! owner.routes.isChangingSetup();
-    }
-
     void addPeer()
     {
         auto& peer = owner.addGroup (owner.routes.linkDevice (route));
@@ -413,7 +458,7 @@ private:
     juce::String describeFormat() const
     {
         EndpointFormat endpoint;
-        const auto result = controller.endpoints().format (route.device().id, endpoint);
+        const auto result = controller.endpoints().format (route.liveDevice().id, endpoint);
         if (result.failed() || endpoint.sampleRateHz <= 0)
             return result.getErrorMessage();
         return tr (Text::directFormat, { formatRate (endpoint.sampleRateHz), juce::String (endpoint.channels) })
@@ -436,8 +481,10 @@ private:
             return tr (Text::captureChanging);
         if (route.isDuplicate())
             return problem (Text::captureDuplicate);
-        if (controller.endpoints().find (route.device().id, route.direction) == nullptr)
-            return tr (Text::directUnavailable);
+        if (route.needsRebind())
+            return problem (Text::rebindCable);
+        if (controller.endpoints().find (route.liveDevice().id, route.direction) == nullptr)
+            return problem (Text::directUnavailable);
 
         if (route.setup().obstacle == CaptureSetup::Obstacle::unknownDevice)
             return tr (Text::captureUnavailable);
@@ -453,19 +500,19 @@ private:
         if (route.link() == Link::off)
             return problem (Text::capturePaused);
         const auto& cable = isInput() ? controller.appSettings().input : controller.appSettings().output;
-        if (controller.cableActive() && cable.id.equalsIgnoreCase (route.device().id))
+        if (controller.cableActive() && cable.id.equalsIgnoreCase (route.liveDevice().id))
             return problem (Text::captureTwice);
+        if (route.followsCable())
+            return tr (Text::followingCable) + " · " + tr (route.status() == AppController::Status::running ? Text::routeLive : Text::routeIdle);
+        if (route.status() == AppController::Status::ready)
+            return (format.isEmpty() ? juce::String() : format + "   ·   ") + tr (Text::routeIdle);
         return {};
     }
 
     static constexpr int headerHeight = RowMotion::height;
     static constexpr int detailsHeight = theme::controlHeight + 8;
-    DirectPage& owner;
     const AppController& controller;
     DirectRoute& route;
-    bool canDrag = false;
-    int grabbedAt = 0;
-    double position = 0.0;
     juce::String warning, format;
     Language language = currentLanguage();
     LevelMeter meter { LevelMeter::Layout::deviceHeader };
@@ -479,8 +526,390 @@ private:
     ChainPanel panel { *this };
 };
 
+// The worker owns the live processors. Only load an editor here when the user asks for it.
+class DirectPage::ApplicationRow final : public Row, public ChainController
+{
+    using Rule = ApplicationAudio::Rule;
+    using State = ApplicationAudio::State;
+    static constexpr int header = RowMotion::height, infoHeight = 41;
+    static constexpr auto quiet = juce::dontSendNotification;
+public:
+    ApplicationRow (DirectPage& page, const Rule& saved) : Row (page), rule (saved), app (page.controller)
+    {
+        for (auto* child : std::initializer_list<juce::Component*> { &fold, &power, &source, &meter, &profiles,
+              &create, &settings, &remove, &details, &panel })
+        {
+            addAndMakeVisible (child);
+            child->addMouseListener (this, true);
+        }
+        source.extraActions = [this] { return owner.applicationChoices (this); };
+        fold.onClick = [this]
+        {
+            if (! expanded) load();
+            owner.unrolling.toggle (owner.viewport, getY(), header, bodyHeight(), ! expanded, [this]
+            {
+                expanded = ! expanded;
+                owner.selectApplication (this);
+                refresh();
+                owner.layoutGroups();
+                if (expanded) owner.viewport.setViewPosition (0, getY());
+            });
+        };
+        power.onClick = [this]
+        {
+            if (! flush()) return;
+            auto next = rule;
+            next.enabled = ! rule.enabled;
+            commit (next);
+        };
+        profiles.onChoose = [this] (const auto& id) { owner.selectApplication (this); owner.chooseProfile (id); };
+        create.onClick = [this]
+        {
+            owner.selectApplication (this);
+            if (owner.onNewProfile) owner.onNewProfile ({});
+        };
+        settings.onClick = [this] { owner.selectApplication (this); owner.editApplication (rule.path); };
+        remove.onClick = [this]
+        {
+            if (owner.onQuestion)
+                owner.onQuestion (Text::remove, tr (Text::appRemove, { name() }), Text::remove,
+                    [self = SafePointer<ApplicationRow> (this)]
+                    {
+                        if (! self || ! self->flush()) return;
+                        if (self->owner.applications.save (self->rule, true)) self->owner.applicationsChanged ({});
+                        else self->report (tr (Text::appSaveError));
+                    });
+        };
+        rack.onRiskyStage = owner.routes.onRiskyStage;
+        rack.onEditorClosed = [this] { flush (false); };
+    }
+
+    ~ApplicationRow() override
+    {
+        rack.onEditorClosed = {};
+        for (auto* child : getChildren()) child->removeMouseListener (this);
+    }
+
+    Rule rule;
+    juce::String name() const
+    {
+        const juce::File exe (rule.path);
+        if (rule.others.isEmpty()) return exe.getFileName();
+        return exe.getFileNameWithoutExtension() + " +" + juce::String (rule.others.size());
+    }
+    bool pending() const { return dirty; }
+    void toggle (const juce::String& path)
+    {
+        if (! flush()) return;
+        auto next = rule;
+        if (next.path.equalsIgnoreCase (path))
+        {
+            if (next.others.isEmpty()) return;
+            next.path = next.others[0];
+            next.others.remove (0);
+        }
+        else if (next.others.contains (path, true)) next.others.removeString (path, true);
+        else next.others.add (path);
+        if (commit (next))
+        {
+            owner.selectApplication (this);
+            owner.saveRowOrder();
+        }
+    }
+    int preferredHeight() const override { return header + (expanded ? bodyHeight() : 0); }
+    void selectRow() override { owner.selectApplication (this); }
+    void update (const Rule& saved)
+    {
+        const auto different = rule.profile != saved.profile;
+        rule = saved;
+        meter.reset();
+        if (different) resetDraft();
+        else refresh();
+    }
+    void chooseProfile (const juce::String& id)
+    {
+        if (! flush())
+        {
+            refresh();
+            return report (tr (Text::appDraft));
+        }
+        if (rule.profile == id) return;
+        auto next = rule;
+        next.profile = id;
+        next.bypassed = false;
+        commit (next);
+    }
+    bool flush (bool capture = true, const juce::String& copy = {})
+    {
+        if (! loaded && copy.isEmpty()) return true;
+        if (! load()) return false;
+        bool local = false;
+        const auto failed = [this]
+        {
+            dirty = true;
+            report (tr (Text::appDraft));
+            updateDetails();
+            return false;
+        };
+        if (! rack.captureApplicationEditors ([&] (const auto&) { local = true; })) return failed();
+        auto records = rack.records();
+        const auto before = signature (records);
+        if (! owner.applications.collect (rule, records, capture)) return failed();
+        const auto saved = signature (records);
+        if (before != saved)
+            for (const auto& effect : records) rack.rememberApplicationState (effect);
+        if (copy.isEmpty() && ! dirty && ! local && before == saved) return true;
+        if (copy.isNotEmpty())
+        {
+            auto next = rule;
+            next.profile = app.createProfile (copy, std::move (records), AppController::ProfileUse::library);
+            if (next.profile.isEmpty() || ! commit (next)) return failed();
+            return true;
+        }
+        Profile previous;
+        juce::String warning;
+        if (ProfileStore (app.paths().profiles()).load (rule.profile, previous, warning).failed()
+            || warning.isNotEmpty() || previous.id != rule.profile || signature (previous.effects) != original)
+        {
+            dirty = true;
+            report (tr (Text::appProfileConflict));
+            updateDetails();
+            return false;
+        }
+        if (! app.saveApplicationProfile (rule.profile, records)) return failed();
+        original = saved;
+        owner.applications.profileChanged (rule, previous.effects, records, reload, local);
+        for (auto* other : owner.appRows)
+            if (other != this && other->rule.profile == rule.profile && other->loaded && ! other->dirty)
+            {
+                if (reload) other->resetDraft();
+                else
+                {
+                    for (const auto& effect : records)
+                    {
+                        other->rack.rememberApplicationState (effect);
+                        other->rack.setBypassed (effect.id, effect.bypassed);
+                    }
+                    other->original = saved;
+                    other->refresh();
+                }
+            }
+        dirty = reload = false;
+        refresh();
+        return true;
+    }
+    const EffectRack& chain() const noexcept override { return rack; }
+    void addEffect (const juce::PluginDescription& plugin, int index) override
+    {
+        if (rule.profile.isEmpty())
+        {
+            owner.selectApplication (this);
+            EffectRecord first;
+            first.plugin = plugin;
+            if (owner.onNewProfile) owner.onNewProfile ({ first });
+            return;
+        }
+        const bool append = ! loaded;
+        if (! load()) return;
+        owner.selectApplication (this);
+        expanded = true;
+        EffectRecord record;
+        record.plugin = plugin;
+        const auto id = record.id;
+        rack.insertRecord (std::move (record), append ? rack.size() : index);
+        changed();
+        panel.selectEffect (id);
+    }
+    void removeEffect (const juce::String& id) override { if (rack.remove (id)) changed(); }
+    void moveEffect (const juce::String& id, int index) override { if (rack.move (id, index)) changed(); }
+    void setBypassed (const juce::String& id, bool bypassed) override
+    {
+        if (! bypassed) rack.setUnloaded (id, false);
+        if (rack.setBypassed (id, bypassed))
+        {
+            owner.applications.bypass (rule, id, bypassed);
+            changed (false);
+        }
+    }
+    void setAllBypassed (bool bypassed) override
+    {
+        if (rule.bypassed == bypassed || ! rack.setAllBypassed (bypassed)) return;
+        auto next = rule;
+        next.bypassed = bypassed;
+        if (! commit (next)) rack.setAllBypassed (rule.bypassed);
+    }
+    void setUnloaded (const juce::String& id, bool unloaded) override { if (rack.setUnloaded (id, unloaded)) changed(); }
+    void reloadEffect (const juce::String& id) override
+    {
+        if (app.pluginsPaused()) return report (ApplicationSheet::describe ({ State::paused }));
+        const auto index = rack.indexOf (id);
+        if (index < 0 || ! app.catalog().resolve (rack[index].record.plugin)) return report (tr (Text::pluginNotScanned));
+        if (const auto result = app.loadFromCatalog (rack, id); result.failed()) return report (result.getErrorMessage());
+        changed();
+    }
+    void openEditor (const juce::String& id) override
+    {
+        const auto index = rack.indexOf (id);
+        if (index < 0 || ! canOpen (rack[index])) return;
+        if (! rack[index].editorWindow && owner.applications.read (rule).editorHost)
+        {
+            if (! owner.applications.openEditor (rule, id)) report (tr (Text::pluginStuck));
+            return;
+        }
+        if (app.pluginsPaused()) return report (ApplicationSheet::describe ({ State::paused }));
+        if (! rack[index].isLoaded())
+            if (const auto result = app.loadFromCatalog (rack, id); result.failed()) return report (result.getErrorMessage());
+        if (! rack.openApplicationEditor (id)) report (tr (Text::pluginStuck));
+    }
+    void refresh()
+    {
+        source.setTitle (tr (Text::appSource));
+        source.setText (name(), quiet);
+        source.setTooltip (rule.paths().joinIntoString ("\n"));
+        fold.setIcon (expanded ? theme::Icon::chevronDown : theme::Icon::chevronRight);
+        power.setToggleState (rule.enabled, quiet);
+        const auto title = [] (IconButton& button, const juce::String& text) { button.setTitle (text); button.setTooltip (text); };
+        title (power, tr (rule.enabled ? Text::appDisable : Text::appEnable, { name() }));
+        title (fold, tr (expanded ? Text::foldGroup : Text::unfoldGroup));
+        title (settings, tr (Text::appSettings, { name() }));
+        title (remove, tr (Text::remove) + ": " + name());
+        title (create, tr (Text::newProfile));
+        profiles.refresh (app, rule.profile, true);
+        if (rule.profile.isNotEmpty() && ! profiles.getSelectedId()) profiles.setTextWhenNothingSelected (tr (Text::appProfileMissing));
+        for (auto* child : std::initializer_list<juce::Component*> { &details, &panel })
+            child->setVisible (expanded);
+        panel.refresh();
+        updateDetails();
+        repaint();
+    }
+    void updateMeter (double seconds)
+    {
+        const auto reading = owner.applications.read (rule);
+        meter.setPeak (reading.state == State::playing ? reading.output : 0, seconds);
+    }
+    void updateDetails()
+    {
+        const auto reading = owner.applications.read (rule);
+        const auto* out = app.endpoints().find (rule.resolveOutput (app.endpoints().endpoints()), EndpointDirection::render);
+        const auto text = (rule.followsWindows() ? tr (Text::cableFollow) + ": " : juce::String())
+                        + (out ? out->name : tr (Text::directUnavailable)) + "   ·   " + ApplicationSheet::describe (reading, rule.path);
+        power.setTooltip (power.getTitle() + "\n" + text);
+        meter.setTooltip (text);
+        const auto edited = pending();
+        const auto notify = edited == profiles.isEnabled() && owner.selectedApp == this;
+        details.setText (edited ? tr (Text::appDraft) : text, quiet);
+        details.setTooltip (details.getText());
+        power.setEnabled (! edited);
+        remove.setEnabled (! edited);
+        profiles.setEnabled (! edited);
+        create.setEnabled (! edited);
+        if (notify && owner.onProfileChanged) owner.onProfileChanged();
+    }
+    void resized() override
+    {
+        auto row = getLocalBounds().removeFromTop (header).reduced (6, (header - theme::controlHeight) / 2).translated (0, -1);
+        row.removeFromLeft (18);
+        fold.setBounds (row.removeFromLeft (30));
+        row.removeFromLeft (8);
+        power.setBounds (row.removeFromLeft (30));
+        row.removeFromLeft (LevelMeter::deviceLabelWidth);
+        for (auto* button : { &remove, &settings, &create })
+        {
+            button->setBounds (row.removeFromRight (30));
+            row.removeFromRight (getWidth() < 610 ? 2 : 8);
+        }
+        layoutSource (row, source, profiles);
+        meter.setBounds (power.getRight(), header / 2, source.getRight() - power.getRight(),
+                         source.getBottom() + LevelMeter::deviceBarSpace - header / 2);
+        auto info = getLocalBounds().withTrimmedTop (header).removeFromTop (infoHeight).reduced (theme::gap, 5);
+        details.setBounds (info);
+        panel.setBounds (getLocalBounds().withTrimmedTop (header + infoHeight).withTrimmedBottom (8));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        RowMotion::paint (g, getLocalBounds(), owner.selectedApp == this);
+        g.setColour (theme::text);
+        g.setFont (theme::font());
+        g.drawText (tr (Text::appShort), power.getRight(), source.getY(), LevelMeter::deviceLabelWidth,
+                    header / 2 - source.getY(), juce::Justification::centred);
+        drawProfileLabel (g, profiles);
+    }
+private:
+    int bodyHeight() const
+    {
+        const auto fixed = infoHeight + ChainPanel::embeddedHeader + 8;
+        const auto capacity = juce::jmax (2, (owner.viewport.getHeight() - 2 * header - fixed) / ChainPanel::rowHeight);
+        return fixed + juce::jlimit (1, capacity, rack.size()) * ChainPanel::rowHeight;
+    }
+    void report (const juce::String& message) { app.report (AppController::Page::direct, message); }
+    static juce::int64 signature (const std::vector<EffectRecord>& effects)
+    {
+        return juce::JSON::toString (ProfileStore::encodeEffects (effects), true).hashCode64();
+    }
+    bool commit (const Rule& next)
+    {
+        if (! owner.applications.save (next, false, rule.path))
+        {
+            report (tr (Text::appSaveError));
+            refresh();
+            return false;
+        }
+        update (next);
+        if (owner.onProfileChanged) owner.onProfileChanged();
+        return true;
+    }
+    bool load()
+    {
+        if (loaded) return true;
+        Profile profile;
+        juce::String warning;
+        if (rule.profile.isNotEmpty() && (ProfileStore (app.paths().profiles()).load (rule.profile, profile, warning).failed()
+                                          || profile.id != rule.profile))
+        {
+            report (tr (Text::appProfileMissing));
+            return false;
+        }
+        if (warning.isNotEmpty()) report (warning);
+        original = signature (profile.effects);
+        loaded = rack.setRecords (std::move (profile.effects));
+        rack.setAllBypassed (rule.bypassed);
+        return loaded;
+    }
+    void resetDraft()
+    {
+        dirty = loaded = reload = false;
+        rack.setAllBypassed (false);
+        rack.setRecords ({});
+        while (rack.discardSpare()) {}
+        panel.clearSelection();
+        if (expanded) load();
+        refresh();
+        owner.layoutGroups();
+    }
+    void changed (bool structural = true)
+    {
+        dirty = true;
+        reload |= structural;
+        flush (structural);
+        owner.layoutGroups();
+    }
+    AppController& app;
+    struct Draft : ChainRunner { bool isProcessing() const noexcept override { return false; } } draft;
+    EffectRack rack { draft };
+    ChainPanel panel { *this };
+    IconButton fold { theme::Icon::chevronRight }, power { theme::Icon::power }, create { theme::Icon::plus },
+               settings { theme::Icon::sliders }, remove { theme::Icon::close };
+    LevelMeter meter { LevelMeter::Layout::deviceHeader };
+    DropDown source;
+    ProfileBox profiles;
+    TextLabel details { theme::secondaryText };
+    juce::int64 original = 0;
+    bool reload = false;
+    bool expanded = false, loaded = false, dirty = false;
+};
+
 DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes)
-    : controller (appController), routes (directRoutes), plugins (appController),
+    : controller (appController), routes (directRoutes), applications (appController.paths()), plugins (appController),
       monitor (appController, [this] () -> const Endpoint*
       {
           if (routes.isChangingSetup())
@@ -492,7 +921,7 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
                    { &plugins, "plugins", 306, 240, true } }, "devices,monitoring|plugins", 2),
       notice (appController, AppController::Page::direct)
 {
-    for (auto* child : std::initializer_list<juce::Component*> { &hint, &input, &output, &startStop, &mute, &sound, &workspace })
+    for (auto* child : std::initializer_list<juce::Component*> { &hint, &input, &output, &applicationButton, &startStop, &mute, &sound, &workspace })
         addAndMakeVisible (child);
     devicesPanel.addAndMakeVisible (viewport);
     devicesPanel.addChildComponent (unrolling);
@@ -518,10 +947,22 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
     output.onClick = [this] { addRoute (EndpointDirection::render); };
     startStop.onClick = [this] { routes.setEffectsStopped (! routes.areEffectsStopped()); };
     mute.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
-    sound.onClick = [] { juce::URL ("ms-settings:sound").launchInDefaultBrowser(); };
+    sound.onClick = openRecordingDevices;
+    applications.pluginsPaused = [this] { return controller.pluginsPaused(); };
+    applications.onProfileEdit = [this] (const auto& path)
+    {
+        for (auto* row : appRows)
+            if (row->rule.includes (path)) row->flush (false);
+    };
+    applicationButton.actions = [this] { return applicationChoices(); };
     plugins.onAdd = [this] (const auto& plugin)
     {
-        if (selected)
+        if (selectedApp)
+        {
+            selectedApp->addEffect (plugin, selectedApp->chain().size());
+            viewport.setViewPosition (0, selectedApp->getY());
+        }
+        else if (selected)
         {
             selected->addEffect (plugin, selected->chain().size());
             viewport.setViewPosition (0, selected->getY());
@@ -529,7 +970,11 @@ DirectPage::DirectPage (AppController& appController, DirectRoutes& directRoutes
     };
 }
 
-DirectPage::~DirectPage() = default;
+DirectPage::~DirectPage()
+{
+    onProfileChanged = {};
+    for (auto* row : appRows) row->flush();
+}
 
 bool DirectPage::cancelDrag()
 {
@@ -543,12 +988,16 @@ bool DirectPage::cancelDrag()
 
 void DirectPage::updateMeters (double seconds)
 {
+    for (auto* row : appRows)
+        if (row->getBounds().intersects (viewport.getViewArea())) row->updateMeter (seconds);
     for (auto* group : groups)
         group->updateMeter (seconds);
 }
 
 void DirectPage::updateMetrics()
 {
+    for (auto* row : appRows)
+        if (row->getBounds().intersects (viewport.getViewArea())) row->updateDetails();
     for (auto* group : groups)
         if (group->getBounds().intersects (viewport.getViewArea()))
             group->updateDetails();
@@ -559,9 +1008,200 @@ DirectRoute* DirectPage::selectedRoute() const
     return selected ? &selected->deviceRoute() : nullptr;
 }
 
+juce::String DirectPage::selectedApplication() const { return selectedApp ? selectedApp->rule.path : juce::String(); }
+
+juce::String DirectPage::selectedProfile() const
+{
+    return selectedApp ? selectedApp->rule.profile : selected ? selected->deviceRoute().sourceProfile() : juce::String();
+}
+
+void DirectPage::saveApplicationProfile (const juce::String& name)
+{
+    if (selectedApp) selectedApp->flush (true, name);
+}
+
+void DirectPage::selectApplication (ApplicationRow* row)
+{
+    if (selectedApp == row) return;
+    selectedApp = row;
+    selected = nullptr;
+    routes.updateMeterInput (nullptr);
+    monitor.refresh();
+    content.repaint();
+    if (onProfileChanged) onProfileChanged();
+}
+
+std::vector<DropDown::Action> DirectPage::applicationChoices (ApplicationRow* current)
+{
+    std::vector<DropDown::Action> result;
+    const SafePointer<ApplicationRow> target (current);
+    juce::StringArray saved;
+    for (const auto& rule : applications.rules()) saved.addArray (rule.paths());
+    const auto simulated = controller.simulatesCables();
+    auto choices = appOutputs::playbackChoices (
+        simulated ? appOutputs::Sessions() : appOutputs::list (false, true, true).value_or (appOutputs::Sessions()),
+        simulated ? std::vector<appOutputs::Process>() : appOutputs::running(), saved);
+    for (auto& session : choices)
+    {
+        const auto path = session.path;
+        const auto exe = juce::File (path);
+        auto label = exe.getFileName();
+        if (std::ranges::any_of (choices, [&] (const auto& other)
+            { return other.path != path && juce::File (other.path).getFileName().equalsIgnoreCase (exe.getFileName()); }))
+            label += "   ·   " + exe.getParentDirectory().getFileName();
+        auto& action = result.emplace_back (label, [this, path, target]
+        {
+            if (target) target->toggle (path);
+            else addApplication (path);
+        });
+        action.status = tr (session.pid || session.sessionPid || ! session.meters.empty() ? Text::appPlayable : Text::appClosed);
+        if (target)
+        {
+            action.checked = [target, path] { return target && target->rule.includes (path); };
+            if (saved.contains (path, true) && ! target->rule.includes (path))
+            {
+                action.invoke = {};
+                action.status = tr (Text::appOtherRow);
+            }
+        }
+        if (! session.meters.empty())
+            action.hasSignal = [audio = session] { return audio.hasSignal(); };
+    }
+    result.push_back ({ tr (Text::browseApplication), [this, target]
+    {
+        chooser = std::make_unique<juce::FileChooser> (tr (Text::applicationAudio), juce::File(), "*.exe");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+            [self = SafePointer<DirectPage> (this), target] (const juce::FileChooser& result)
+            {
+                if (! self || ! result.getResult().existsAsFile()) return;
+                const auto path = result.getResult().getFullPathName();
+                if (! target) self->addApplication (path);
+                else if (! target->rule.includes (path)) target->toggle (path);
+            });
+    } });
+    return result;
+}
+
+void DirectPage::addApplication (const juce::String& path)
+{
+    for (auto* row : appRows)
+        if (row->rule.includes (path))
+        {
+            selectApplication (row);
+            viewport.setViewPosition (0, row->getY());
+            return;
+        }
+    const auto rule = ApplicationAudio::Rule::forNewApplication (path);
+    if (rule.resolveOutput (controller.endpoints().endpoints()).isEmpty())
+        return controller.report (AppController::Page::direct, tr (Text::appNoOutput));
+    if (! applications.save (rule))
+        return controller.report (AppController::Page::direct, tr (Text::appSaveError));
+    applicationsChanged (path);
+}
+
+void DirectPage::editApplication (const juce::String& path)
+{
+    if (onApplications) onApplications (applications, path);
+}
+
+bool DirectPage::canEditApplication (const juce::String& path) const
+{
+    for (auto* row : appRows)
+        if (row->rule.includes (path)) return ! row->pending();
+    return true;
+}
+
+bool DirectPage::flushApplication (ApplicationAudio::Rule& draft)
+{
+    for (auto* row : appRows)
+        if (row->rule.includes (draft.path))
+        {
+            if (! row->flush()) return false;
+            if (draft.profile != row->rule.profile) draft.bypassed = false;
+            break;
+        }
+    return true;
+}
+
+void DirectPage::syncApplications()
+{
+    const auto& rules = applications.rules();
+    for (int i = appRows.size(); --i >= 0;)
+        if (std::ranges::find (rules, appRows[i]->rule.path, &ApplicationAudio::Rule::path) == rules.end())
+        {
+            cancelDrag();
+            if (selectedApp == appRows[i]) select (groups.getFirst());
+            rows.removeFirstMatchingValue (appRows[i]);
+            appRows.remove (i);
+        }
+    for (const auto& rule : rules)
+    {
+        ApplicationRow* found = nullptr;
+        for (auto* row : appRows)
+            if (row->rule.path == rule.path) found = row;
+        if (! found)
+        {
+            found = appRows.add (new ApplicationRow (*this, rule));
+            rows.add (found);
+            content.addAndMakeVisible (found);
+        }
+        if (found->rule != rule) found->update (rule);
+        else found->refresh();
+    }
+    if (! selected && ! selectedApp && groups.isEmpty()) selectApplication (appRows.getFirst());
+}
+
+void DirectPage::applicationsChanged (const juce::String& path)
+{
+    cancelDrag();
+    unrolling.finish();
+    syncApplications();
+    saveRowOrder();
+    layoutGroups();
+    for (auto* row : appRows)
+        if (row->rule.path == path)
+        {
+            selectApplication (row);
+            viewport.setViewPosition (0, row->getY());
+        }
+    if (onProfileChanged) onProfileChanged();
+}
+
+void DirectPage::restoreRowOrder()
+{
+    // Device order already lives in the APO drafts. Only fill the gaps with matching applications.
+    rows.clear();
+    int device = 0;
+    for (const auto& path : controller.appSettings().directRowOrder)
+    {
+        if (path.isEmpty())
+        {
+            if (device < groups.size()) rows.add (groups[device++]);
+            continue;
+        }
+        for (auto* app : appRows)
+            if (app->rule.path.equalsIgnoreCase (path)) rows.addIfNotAlreadyThere (app);
+    }
+    for (auto* app : appRows) rows.addIfNotAlreadyThere (app);
+    while (device < groups.size()) rows.add (groups[device++]);
+}
+
+void DirectPage::saveRowOrder()
+{
+    juce::StringArray order;
+    for (auto* row : rows)
+        if (auto* app = dynamic_cast<ApplicationRow*> (row)) order.add (app->rule.path);
+        else order.add ("");
+    // Trailing devices are appended automatically, including newly discovered endpoints.
+    while (! order.isEmpty() && order[order.size() - 1].isEmpty()) order.remove (order.size() - 1);
+    controller.setDirectRowOrder (std::move (order));
+}
+
 void DirectPage::chooseProfile (const juce::String& id)
 {
-    if (selected)
+    if (selectedApp)
+        selectedApp->chooseProfile (id);
+    else if (selected)
         selected->chooseProfile (id);
     if (onProfileChanged)
         onProfileChanged();
@@ -613,8 +1253,9 @@ void DirectPage::updateHint()
 
 void DirectPage::select (Group* group)
 {
-    if (selected != group)
+    if (selected != group || selectedApp)
     {
+        selectedApp = nullptr;
         selected = group;
         routes.updateMeterInput (selectedRoute());
         monitor.refresh();
@@ -627,6 +1268,7 @@ void DirectPage::select (Group* group)
 DirectPage::Group& DirectPage::addGroup (DirectRoute& route)
 {
     auto* group = groups.add (new Group (*this, route));
+    rows.add (group);
     content.addAndMakeVisible (group);
     return *group;
 }
@@ -649,26 +1291,35 @@ void DirectPage::removeRoute (const DirectRoute& route)
         {
             if (selected == groups[i])
                 select (nullptr);
+            rows.removeFirstMatchingValue (groups[i]);
             groups.remove (i); // before the route, whose chain it shows
         }
     routes.remove (route);
-    if (! selected)
-        select (groups.getLast());
+    saveRowOrder();
+    if (! selected && ! selectedApp)
+    {
+        if (groups.isEmpty()) selectApplication (appRows.getFirst());
+        else select (groups.getLast());
+    }
     layoutGroups();
 }
 
 void DirectPage::refresh (bool recheck)
 {
-    devicesPanel.setTitle (tr (Text::audioDevices));
+    devicesPanel.setTitle (tr (Text::audioSources));
     input.setButtonText (tr (Text::addInput));
+    applicationButton.setButtonText (tr (Text::addApplication));
+    applicationButton.setTooltip (tr (Text::applicationAudioHint));
     output.setButtonText (tr (Text::addOutput));
     sound.setButtonText (tr (Text::openSoundSettings));
+    sound.setTooltip (tr (Text::cableSoundHint));
     startStop.setButtonText (tr (routes.hasDevices() && ! routes.areEffectsStopped() ? Text::stop : Text::start));
     startStop.setEnabled (routes.canToggleEffects());
     mute.setButtonText (tr (controller.appSettings().muted ? Text::unmute : Text::mute));
     mute.setToggleState (controller.appSettings().muted, juce::dontSendNotification);
     plugins.refresh();
-    if (! initialised)
+    const auto restore = ! initialised;
+    if (restore)
     {
         initialised = true;
         recheck = true;
@@ -681,6 +1332,8 @@ void DirectPage::refresh (bool recheck)
         if (routes.fileState() == DirectRoutes::FileState::fresh)
             addRoute (EndpointDirection::capture, controller.appSettings().input);
     }
+    syncApplications();
+    if (restore) restoreRowOrder();
     updateHint();
     monitor.refresh();
     notice.refresh();
@@ -693,15 +1346,20 @@ void DirectPage::resized()
 {
     auto area = getLocalBounds();
     auto toolbar = area.removeFromTop (theme::controlHeight).withTrimmedRight (Workspace::scrollBarSpace);
-    input.setBounds (toolbar.removeFromLeft (164));
-    toolbar.removeFromLeft (10);
-    output.setBounds (toolbar.removeFromLeft (164));
-    sound.setBounds (toolbar.removeFromRight (224));
-    toolbar.removeFromRight (10);
-    mute.setBounds (toolbar.removeFromRight (136));
-    toolbar.removeFromRight (10);
-    startStop.setBounds (toolbar.removeFromRight (120));
-    hint.setBounds (area.removeFromTop (42).withTrimmedRight (Workspace::scrollBarSpace));
+    const bool compact = toolbar.getWidth() < 1070;
+    const auto gap = compact ? 6 : 10;
+    input.setBounds (toolbar.removeFromLeft (compact ? 132 : 164));
+    toolbar.removeFromLeft (gap);
+    output.setBounds (toolbar.removeFromLeft (compact ? 140 : 164));
+    toolbar.removeFromLeft (gap);
+    applicationButton.setBounds (toolbar.removeFromLeft (compact ? 188 : 210));
+    sound.setBounds (toolbar.removeFromRight (compact ? 202 : 224));
+    toolbar.removeFromRight (gap);
+    mute.setBounds (toolbar.removeFromRight (compact ? 124 : 136));
+    toolbar.removeFromRight (gap);
+    startStop.setBounds (toolbar.removeFromRight (compact ? 96 : 120));
+    auto info = area.removeFromTop (42).withTrimmedRight (Workspace::scrollBarSpace);
+    hint.setBounds (info);
     const auto bounds = area.withTrimmedTop (-4);
     if (workspace.getBounds() != bounds)
         workspace.setBounds (bounds);
@@ -719,7 +1377,7 @@ void DirectPage::Devices::resized()
     owner.notice.placeAtBottom (area.withWidth (owner.content.getWidth()));
 }
 
-void DirectPage::dragGroup (Group& group, int pointer)
+void DirectPage::dragGroup (Row& group, int pointer)
 {
     if (! dragged)
     {
@@ -738,7 +1396,7 @@ void DirectPage::dragGroup (Group& group, int pointer)
     liftedRow->moveTo (viewport.getX(), viewport.getY() + visibleTop);
     dropIndex = 0;
     int y = 0;
-    for (auto* other : groups)
+    for (auto* other : rows)
         if (other != dragged)
         {
             const auto pitch = other->getHeight();
@@ -756,23 +1414,38 @@ void DirectPage::endGroupDrag (bool commit)
     group->stopDragging();
     liftedRow.reset();
     group->setAlpha (1.0f);
-    const auto index = groups.indexOf (group);
-    if (commit && routes.move (index, dropIndex))
-        groups.move (index, dropIndex);
+    const auto index = rows.indexOf (group);
+    if (commit && index != dropIndex)
+    {
+        rows.move (index, dropIndex);
+        if (auto* device = dynamic_cast<Group*> (group))
+        {
+            const auto from = groups.indexOf (device);
+            int to = 0;
+            for (int i = 0; i < dropIndex; ++i)
+                if (dynamic_cast<Group*> (rows[i])) ++to;
+            if (from != to)
+            {
+                if (routes.move (from, to)) groups.move (from, to);
+                else rows.move (dropIndex, index);
+            }
+        }
+        saveRowOrder();
+    }
     layoutGroups (true);
 }
 
 void DirectPage::layoutGroups (bool animate)
 {
-    plugins.setEnabled (! groups.isEmpty());
+    plugins.setEnabled (! groups.isEmpty() || ! appRows.isEmpty());
     int height = 0;
-    for (auto* group : groups)
+    for (auto* group : rows)
         height += group->preferredHeight();
     // Both animation snapshots must fit the same columns, even when the scrollbar appears.
     const auto width = juce::jmax (0, viewport.getWidth() - viewport.getScrollBarThickness() - 4);
     const auto resizedContent = content.getHeight() != height || content.getWidth() != width;
     content.setSize (width, height);
-    for (auto* group : groups)
+    for (auto* group : rows)
         group->setSize (width, group->preferredHeight());
     if (animate || dragged)
         motion.start (dragged != nullptr);
@@ -791,7 +1464,7 @@ bool DirectPage::slideGroups (double seconds, double share)
     }
     bool moving = dragged != nullptr;
     int y = 0, index = 0;
-    for (auto* group : groups)
+    for (auto* group : rows)
     {
         if (group == dragged)
             continue;

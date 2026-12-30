@@ -42,6 +42,7 @@ enum class Icon
     refresh,
     headphones,
     microphoneOff,
+    cableOff,
     power,
     plus,
     dots,
@@ -69,6 +70,8 @@ void drawControl (juce::Graphics& g, juce::Rectangle<int> area, juce::Colour top
 
 /** The small filled square that marks something as switched on. */
 void drawSquare (juce::Graphics& g, juce::Rectangle<float> area, bool isOn, juce::Colour colour = accent);
+void drawToggleSquare (juce::Graphics&, juce::Rectangle<int> bounds, bool isOn);
+void drawToggle (juce::Graphics&, juce::ToggleButton&, juce::Rectangle<int> bounds, bool isOver, bool isDown);
 
 /** Shortens the middle of a long name: device names often differ at the end. */
 juce::String shortenedInMiddle (const juce::String& name, const juce::Font& font, int width);
@@ -112,7 +115,11 @@ public:
     void getIdealPopupMenuItemSize (const juce::String&, bool isSeparator, int, int& width, int& height) override;
     void drawTooltip (juce::Graphics&, const juce::String&, int width, int height) override;
     juce::Rectangle<int> getTooltipBounds (const juce::String&, juce::Point<int> position, juce::Rectangle<int> screen) override;
-    juce::Button* createDocumentWindowButton (int) override { return nullptr; } // the header has its own
+    juce::Button* createDocumentWindowButton (int) override;
+    void positionDocumentWindowButtons (juce::DocumentWindow&, int, int, int, int,
+                                        juce::Button*, juce::Button*, juce::Button*, bool) override;
+    void drawDocumentWindowTitleBar (juce::DocumentWindow&, juce::Graphics&, int, int, int, int,
+                                     const juce::Image*, bool) override;
 };
 
 } // namespace theme

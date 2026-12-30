@@ -19,6 +19,8 @@ struct Endpoint
     juce::String name;
     EndpointDirection direction = EndpointDirection::render;
     bool isDefault = false;
+    juce::String sarId;
+    unsigned speakerMask = 0;
 
     bool operator== (const Endpoint&) const = default;
 };
@@ -60,6 +62,10 @@ public:
     void refresh();
     const std::vector<Endpoint>& endpoints() const noexcept { return known; }
     const Endpoint* find (const juce::String& id, EndpointDirection direction) const noexcept;
+    const Endpoint* replacementOutput (const juce::String& saved, const juce::String& identity) const;
+    static juce::String savedOutputIdentity (const juce::String& id, bool capture = false);
+    using Connection = std::pair<juce::String, juce::String>;
+    bool wouldFeedBack (const juce::String& input, const juce::String& output, std::initializer_list<Connection> running) const;
     juce::Result format (const juce::String& id, EndpointFormat& result) const { return source.format (id, result); }
 
     /** Asks the driver without opening a stream. */

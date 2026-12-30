@@ -79,6 +79,9 @@ public:
     std::vector<juce::String> namesNotLoaded() const;
 
     void openEditor (const juce::String& id);
+    bool openApplicationEditor (const juce::String& id);
+    bool captureApplicationEditors (const std::function<void (const EffectRecord&)>& changed);
+    void rememberApplicationState (const EffectRecord&);
 
     /** Some plugin has changed since its state was last captured. */
     bool hasUncapturedChanges() const;

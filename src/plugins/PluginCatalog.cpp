@@ -32,6 +32,30 @@ const ScannedModule* PluginCatalog::find (const juce::String& path) const
     return found == scanned.end() ? nullptr : &*found;
 }
 
+const juce::PluginDescription* PluginCatalog::resolve (const juce::PluginDescription& wanted) const
+{
+    const auto* original = find (wanted.fileOrIdentifier);
+    const juce::PluginDescription* moved = nullptr;
+    for (const auto& module : scanned)
+    {
+        if (module.outcome != ScanOutcome::ok || (original && original != &module)) continue;
+        for (const auto& p : module.plugins)
+        {
+            if (p.pluginFormatName != wanted.pluginFormatName) continue;
+            if (p.isDuplicateOf (wanted)) return &p;
+            // A moved plug-in must have exactly one scanned match, including vendor and version.
+            if (! original && wanted.uniqueId && p.uniqueId == wanted.uniqueId && p.name == wanted.name
+                && p.manufacturerName.isNotEmpty() && p.manufacturerName == wanted.manufacturerName
+                && p.version == wanted.version && p.deprecatedUid == wanted.deprecatedUid)
+            {
+                if (moved) return nullptr;
+                moved = &p;
+            }
+        }
+    }
+    return moved;
+}
+
 void PluginCatalog::put (ScannedModule module)
 {
     if (const auto* existing = find (module.file.path))

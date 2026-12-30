@@ -140,13 +140,13 @@ void MicrophoneMix::prepare (double micRate, int maxFrames)
     reader.swap (next);
 }
 
-void MicrophoneMix::mix (juce::AudioBuffer<float>& mic, bool enabled, bool mono) noexcept
+float MicrophoneMix::mix (juce::AudioBuffer<float>& mic, bool enabled, bool mono) noexcept
 {
     if (! view || ! view->format.load())
-        return;
+        return 0;
     const juce::SpinLock::ScopedTryLockType guard (lock);
     if (! guard.isLocked() || ! reader || reader->format != view->format.load())
-        return;
+        return 0;
     auto& r = *reader;
     const auto frames = mic.getNumSamples();
     const auto now = WasapiStream::nowSeconds();
@@ -162,7 +162,7 @@ void MicrophoneMix::mix (juce::AudioBuffer<float>& mic, bool enabled, bool mono)
         r.position = end;
         r.generation = generation;
         r.last = now;
-        return;
+        return 0;
     }
     r.last = now;
     auto* const* data = r.block.getArrayOfWritePointers();
@@ -181,7 +181,8 @@ void MicrophoneMix::mix (juce::AudioBuffer<float>& mic, bool enabled, bool mono)
     const auto stats = r.bridge.stats();
     view->drops = stats.underruns + stats.overruns;
     if (! view->format.load() || generation != view->generation.load())
-        return;
+        return 0;
+    float peak = 0;
     // Windows takes only the first channel for mono. Include both sides of stereo guitar effects.
     for (int ch = 0; ch < (mono ? 1 : 2); ++ch)
     {
@@ -189,7 +190,10 @@ void MicrophoneMix::mix (juce::AudioBuffer<float>& mic, bool enabled, bool mono)
         for (int i = 0; i < frames; ++i)
         {
             const auto guitar = mono ? 0.5f * (data[0][i] + data[1][i]) : data[ch][i];
-            voice[i] = std::clamp (voice[i] + guitar, -1.0f, 1.0f);
+            const auto sum = voice[i] + guitar;
+            peak = std::max (peak, std::abs (sum));
+            voice[i] = std::clamp (sum, -1.0f, 1.0f);
         }
     }
+    return peak;
 }

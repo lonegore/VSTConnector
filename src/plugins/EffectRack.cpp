@@ -1,6 +1,7 @@
 #include "plugins/EffectRack.h"
 
 #include "app/Strings.h"
+#include "plugins/PluginHost.h"
 #include "ui/EditorWindow.h"
 
 #include <algorithm>
@@ -428,6 +429,67 @@ std::vector<juce::String> EffectRack::namesNotLoaded() const
     return names;
 }
 
+void EffectRack::rememberApplicationState (const EffectRecord& record)
+{
+    if (auto* fx = find (record.id); fx && fx->record.state != record.state)
+    {
+        // Keep the open editor intact, but never save its old state over a shared update.
+        if (fx->editorWindow) fx->refreshAfterClose = true;
+        else if (fx->isLoaded() && ! change ([fx] { fx->unload(); })) return;
+        fx->record.state = record.state;
+        fx->record.verifyState = record.verifyState;
+    }
+}
+
+bool EffectRack::openApplicationEditor (const juce::String& id)
+{
+    auto* effect = find (id);
+    if (! effect || ! effect->isLoaded()) return false;
+    if (! effect->editorWindow && ! engine.editChain ([&] (EffectChain&)
+        {
+            effect->editorBaseline.reset();
+            effect->processor()->getStateInformation (effect->editorBaseline);
+            effect->takeChanged();
+        })) return false;
+    openEditor (id);
+    return effect->editorWindow != nullptr;
+}
+
+bool EffectRack::captureApplicationEditors (const std::function<void (const EffectRecord&)>& changed)
+{
+    // Meter notifications from other live processors are not profile edits.
+    if (std::ranges::none_of (effects, [] (const auto& fx) { return fx->editorWindow || ! fx->editorBaseline.isEmpty(); }))
+        return true;
+    std::vector<EffectInstance*> edited;
+    if (! engine.editChain ([&] (EffectChain&)
+        {
+            for (auto& fx : effects)
+            {
+                if (! fx->isLoaded() || (! fx->editorWindow && fx->editorBaseline.isEmpty())) continue;
+                juce::MemoryBlock state;
+                fx->processor()->getStateInformation (state);
+                fx->takeChanged();
+                if (! state.isEmpty() && state != fx->editorBaseline)
+                {
+                    fx->record.state = std::move (state);
+                    fx->record.verifyState = false;
+                    fx->stateEdited = true;
+                    if (fx->editorWindow) fx->editorBaseline = fx->record.state;
+                    edited.push_back (fx.get());
+                }
+                if (! fx->editorWindow) fx->editorBaseline.reset();
+            }
+        })) return false;
+    for (auto* fx : edited) changed (fx->record);
+    for (auto& fx : effects)
+        if (fx->refreshAfterClose && ! fx->editorWindow)
+        {
+            if (! change ([&] { fx->unload(); })) return false;
+            fx->refreshAfterClose = false;
+        }
+    return true;
+}
+
 void EffectRack::openEditor (const juce::String& id)
 {
     auto* effect = find (id);
@@ -435,10 +497,11 @@ void EffectRack::openEditor (const juce::String& id)
     if (effect == nullptr || ! effect->isLoaded())
         return;
 
+    const auto title = effect->record.plugin.name;
     if (effect->editorWindow == nullptr)
     {
         risky ("editor", effect);
-        effect->editorWindow = std::make_unique<EditorWindow> (*effect->processor(), effect->record.plugin,
+        effect->editorWindow = std::make_unique<EditorWindow> (*effect->processor(), title,
                                                                [this, id, self = juce::WeakReference<EffectRack> (this)]
         {
             // The window is still handling its close button, so it is destroyed later.
@@ -460,7 +523,7 @@ void EffectRack::openEditor (const juce::String& id)
         risky (nullptr, nullptr);
     }
 
-    effect->editorWindow->toFront (true);
+    static_cast<EditorWindow&> (*effect->editorWindow).showEditor (title);
 }
 
 void EffectRack::markAllChanged()

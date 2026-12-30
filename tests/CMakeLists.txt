@@ -36,10 +36,25 @@ vstc_add_capture_apo(TestCaptureApo tests/CaptureTestRoute.cpp)
 add_executable(CapturePeer CapturePeer.cpp)
 target_include_directories(CapturePeer PRIVATE ../src)
 target_compile_definitions(CapturePeer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN TEST_APO_DLL=L"$<TARGET_FILE:TestCaptureApo>")
-target_link_libraries(CapturePeer PRIVATE audiomediatypecrt ole32 uuid)
+target_link_libraries(CapturePeer PRIVATE audiomediatypecrt ole32 uuid advapi32)
 target_link_options(CapturePeer PRIVATE /NODEFAULTLIB:atls.lib)
 add_dependencies(CapturePeer TestCaptureApo)
 vstc_enable_warnings(CapturePeer)
+
+# Explicit diagnostic build only. No registration, application resource or install rule.
+vstc_add_capture_apo(VstcStreamProbe src/apo/StreamProbe.cpp)
+set_target_properties(VstcStreamProbe PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_compile_definitions(VstcStreamProbe PRIVATE VSTC_STREAM_PROBE)
+target_compile_definitions(CapturePeer PRIVATE STREAM_PROBE_DLL=L"$<TARGET_FILE:VstcStreamProbe>" STREAM_DLL=L"$<TARGET_FILE:VstcStreamApo>")
+
+add_executable(vstc_stream_check EXCLUDE_FROM_ALL StreamCheck.cpp StreamEffects.cpp ../src/audio/StreamAudio.cpp)
+target_include_directories(vstc_stream_check PRIVATE ../src)
+target_compile_definitions(vstc_stream_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    PROBE_HOST=L"$<TARGET_FILE:CapturePeer>" VSTC_STREAM_TEST TEST_APP_PATH="$<TARGET_FILE:VSTConnector>"
+    TEST_VST2_PATH="$<TARGET_FILE:TestGain>" TEST_VST3_PATH="${TEST_VST3_ARTEFACT}")
+target_link_libraries(vstc_stream_check PRIVATE vstc_core advapi32 tdh)
+add_dependencies(vstc_stream_check CapturePeer VstcStreamProbe TestGain TestGainVst3_VST3 VSTConnector)
+vstc_enable_warnings(vstc_stream_check)
 
 add_executable(vstc_tests
     TestMain.cpp
@@ -78,3 +93,27 @@ endforeach()
 # A second program instance sends a message to every JUCE window and waits for the answers. Other
 # test programs that are busy would hold it up.
 set_tests_properties(Process PROPERTIES RUN_SERIAL TRUE)
+
+# Only the in-memory SAR pair runs in CTest. The manual host can publish Windows audio devices.
+add_executable(vstc_sar_tests sar/SarTests.cpp)
+target_include_directories(vstc_sar_tests PRIVATE ../src)
+target_compile_definitions(vstc_sar_tests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+vstc_enable_warnings(vstc_sar_tests)
+add_test(NAME Sar COMMAND vstc_sar_tests)
+set_tests_properties(Sar PROPERTIES TIMEOUT 15)
+
+add_executable(vstc_sar_host EXCLUDE_FROM_ALL sar/SarHost.cpp)
+target_include_directories(vstc_sar_host PRIVATE ../src)
+target_compile_definitions(vstc_sar_host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(vstc_sar_host PRIVATE cfgmgr32 winmm)
+vstc_enable_warnings(vstc_sar_host)
+
+add_executable(vstc_sar_probe EXCLUDE_FROM_ALL sar/SarProbe.cpp)
+target_include_directories(vstc_sar_probe PRIVATE ../src)
+target_compile_definitions(vstc_sar_probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(vstc_sar_probe PRIVATE ole32)
+vstc_enable_warnings(vstc_sar_probe)
+
+add_executable(vstc_sar_engine EXCLUDE_FROM_ALL sar/SarEngine.cpp)
+target_link_libraries(vstc_sar_engine PRIVATE vstc_core)
+vstc_enable_warnings(vstc_sar_engine)

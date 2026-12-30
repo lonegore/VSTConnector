@@ -90,6 +90,10 @@ bool parse (const juce::String& text, Settings& settings)
     settings.windowState = json["windowState"].toString();
     settings.panelArrangement = json["panelArrangement"].toString();
     settings.directPanelArrangement = json["directPanelArrangement"].toString();
+    if (const auto* order = json["directRowOrder"].getArray())
+        for (const auto& entry : *order)
+            if (entry.isString()) settings.directRowOrder.add (entry.toString());
+    settings.virtualCableArrangement = json["virtualCableArrangement"].toString();
     settings.folders.clear();
 
     if (const auto* folders = json["folders"].getArray())
@@ -198,5 +202,7 @@ juce::Result Settings::save (const juce::File& file) const
     json->setProperty ("windowState", windowState);
     json->setProperty ("panelArrangement", panelArrangement);
     json->setProperty ("directPanelArrangement", directPanelArrangement);
+    if (! directRowOrder.isEmpty()) json->setProperty ("directRowOrder", directRowOrder);
+    json->setProperty ("virtualCableArrangement", virtualCableArrangement);
     return writeFileAtomically (file, juce::JSON::toString (owner));
 }

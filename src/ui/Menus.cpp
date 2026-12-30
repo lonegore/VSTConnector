@@ -107,6 +107,24 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
 
     juce::PopupMenu menu;
     menu.addItem (tr (Text::showWindow), showWindow);
+    menu.addItem (tr (Text::virtualDevices), view.canOpenSheet(), false, [&view, showWindow]
+    {
+        showWindow();
+        view.openVirtualDevices();
+    });
+    if (controller.needsCables())
+    {
+        juce::PopupMenu mute;
+        mute.addItem (currentLanguage() == Language::russian ? juce::String::fromUTF8 ("Заглушить все") : "Mute all",
+                      [&controller] { controller.muteCables ({}, true); });
+        mute.addSeparator();
+        for (const auto& cable : controller.virtualCables())
+            if (cable.enabled)
+                mute.addItem (cable.name, true, cable.mix.muted, [&controller, id = cable.id, muted = cable.mix.muted]
+                              { controller.muteCables (id, ! muted); });
+        menu.addSubMenu (currentLanguage() == Language::russian ? juce::String::fromUTF8 ("Заглушить кабели") : "Mute cables",
+                         std::move (mute));
+    }
     menu.addSeparator();
     menu.addItem (tr (Text::mute), true, isMuted, [&controller, isMuted] { controller.setMuted (! isMuted); });
     juce::PopupMenu voice;
@@ -152,17 +170,22 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
     menu.addSubMenu (tr (Text::activeEffects), effectMenu (controller), controller.chain().size() > 0);
     menu.addSubMenu (tr (Text::availablePlugins), catalogMenu (controller), ! controller.catalog().isEmpty());
     menu.addSeparator();
-    menu.addItem (tr (Text::settings), [&view, showWindow]
+    menu.addItem (tr (Text::settings), view.canOpenSheet(), false, [&view, showWindow]
     {
         showWindow();
         view.openSettings();
     });
+    menu.addSeparator();
+    menu.addItem (tr (Text::exitAll), [&controller, quit]
+    {
+        if (controller.directRoutes().stopForExit (true))
+            quit();
+    });
+    menu.addItem (tr (Text::exitApo), [&controller, quit]
+    {
+        if (controller.directRoutes().stopForExit (false))
+            quit();
+    });
     menu.addItem (tr (Text::exitProgram), quit);
-    if (controller.directRoutes().hasDevices())
-        menu.addItem (tr (Text::exitAll), [&controller, quit]
-        {
-            if (controller.directRoutes().stopBackground())
-                quit();
-        });
     return menu;
 }

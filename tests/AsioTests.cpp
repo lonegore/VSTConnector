@@ -199,6 +199,10 @@ private:
         expectEquals (voice.getSample (0, 479), 0.0f);
         expectWithinAbsoluteError (voice.getSample (1, 479), 0.5f, 0.0001f);
         push();
+        std::fill_n (voice.getWritePointer (1), 480, 0.75f);
+        expectWithinAbsoluteError (selected.mix (voice, true, false), 1.25f, 0.0001f);
+        expectEquals (voice.getMagnitude (0, 480), 1.0f);
+        push();
         voice.clear();
         selected.mix (voice, false, false);
         selected.mix (voice, true, false);

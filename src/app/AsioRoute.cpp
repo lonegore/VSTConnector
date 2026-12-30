@@ -382,7 +382,10 @@ void AsioRoute::addEffect (const juce::PluginDescription& plugin, int index)
 void AsioRoute::removeEffect (const juce::String& id) { changed (stream.rack.remove (id)); }
 void AsioRoute::moveEffect (const juce::String& id, int index) { changed (stream.rack.move (id, index)); }
 void AsioRoute::setAllBypassed (bool bypass) { changed (stream.rack.setAllBypassed (bypass)); }
-void AsioRoute::openEditor (const juce::String& id) { stream.rack.openEditor (id); }
+void AsioRoute::openEditor (const juce::String& id)
+{
+    stream.rack.openEditor (id);
+}
 
 void AsioRoute::setUnloaded (const juce::String& id, bool unload)
 {

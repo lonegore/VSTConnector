@@ -36,8 +36,10 @@ Workspace::Workspace (std::vector<Item> panels, const juce::String& standardArra
         item.panel->addMouseListener (this, false);
     }
 
-    for (auto& bar : scrollBars)
+    for (size_t column = 0; column < scrollBars.size(); ++column)
     {
+        auto& bar = scrollBars[column];
+        wheels[column].emplace (*this, bar, [this, column] (int y) { setScroll (static_cast<int> (column), y); });
         addChildComponent (bar);
         bar.addListener (this);
     }
@@ -216,8 +218,22 @@ void Workspace::updateSlots()
     }
 }
 
+void Workspace::setPanelHeight (GroupPanel& panel, int height)
+{
+    for (auto& item : items)
+        if (item.panel == &panel && item.minimumHeight != height)
+        {
+            item.minimumHeight = height;
+            updateSlots();
+            startSliding();
+            return;
+        }
+}
+
 void Workspace::resized()
 {
+    for (auto& wheel : wheels)
+        wheel->cancel();
     updateSlots();
     slide (1.0);
 }
@@ -246,23 +262,24 @@ void Workspace::setScroll (int column, int offset)
 
 void Workspace::scrollBarMoved (juce::ScrollBar* bar, double start)
 {
-    setScroll (static_cast<int> (bar - scrollBars.data()), juce::roundToInt (start));
+    for (size_t column = 0; column < scrollBars.size(); ++column)
+        if (bar == &scrollBars[column])
+            return setScroll (static_cast<int> (column), juce::roundToInt (start));
 }
 
 void Workspace::mouseWheelMove (const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel)
 {
-    // Lists scroll themselves and only pass on what they do not need.
+    // The title drag listener also receives the original event after propagation.
+    if (event.eventComponent != this)
+        return;
     const auto x = event.getEventRelativeTo (this).x;
 
     for (size_t column = 0; column < columns.size(); ++column)
     {
         const auto& area = geometry.columns[column];
 
-        if (x >= area.getX() && x < area.getRight() + scrollBarSpace && geometry.contentHeights[column] > getHeight())
-        {
-            setScroll (static_cast<int> (column), scroll[column] - juce::roundToInt (wheel.deltaY * 224.0f));
+        if (x >= area.getX() && x < area.getRight() + scrollBarSpace && ! drag && wheels[column]->move (event, wheel))
             return;
-        }
     }
 
     juce::Component::mouseWheelMove (event, wheel);
@@ -290,6 +307,8 @@ void Workspace::mouseDown (const juce::MouseEvent& event)
         return;
     }
 
+    for (auto& wheel : wheels)
+        wheel->cancel();
     drag = Drag { static_cast<int> (found - items.begin()), event.getPosition(), false, columns };
 }
 

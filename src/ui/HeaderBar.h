@@ -15,7 +15,10 @@ public:
     std::function<void (const juce::String&)> onProfileChosen;
     std::function<void()> onMinimise, onMaximise, onClose;
 
-    void refresh (const class DirectPage* direct = nullptr, bool asio = false, bool voice = false);
+    void refresh (const class DirectPage* direct = nullptr, bool asio = false, const class VoicePanel* voice = nullptr,
+                  bool virtualCable = false);
+    void showVoiceStatus (const VoicePanel&);
+    const juce::String& displayedStatus() const { return statusText; }
     void setMaximised (bool isMaximised);
 
     /** Which window control lies at a point, for Snap and the system menu. */
@@ -34,7 +37,7 @@ private:
     PushButton settingsButton { theme::Icon::sliders };
     IconButton minimiseButton { theme::Icon::minimise }, maximiseButton { theme::Icon::maximise }, closeButton { theme::Icon::close };
 
-    juce::String statusText, shortStatusText; // the short one is for narrow windows
+    juce::String statusText;
     juce::Colour statusColour;
     bool statusIsActive = false;
 };

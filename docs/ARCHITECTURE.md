@@ -16,6 +16,8 @@ speakers ◄───────────────── (one packet late
 
 Guitar ─ ASIO input ─ AsioStream ─ SignalPath ─ EffectChain ─┬─ ASIO headphone pair
                                                             └─ MicrophoneMix ─ ClockBridge ─ selected capture host
+
+Application output ─ SAR playback ─ CableEngine (background process) ─ SAR recording ─ Application input
 ```
 
 On APO microphones `VoiceSpeed` runs after `EffectChain`, before guitar mixing, monitoring and mute.
@@ -35,6 +37,277 @@ Visible microphone meters reuse APO packet activity. When the selected microphon
 opens a temporary shared capture client and discards its packets. It reads the peak through the
 existing status channel. The temporary client closes on mute, hide, source change or setup.
 
+The **Virtual cable** tab sits between **Via cable** and **Cable-free**.
+Drag the headings to rearrange the cable list, settings and engine panels.
+`virtualCableArrangement` is independent of the other tabs. Each tab reports its own status;
+the tray summarizes the running routes. A cable row has a drag handle, an arrow that expands
+its format controls, a power button and a level meter. The format controls are part of the row.
+Dragging the grip lifts the whole row, including the expanded editor, with the same shadow and
+motion as on the Cable-free tab. The order is saved on drop. Escape cancels the move.
+Turning off a cable closes its control
+handle and removes both active Windows endpoints. Windows can retain inactive device records.
+Turning it back on reuses the saved UUID and format. The tab saves names, UUIDs, enabled states,
+format bounds and an optional Windows Listen preference in `cables.json`,
+separate from effect profiles. The list grows with the window and scrolls when full.
+The file reader limits the list to 64 to bound device creation on startup.
+This is a safety limit, not a tested simultaneous streaming capacity.
+`CableStore` validates the list before replacing it and keeps a
+backup. Loading the backup requires confirmation before any device opens. Each UUID produces
+distinct playback and recording IDs, independent of the label (up to 63 UTF-16 units) and list
+order. Windows caches the original display name for each ID. Changing a name in the UI therefore
+requires **Recreate**: only that pair disconnects and receives a new UUID. An app explicitly
+bound to an old endpoint may need to reconnect. Restoring Windows defaults does not migrate
+those individual preferences. Cancelling or keeping the same name
+leaves the UUID intact. Ordinary restarts reuse the saved IDs. If a configuration reload requests
+a changed pair with the same UUID, the manager allows eight seconds for both old ends to leave
+the active list before reusing the IDs. This protects against overlapping connections but cannot
+force Windows to refresh its cached name.
+
+After both ends are stable, the manager checks the label on each device by SAR identity.
+It can replace generic English and Russian speaker/line labels with the saved name. It leaves
+other names alone. At initial setup it also replaces the stock `mmres.dll,-3010` speaker
+icon on matching `VstcOut` endpoints with the line connector (`-3012`). Other icon paths
+and recording icons are left alone. New cables request **Listen to this device** by default. Existing files
+without a `listen` field retain their Windows setting until the user changes it. The checkbox
+shows the Windows value when available. If Windows differs from the saved preference, clicking
+the checkbox to reapply it sends just that UUID to the engine without rotating the file backup.
+The pair stays connected. The creation dialog saves the device format, Listen destination
+and enabled state with the new name. Disabled pairs open no endpoints and show −∞ dB.
+The Listen checkbox in cable settings controls the selected pair. Leave the destination unchanged, select
+the system default or select an active non-SAR render endpoint. The agent checks the
+destination before enabling Listen and verifies the write. These endpoint property writes can require
+administrator access. Check the recording device's Listen tab if Windows refuses a write.
+
+`AppOutputs` lists Windows audio sessions by executable. Selecting an app immediately routes
+it to that row's cable. The three buttons open the Windows mixer, refresh all app lists and
+reset the displayed app. **×** and **Default** both clear that app's preference and saved
+binding. The next assigned app appears if one remains. Reset before deleting a cable to
+clear the Windows preference too. Apps that open a device explicitly can ignore this choice.
+
+`cables.json` stores the executable path and cable UUID in `outputs`. The background engine
+checks sessions every four seconds while saved cables are ready. It restores a default output
+or a stale endpoint of the same cable, including the previous UUID after a rename. A different
+explicit output is left alone. To stop restoration, use **×** in VST Connector; Windows alone
+cannot distinguish a manual reset to Default from a lost preference.
+Restoration rechecks the saved binding under the same lock as reset and deletion. Windows
+writes verify the running process, its start time, the unique SAR endpoint and the previous
+multimedia and console policies. Tools also supports recording preferences. Playback and
+recording bindings are independent. An offline executable can be registered for its next
+audio session. Communications preferences are left alone.
+The engine logs restoration attempts and notifies the UI to refresh after an open list closes.
+Hover over the application selector for instructions and active sessions. A framed notice
+fades in over the bottom of the list without shifting the rows. It fades out after three
+seconds for cable creation, five seconds for a successful assignment or eight seconds for
+an assignment error. **×** dismisses it early. Each timeout applies only to its own notice.
+
+With `VstConnectorCables` installed, Windows starts the service after Audio Endpoint Builder.
+It runs as LocalService in session 0 from a protected copy in Program Files. Only this process
+opens SAR controls. It reads a validated manifest of enabled pairs and timing options from
+`HKLM\SOFTWARE\VstConnectorCables\Data`. Application paths, effects and profiles stay in
+the owner's account. Closing the interface or stopping VST leaves the devices in place.
+The top tray exit command also signals a manual-reset event scoped to the service PID,
+accessible to LocalService and the owner. The service releases all pairs without
+changing the manifest. The next host launch clears the event; a new service process
+also starts with the saved configuration. Without the service, `--apo-engine` owns
+the handles. The middle command keeps it running with only cables until a new
+interface attaches, and the top command closes it.
+
+The owner's sign-in entry starts `--apo-engine`, which launches `--cable-agent` before loading
+plugins. The agent publishes the manifest, verifies default devices and manages Listen and labels.
+The service sends silence until the active console user's checks pass. The permission expires
+after 1.5 s without a heartbeat. The service and user exchange audio through a per-pair
+mapping and event scoped to the service PID, cable ID and format. The user verifies LocalService
+ownership of both objects. If the effects host disappears, the cable passes dry audio by default;
+the per-cable mute option requires a recent processing response.
+
+An optional `--cable-profile` child runs a saved profile for one cable. The user host checks
+the service link and starts this process only when there is no competing cable-free route.
+The child checks the owner host, session, profile and scanned plugin catalog. The service
+never loads plugin binaries. One bounded audio block can be outstanding. A late reply
+cannot replace a newer block. The fallback is delayed dry audio or silence, according to
+the cable setting. The host checks isolated processes independently of UI status delivery.
+Launch failures, unexpected exits and heartbeat timeouts allow three retries with 2, 5 and
+30 second delays, gated on the previous process having exited and processing being enabled.
+The first healthy heartbeat of a retry counts once. After 60 seconds of healthy operation
+the budget resets. Profile, catalog, channel and state errors require manual correction.
+
+Windows retries a failed service after 2, 5 and 30 seconds. The agent watches the effects host
+with the same retry delays and leaves normal exit alone. The retry budget resets after ten minutes
+of stable operation. The host still checks its interrupted-plugin marker on every unattended start.
+Cable diagnostics shows the service PID and uptime under **All cables → Windows service**.
+Hovering over the row shows the time from service start to the first audio clock tick and
+the number of service restarts observed by this host.
+
+A manager thread opens one control handle per pair on SAR 0.14.0.433. Expand the
+cable to edit two rows:
+
+- **Windows** sets one rate (15 presets from 8,000 to 192,000 Hz), PCM depth
+  (8, 16, 24 or 32 bits) and channel count (1, 2, 6 or 8) for both devices. The
+  default is 48 kHz, 16-bit stereo. Windows or apps may reject particular formats.
+  Changing an enabled device requires confirmation and restarts just that pair.
+  Windows endpoint IDs can change, so app preferences and APO registrations may
+  need to be set up again. Existing `range` entries keep their previous selection
+  (rate closest to 48 kHz, upper depth and channel count). New selections set
+  both bounds to the same format.
+  Experimental 6/8-channel transfer routes each output by index or silences it.
+  Speaker positions depend on the Windows channel mask. A separate profile requires
+  matching plugin buses. Optional stereo downmix sends L/R to outputs 1 and 2, omits LFE,
+  silences the other outputs and supports stereo effects. Format conversion requires mono or stereo.
+- **Processing** is off by default. To hear 8 kHz, 8-bit audio while keeping
+  Windows at 48 kHz, 16-bit stereo, enable this row, choose 8000 / 8 / 2 and
+  click **Apply**. Uncheck and apply to bypass. The optional `processing` array
+  stores rate, depth and channels, each capped at the device setting. A rate
+  reduction filters and resamples the signal, quantises it to the selected PCM
+  depth and resamples back to the device rate. At 48 → 8 → 48 kHz the two
+  filters add about 4 ms. Mono averages left and right. Live changes crossfade
+  over 10 ms without reopening the pair.
+
+The selected cable's mixer follows the effect chain and optional format processing.
+The optional `mix` array stores gain (−60 to +12 dB), balance (−100 to 100),
+channel mode (original, swap, mono average, left to both, right to both) and mute.
+Channel mode and balance require stereo. Gain changes and channel
+switches ramp over 5 ms without reopening either endpoint. Mute silences the output
+while the input meter and effects continue running. With equal stream widths,
+neutral mix and no effects or conversion, the direct path copies PCM bytes.
+
+Cable settings take effect immediately. Slider drags are saved at most once per 100 ms
+and once on release. Gain, balance and mute updates retain the latest connection,
+Listen state and meter readings until the next engine report. The toolbar mute
+button and Ctrl+M act on the selected cable.
+The host and session agent share the writer's file lock. If a save is in progress, they
+keep the current pairs and retry the read on the next pass. The service reads the complete
+registry value in one call so a change in its length cannot interrupt a two-step read.
+Channel mode, mute on missing VST processing and manual clock correction in Tools are staged until **Apply**.
+The engine panel has its own **Apply**. The optional `engine` array stores scheduling
+class (normal, MMCSS Audio or Pro Audio), wake interval (1–4 ms), timer request
+(none, 1000, 500 or 250 µs) and workers (1, 2 or 4). Defaults are normal, 1 ms,
+1000 µs and one worker. The 4 ms option plans batches of 4, 4 and 2 ms per
+10 ms half ring to keep the 8.25 ms refill window. Extra workers process disjoint groups of cables and finish
+before the next wake. Windows may decline a request. Manual `ppm` adjustment
+(−500 to +500, default zero) changes the frame rate of both rings on one cable.
+Optional clock tracking compares an output's WASAPI clock to QPC over a 20-second
+window. Without a usable estimate the manual correction stays in effect.
+
+A shared clock thread advances each ring in one-millisecond increments
+(44 or 45 frames at 44.1 kHz, exactly 441 frames in ten ticks), with bounded
+catch-up after a stall. The UI receives status, instance numbers, peaks and missed ticks.
+The status bar queries `NtQueryTimerResolution` and converts the current system value from
+100 ns units to microseconds. The readout makes no timer request. The wake interval,
+system timer resolution and end-to-end latency are distinct. Missed clock ticks do not
+measure lost audio packets. Click the timing readout for live values and an explanation
+of each line. The selector switches between clock statistics for all cables and
+one cable's stream widths, ring sizes in frames, direct insert buffering, held
+output peaks, overloads and stream changes. A stream stop can be intentional.
+The direct VST bridge counts unanswered requests at the next block and attempts
+to submit while busy separately. One delay may trigger both counters. Neither
+measures SAR driver overruns or underruns. Resetting one cable leaves the shared
+clock and all other cables untouched. Resetting all also clears clock statistics.
+`cables.log.txt` records sampled connection changes and transfer counters. The Tools
+event view filters recent entries independently of the recording level. Tools also
+provides a configuration ZIP, cable export and import, disabled copies, application
+assignments, channel settings and service maintenance. The ZIP can include local paths
+and plugin state. JSON imports receive new identifiers and start disabled.
+Configuration ZIPs carry `settings.json`, optional cable and APO state, and
+`profiles/<UUID>.vcprofile`. The reader rejects unexpected or duplicate names,
+symlinks, invalid content and archives above the size limits. After confirmation
+and engine shutdown, restore first writes a safety ZIP, then replaces each
+matching file atomically. A failed write triggers a rollback attempt. Other
+profiles, including those omitted by earlier backups, stay in place.
+
+Batch changes use a single configuration save keyed by the checked cable IDs.
+For six and eight channels an optional signed percentage matrix replaces the
+one-source-per-output map before downmix and processing. The endpoint speaker
+mask comes from the Windows device format when available. The input repeat
+counter compares PCM frames one rounded 10 ms period apart, counting a run
+only when it ends after at least one but fewer than two matching periods.
+Silence and sustained periodic signals are excluded. Results are diagnostic
+clues and cannot establish audible loss. The repeat history is allocated at the configured
+sample rate and frame width. Isolated sender buffers are allocated outside the real-time loop
+only for cables configured to use them. The agent checks default roles every 250 ms and
+scans stable endpoints once per second, with earlier scans after notifications.
+
+After confirmation, the latency probe opens the selected pair by exact Windows endpoint IDs
+in shared mode. It checks the cable UUID, direction, sample rate and default roles.
+Auto-reset WASAPI events wake the probe on both endpoints. It drains capture first,
+primes render with 10 ms of silence and pads each marker to four 10 ms chunks.
+An event wait that times out after 100 ms aborts the measurement. This avoids
+adding the Windows sleep timer's scheduling granularity to packet delivery. Three
+distinct 127-chip signals at about −36 dBFS are correlated with first-channel capture in
+memory. A full-rate search refines each onset before looking up its packet. The median uses
+monotonic times immediately before render release and on capture delivery. This includes
+queueing, processing and packet scheduling. Missing or ambiguous matches, capture discontinuities
+after transmission and spreads over 25 ms invalidate the result. No samples are saved.
+
+The host samples Windows kernel and user times and process working sets about once per
+second on the control thread. CPU uses one logical core as 100%. Each shared chain has an
+audio worker; auxiliary threads and shared memory are accounted for at process level.
+Isolated profiles are sampled using their process handles. The host publishes the readings
+over the UI channel without changing the service mapping. Recommendations use these readings,
+stream states and accumulated cable counters. They never change the configuration.
+
+At full logging verbosity the host samples cable counters about once per minute in the
+rotating journal. Diagnostic export includes the current summary, detailed measurements,
+component builds and matching history by cable name. Changing names can split history.
+Component management uses the existing setup paths. Driver removal invokes Windows Installer
+with the supported package's fixed product code and requires disabled cables and no service.
+
+If a render endpoint disappears after a format change, the direct route looks up
+its saved SAR identity. A unique active replacement on the same mono/stereo cable
+can run the existing chain through the insert if no conflicting route or active
+APO owns it. The saved profile and Windows APO registration stay on the original ID.
+Cables normally pass audio directly.
+For an enabled, installed render route with effects, `CableEngine` matches the playback
+endpoint by Windows ID. If `CaptureHost` has no Windows APO session, `CableInsert`
+feeds the same rack on its existing worker. It collects a block of stereo frames and
+allows one block for the reply. The default is two 5 ms blocks. Turning off device
+or master processing releases the insert, so the cable can pass dry audio or enforce
+mute without effects. A new insert generation discards stale audio on restart.
+The optional total budget is 5, 10, 20 or 40 ms with at most 1024 frames per
+block, rounded down to whole frames. This does not resize the driver's rings.
+The SAR clock never waits for a plugin. Both the **SAR** readout and the latency summary
+include those two blocks plus reported
+plugin latency, excluding application and Windows queues. An attached Windows APO
+session takes priority and uses one buffer period for the estimate;
+the cable then passes the samples through without a second effect chain. A change
+of stream generation or loss of transfer permission discards the queued cable audio.
+Muting the microphone or voice route does not silence another application sending audio
+straight into a virtual cable. Use **Mute** on that cable to silence its output.
+
+**Connected** means playback and recording are both running, even if the samples are silent.
+Windows can keep a shared driver stream open after an application stops. **Waiting** covers a
+missing source, missing receiver or both. The row tooltip explains which end to connect.
+The output meter shows the level below the cable name and its scale below the status.
+The selected cable has separate L/R bars in its settings. Hiding the
+window resets its meters and stops their animation. The background clock keeps running.
+
+Windows may automatically select a new endpoint as default. Before creating a batch of pairs
+the manager snapshots the six playback and recording roles. `CableDefaults` attempts to
+restore a role only when it now points to a new, unambiguous SAR ID in this batch and the
+previous Windows endpoint is still active. The manager rechecks the role immediately before
+calling `IPolicyConfig::SetDefaultEndpoint`. Windows can link console and multimedia; conflicting
+assignments are left alone. There is at most one attempt per new endpoint and role, within
+500 ms of first detecting that endpoint and at most 12 s after requesting creation. This includes
+recreation and launch with saved cables. A manual selection of the new cable in that interval
+cannot be distinguished from an automatic change. The manager rescans after attempted writes.
+
+`CableGate` waits for both ends
+to remain active for 500 ms and checks all six default assignments. A default or SAR identity change
+invalidates the previous check. Transfer stays silent if either end is a default or the scan
+fails. A missing SAR property is normal on other devices; an unreadable property invalidates
+the scan. The panel identifies a default input, output or both. The sound settings buttons
+and sample rate menu open the classic Sound panel on Recording (`control.exe mmsys.cpl,,1`).
+The Windows mixer shortcut still opens per-application volume and device preferences.
+If any cable is a Windows default, the main window marks **Virtual cable** with `!`.
+When the interface is minimised to the tray, it requests a Windows notification on the first
+such transition. The background engine alone has no visible tray icon.
+If restoration fails, check the normal and communications defaults in Windows.
+Notifications are asynchronous. Before starting a route, the interface checks SAR IDs against
+its own active routes to reject feedback loops. It repeats this check when the device list or
+an identity changes. If Windows reports an ID late, the interface first stops any monitor
+in the loop, then rechecks the voice and main routes in turn. An unrelated route can keep running.
+Connections made in other applications are outside this check. The [manual SAR tools](../tests/sar/README.md)
+use dedicated IDs. `--test-folder` uses memory buffers and creates no SAR endpoints.
+
 `AsioRoute` keeps its own chain and device choices in `asio.json`. Visiting the tab enumerates
 drivers. Selecting a driver or refreshing the saved selection probes its channels and closes it.
 Start opens one ASIO device for both directions. The callback duplicates one input to stereo and
@@ -48,7 +321,10 @@ Old playback IDs are ignored and a disconnected input never falls back to anothe
 A changed buffer size or missing callback stops the stream. ASIO never starts automatically.
 The estimated headphone latency sums driver input and output delays and active plugin latency.
 An unavailable driver delay leaves the estimate blank. Meter readings show sample peaks over
-each display interval; a separate marker holds peaks for 400 ms.
+each display interval; a separate marker holds peaks for 400 ms. Peaks above full scale
+trigger a two-second warning. Guitar mixing measures the sum before limiting, and cable
+meters also receive per-channel overload flags before PCM packing. Clearing the warning
+does not reset diagnostic counters.
 
 | Directory | Contents |
 |---|---|
@@ -107,6 +383,28 @@ without blocking the next sign-in. Settings and profile files are
 replaced atomically and keep one backup. A file that another program holds is tried again within a tenth of a
 second, then every two seconds; the user is told once and the notice goes away when the file is written.
 
+## Per-application playback
+
+The interface owns `ApplicationAudio` for its lifetime, including time in the tray. `applications.json` accepts up to 16 unique EXE paths across all rows. Each row has a primary path and optional `others`, one output endpoint, optional profile ID, enable flag, chain bypass and routing mode. New rows start enabled in SFX mode on the Windows default output. Loading an existing rule preserves its settings. The row power button controls the enable flag. Safe start pauses workers. Each enabled EXE gets a separate `--app-audio` child once its mode's requirements are met. SFX waits for a profile selection; automatic and manual routes allow pass-through. A local mapping carries stop, heartbeat, state, peaks and dropouts. The child monitors the parent handle.
+
+On loss of a device, SAR output or LiveChanger link, the automatic worker releases its route and retries after 2 seconds, then 5 seconds, then every 30 seconds. Each attempt rechecks the EXE, session and destination. A minute of connected operation resets the delay. Stop and safe start still take effect during the wait. Profile errors, conflicting explicit mixer assignments and worker crashes require manual intervention.
+
+Automatic rules own a render-only SAR endpoint. The worker starts muted and enables playback only after observing the process on that endpoint. LiveChanger reads an endpoint ID and a heartbeat from a per-PID local mapping, checks the SAR identity and switches its player. Discord, PTB and Canary use only the per-app communications role and WASAPI loopback of their dedicated SAR endpoint. A concurrent ordinary session on speakers is allowed. Windows cannot separate individual sounds mixed on that endpoint. Other apps use checked per-app console, multimedia and available communications roles. Explicit mixer assignments are preserved. Cleanup can reset a matching assignment only while the same process is alive. Manual rules retain the separate muted source requirement.
+
+Automatic workers can prepare before playback by locating a unique same-EXE process tree in the current Windows session. The child checks creation time, excludes its own ancestors and rechecks after activation and periodically while running. Detection is asynchronous: brief transitions and lost initial audio are possible. Outside the Discord exception, WASAPI captures the PID **and its descendants** via `ActivateAudioInterfaceAsync` at 48 kHz float stereo. `AudioEngine` uses the normal output clock bridge.
+
+An output of `*` follows the Windows console playback role. A fixed endpoint ID stays pinned. Workers resolve the selected default before playback and recheck it every 250 ms, excluding SAR endpoints. A change between usable devices reopens playback while keeping the automatic source assignment. The SFX observer instead releases the old stream hosts and checks the new endpoint's existing SFX registration. It never routes the source or installs an effect on a default change.
+
+Each processing instance has a `liveProfile::Host` with its own `EffectRack`. A row shares one control mapping for bypass commands, editor requests and up to 4 MiB of changed plug-in state. The restricted SFX host inherits a handle to it. The editor runs in the selected processor's process. State is compared with a snapshot taken just before opening. On close the host publishes changes to the other instances and the interface writes the profile. Rows referencing the same profile ID receive individual bypass and parameter changes through their own mappings. Structural changes reload all affected rows. A conflicting disk edit blocks autosave until the user saves a separate copy. Application audio buffers are never shared through this control mapping.
+
+### Continuous per-application SFX
+
+The optional `sfx` flag is mutually exclusive with `automatic`. A separate, confirmed setup operation adds the embedded `VstcStreamApo` class to the playback device's existing CompositeFX stream list. The elevated helper checks the original list before writing, refreshes the selected endpoint and restores playback roles. Saving a rule does not install an APO. The driver entries remain in order. Setup requires a compatible existing protected-audio configuration.
+
+On shared non-RAW stereo render streams at 48 kHz, the stream APO publishes a per-activity exchange with `left` set. Unattached streams bypass the delay line. Each enabled SFX rule with a selected profile runs an administrator observer that correlates the activity with both render buffer methods in a real-time ETW session. This correlation is an observed Windows implementation detail. The observer checks EXE path, session, process birth, the LocalService owner and the exact endpoint. Up to eight streams per rule can each launch a separate `--sfx-profile` process with a restricted token and only the specified inherited handles. The host checks the saved profile and scanned catalogue before attaching. Audio never passes through ETW.
+
+There is no timer limiting processing. Each matched stream uses one maximum APO packet of delay plus plug-in latency. On a missed deadline the APO immediately passes through the current input and clears the old delay on resumption. A stopped host or failed trace leaves the source audible. The interface and tray control the workers; stopping an application rule leaves the shared device registration intact.
+
 ## Cable-free capture and playback
 
 Windows lets a DLL, an [audio processing object](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/implementing-audio-processing-objects)
@@ -115,10 +413,11 @@ Windows lets a DLL, an [audio processing object](https://learn.microsoft.com/en-
 its answer one packet later. The project uses the Windows SDK, its own host and its own file format. It has no
 build or runtime dependency on Equalizer APO.
 
-**Processes.** The interface owns cable processing and the list of cable-free chains. With any APO device
-enabled, the same executable runs a second instance (`--apo-engine`) in the user's session. It has no tray
-icon. It keeps processing across interface exits and starts at sign-in via `VST Connector APO.lnk`.
-Disabling the last device stops it and removes this shortcut. The engine and the interface both check
+**Processes.** The interface owns the Virtual cable tab's effect chain and the list of cable-free chains.
+Enabling an APO device or creating a SAR pair starts a second instance (`--apo-engine`) in the user's
+session. It has no tray icon and keeps processing across interface exits. Enabling an APO device also
+adds `VST Connector APO.lnk` for sign-in. Enabled service-backed cables keep this shortcut
+even without an APO. The engine and the interface both check
 `apo-session.json` using the same rules as `session.json` before starting background processing.
 
 **Control.** `BackgroundAudio` exchanges commands and status through a session-local mapping. The engine

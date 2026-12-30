@@ -1,5 +1,9 @@
 #include "CaptureTest.h"
 #include "apo/CaptureApo.h"
+#include "apo/StreamProbe.h"
+#include "apo/StreamRoute.h"
+#include <TraceLoggingProvider.h>
+#include <evntprov.h>
 
 #include <array>
 #include <bit>
@@ -152,28 +156,30 @@ bool checkEffects (IAudioProcessingObject& object, bool active)
 }
 
 template <typename Init>
-bool checkDiscovery (IClassFactory& factory, Devices& devices)
+bool checkDiscovery (IClassFactory& factory, Devices& devices, REFCLSID clsid = testClass)
 {
     ComPtr<IAudioProcessingObject> object;
     ComPtr<IAudioProcessingObjectConfiguration> configuration;
     Init init {};
-    init.APOInit = { sizeof (init), testClass };
+    init.APOInit = { sizeof (init), clsid };
     init.pDeviceCollection = &devices;
     init.AudioProcessingMode = AUDIO_SIGNALPROCESSINGMODE_DEFAULT;
     init.InitializeForDiscoveryOnly = TRUE;
     return SUCCEEDED (factory.CreateInstance (nullptr, IID_PPV_ARGS (&object)))
         && SUCCEEDED (object->Initialize (sizeof (init), reinterpret_cast<BYTE*> (&init)))
-        && checkEffects (*object.Get(), true) && SUCCEEDED (object.As (&configuration))
+        && checkEffects (*object.Get(), clsid == testClass) && SUCCEEDED (object.As (&configuration))
         && configuration->LockForProcess (0, nullptr, 0, nullptr) == E_UNEXPECTED;
 }
 
-bool checkPassthrough (IClassFactory& factory, Devices& devices, REFGUID mode)
+template <typename Init = APOInitSystemEffects2>
+bool checkPassthrough (IClassFactory& factory, Devices& devices, REFGUID mode, REFCLSID clsid = testClass,
+                       apo::probe::GainPulse* pulse = nullptr)
 {
     ComPtr<IAudioProcessingObject> object;
     ComPtr<IAudioProcessingObjectConfiguration> configuration;
     ComPtr<IAudioProcessingObjectRT> capture;
-    APOInitSystemEffects2 init {};
-    init.APOInit = { sizeof (init), testClass };
+    Init init {};
+    init.APOInit = { sizeof (init), clsid };
     init.pDeviceCollection = &devices;
     init.AudioProcessingMode = mode;
     HNSTIME latency = -1;
@@ -207,10 +213,69 @@ bool checkPassthrough (IClassFactory& factory, Devices& devices, REFGUID mode)
     if (b.u32ValidFrameCount != 3 || b.u32BufferFlags != BUFFER_VALID
         || result != std::array<float, 4> { 0.25f, -0.5f, 0.75f, 1.0f })
         return false;
+    if (pulse)
+    {
+        const auto now = GetTickCount64();
+        pulse->start.store (now);
+        if (! pulse->applies (pulse->key, now) || pulse->applies (testClass, now)
+            || pulse->applies (pulse->key, now - 1) || pulse->applies (pulse->key, now + pulse->durationMs))
+            return false;
+        capture->APOProcess (1, &from, 1, &to);
+        if (result != std::array<float, 4> { 0.0625f, -0.125f, 0.1875f, 1.0f })
+            return false;
+        capture->APOProcess (1, &from, 1, &from);
+        if (source != std::array<float, 4> { 0.0625f, -0.125f, 0.1875f, 0.0f })
+            return false;
+        pulse->start.store (now - pulse->durationMs);
+        source = original;
+        capture->APOProcess (1, &from, 1, &to);
+        if (result != std::array<float, 4> { 0.25f, -0.5f, 0.75f, 1.0f })
+            return false;
+    }
     a.u32BufferFlags = BUFFER_SILENT;
     capture->APOProcess (1, &from, 1, &to);
     return b.u32ValidFrameCount == 3 && b.u32BufferFlags == BUFFER_SILENT
         && result == std::array<float, 4> { 0, 0, 0, 1 } && SUCCEEDED (configuration->UnlockForProcess());
+}
+
+// Stand-in for audiodg. Only a synthetic thread activity and the in-memory Devices above.
+void checkStreamProbe (HMODULE module, PCWSTR key)
+{
+    using namespace apo::probe;
+    const auto getClass = std::bit_cast<decltype (&DllGetClassObject)> (GetProcAddress (module, "DllGetClassObject"));
+    ComPtr<IClassFactory> factory;
+    require (getClass && getClass (testClass, IID_PPV_ARGS (&factory)) == CLASS_E_CLASSNOTAVAILABLE);
+    require (SUCCEEDED (getClass (classId, IID_PPV_ARGS (&factory))));
+    const auto devices = wrl::Make<Devices>();
+    require (devices != nullptr);
+    GUID id {};
+    require (SUCCEEDED (CLSIDFromString (key, &id)) && id != GUID_NULL);
+    auto previous = id;
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_SET_ID, &previous) == ERROR_SUCCESS);
+    {
+        ComPtr<IAudioProcessingObject> invalid;
+        require (SUCCEEDED (factory->CreateInstance (nullptr, IID_PPV_ARGS (&invalid))));
+        require (invalid->Initialize (0, nullptr) == E_INVALIDARG);
+    }
+    require (checkPassthrough (*factory.Get(), *devices.Get(), AUDIO_SIGNALPROCESSINGMODE_DEFAULT, classId));
+    devices->flow = eRender;
+    require (checkDiscovery<APOInitSystemEffects2> (*factory.Get(), *devices.Get(), classId));
+    require (checkDiscovery<APOInitSystemEffects3> (*factory.Get(), *devices.Get(), classId));
+    require (checkPassthrough (*factory.Get(), *devices.Get(), AUDIO_SIGNALPROCESSINGMODE_RAW, classId));
+    const PulseName name (GetCurrentProcessId());
+    const apo::Handle mapping (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof (GainPulse), name.text));
+    require (mapping && GetLastError() != ERROR_ALREADY_EXISTS);
+    auto* view = MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (GainPulse));
+    require (view != nullptr);
+    auto* pulse = new (view) GainPulse {};
+    pulse->key = id;
+    require (checkPassthrough (*factory.Get(), *devices.Get(), AUDIO_SIGNALPROCESSINGMODE_DEFAULT, classId, pulse));
+    require (UnmapViewOfFile (view) != FALSE);
+    require (checkPassthrough<APOInitSystemEffects3> (*factory.Get(), *devices.Get(), AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS, classId));
+    GUID current {};
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_SET_ID, &current) == ERROR_SUCCESS && current == id);
+    require (checkPassthrough (*factory.Get(), *devices.Get(), AUDIO_SIGNALPROCESSINGMODE_DEFAULT, classId));
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &previous) == ERROR_SUCCESS);
 }
 
 void checkWithoutSession (IClassFactory& factory, Devices& devices)
@@ -267,11 +332,11 @@ void checkAggregation (IClassFactory& factory)
 class Stream
 {
 public:
-    explicit Stream (IClassFactory& factory)
+    explicit Stream (IClassFactory& factory, REFCLSID clsid = testClass)
     {
         require (SUCCEEDED (factory.CreateInstance (nullptr, IID_PPV_ARGS (&object))));
         require (SUCCEEDED (object.As (&configuration)) && SUCCEEDED (object.As (&capture)));
-        init.APOInit = { sizeof (init), testClass };
+        init.APOInit = { sizeof (init), clsid };
         init.AudioProcessingMode = AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS;
     }
 
@@ -412,6 +477,143 @@ private:
     ComPtr<IAudioProcessingObjectRT> capture;
     std::array<float, frames * 2> data {};
 };
+
+TRACELOGGING_DEFINE_PROVIDER (testClient, "VstConnector.TestClient",
+    (0xb4db42cb, 0x7780, 0x47c6, 0x95, 0x44, 0x51, 0x75, 0xa4, 0x7f, 0xe5, 0xd9));
+
+void checkContinuous (HMODULE module)
+{
+    const auto getClass = std::bit_cast<decltype (&DllGetClassObject)> (GetProcAddress (module, "DllGetClassObject"));
+    ComPtr<IClassFactory> factory;
+    require (getClass && SUCCEEDED (getClass (apo::streamClass, IID_PPV_ARGS (&factory))));
+    const auto devices = wrl::Make<Devices>();
+    devices->flow = eRender;
+    devices->id = L"synthetic-output";
+    GUID id {}, other {};
+    require (SUCCEEDED (CoCreateGuid (&id)) && SUCCEEDED (CoCreateGuid (&other)));
+    Stream target (*factory.Get(), apo::streamClass), control (*factory.Get(), apo::streamClass);
+    auto previous = id;
+    require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_SET_ID, &previous));
+    require (SUCCEEDED (target.initialize (*devices.Get())));
+    require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &other));
+    require (SUCCEEDED (control.initialize (*devices.Get())));
+    require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &previous));
+    target.lock();
+    control.lock();
+    apo::SessionPlace place;
+    require (apo::streamPlace (place, id, true));
+    apo::Handle mapping (OpenFileMappingW (FILE_MAP_READ, FALSE, apo::SessionNames (place.name, 0).block));
+    require (mapping != nullptr);
+    apo::View view (static_cast<apo::Exchange*> (MapViewOfFile (mapping.get(), FILE_MAP_READ, 0, 0, sizeof (apo::Exchange))));
+    require (view && view->left && ! TraceLoggingRegister (testClient));
+    for (int i = 0; i < 400 && view->left; ++i)
+    {
+        target.expectUnprocessed (0.001f, 0.001f);
+        TraceLoggingWriteActivity (testClient, "IAudioRenderClient::GetBuffer", &id, nullptr);
+        TraceLoggingWriteActivity (testClient, "IAudioRenderClient::ReleaseBuffer", &id, nullptr);
+        Sleep (20);
+    }
+    TraceLoggingUnregister (testClient);
+    require (! view->left);
+    // A distinct first block makes the one-block delay unambiguous even with alternating polarity.
+    float level = 0.00075f;
+    control.expectUnprocessed (level, level);
+    target.expectSilence (level);
+    unsigned stages {};
+    for (int i = 0; i < 180; ++i)
+    {
+        Sleep (10);
+        for (int j = 0; j < 100 && view->state != apo::Exchange::State::output; ++j) Sleep (1);
+        require (view->state == apo::Exchange::State::output);
+        const auto next = i % 2 == 0 ? -0.001f : 0.001f;
+        control.expectUnprocessed (next, next);
+        const auto gain = view->stereo[0][0] / level;
+        require (gain == 0.25f || gain == 0.5f || gain == 1.0f);
+        stages |= gain == 1.0f ? 4u : gain == 0.5f ? 2u : 1u;
+        target.expectUnprocessed (next, level * gain);
+        level = next;
+    }
+    require (! view->lost && stages == 7);
+    // Simulate a host that misses one deadline on the second stream, then replies late.
+    require (apo::streamPlace (place, other, true));
+    apo::Handle lateMap (OpenFileMappingW (FILE_MAP_WRITE, FALSE, apo::SessionNames (place.name, 0).block));
+    require (lateMap != nullptr);
+    apo::View late (static_cast<apo::Exchange*> (MapViewOfFile (lateMap.get(), FILE_MAP_WRITE, 0, 0, sizeof (apo::Exchange))));
+    apo::BlockFormat format;
+    require (late && late->left && apo::attach (*late, devices->id, format));
+    control.expectSilence (level);
+    require (late->state == apo::Exchange::State::input);
+    control.expectUnprocessed (-level, -level);
+    require (late->lost == 1);
+    late->state = apo::Exchange::State::output;
+    control.expectSilence (-level);
+    require (late->state == apo::Exchange::State::input && late->stereo[0][0] == -level);
+    late->state = apo::Exchange::State::output;
+    control.expectUnprocessed (level, -level);
+    late->left = 1;
+    control.expectUnprocessed (-level, -level);
+    require (late->lost == 1);
+    control.unlock();
+    target.unlock();
+}
+
+void checkProfileStream (HMODULE module, PCWSTR key)
+{
+    using namespace apo::probe;
+    const auto getClass = std::bit_cast<decltype (&DllGetClassObject)> (GetProcAddress (module, "DllGetClassObject"));
+    ComPtr<IClassFactory> factory;
+    require (getClass && SUCCEEDED (getClass (classId, IID_PPV_ARGS (&factory))));
+    const auto devices = wrl::Make<Devices>();
+    require (devices != nullptr);
+    devices->flow = eRender;
+    devices->id = L"synthetic-output";
+    GUID id {};
+    require (SUCCEEDED (CLSIDFromString (key, &id)) && id != GUID_NULL);
+    apo::SessionPlace place;
+    require (streamName (place.name, id, true));
+    const std::wstring prefix (place.name);
+    apo::Handle ready (OpenEventW (EVENT_MODIFY_STATE, FALSE, (prefix + L"-ready").c_str()));
+    apo::Handle step (OpenEventW (SYNCHRONIZE, FALSE, (prefix + L"-step").c_str()));
+    const PulseName name (GetCurrentProcessId());
+    require (ready && step && name.text[0] == L'L');
+    apo::Handle mapping (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof (GainPulse), name.text));
+    require (mapping && GetLastError() != ERROR_ALREADY_EXISTS);
+    auto* view = MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (GainPulse));
+    require (view != nullptr);
+    auto* pulse = new (view) GainPulse {};
+    pulse->key = id;
+    pulse->vst = true;
+    require (SUCCEEDED (CoCreateGuid (&pulse->reference)));
+    Stream target (*factory.Get(), classId), control (*factory.Get(), classId);
+    auto previous = id;
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_SET_ID, &previous) == ERROR_SUCCESS);
+    require (SUCCEEDED (target.initialize (*devices.Get())));
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &pulse->reference) == ERROR_SUCCESS);
+    require (SUCCEEDED (control.initialize (*devices.Get())));
+    require (EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &previous) == ERROR_SUCCESS);
+    target.lock();
+    control.lock();
+    target.expectUnprocessed (0.001f, 0.001f);
+    require (SetEvent (ready.get()) && WaitForSingleObject (step.get(), 4000) == WAIT_OBJECT_0);
+    pulse->start = GetTickCount64();
+    float level = 0.001f;
+    target.expectSilence (level);
+    for (int i = 0; i < 128; ++i)
+    {
+        control.expectUnprocessed (level, level);
+        require (WaitForSingleObject (step.get(), 4000) == WAIT_OBJECT_0);
+        target.expectUnprocessed (-level, level * 0.25f);
+        level = -level;
+    }
+    // No answer to request 129: this and all later calls must pass the current packet.
+    target.expectUnprocessed (0.002f, 0.002f);
+    target.expectUnprocessed (-0.001f, -0.001f);
+    control.expectUnprocessed (0.001f, 0.001f);
+    require (pulse->applies (id, GetTickCount64()));
+    control.unlock();
+    target.unlock();
+    require (UnmapViewOfFile (view) != FALSE);
+}
 
 /** The host process does what it is asked to do and says when it is done. */
 class Host
@@ -627,16 +829,27 @@ int wmain (int argc, wchar_t** argv)
 {
     if (argc != 3)
         return 1;
+    const bool profile = wcscmp (argv[1], L"--stream-profile") == 0;
+    const bool probe = profile || wcscmp (argv[1], L"--stream-probe") == 0;
 
     try
     {
-        setMinimumWorkingSet (enoughToLock);
-        const auto module = LoadLibraryExW (TEST_APO_DLL, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (! profile) setMinimumWorkingSet (enoughToLock);
+        const bool continuous = ! wcscmp (argv[1], L"--continuous");
+        const auto dll = continuous ? STREAM_DLL : probe ? STREAM_PROBE_DLL : TEST_APO_DLL;
+        const auto module = LoadLibraryExW (dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         require (module != nullptr);
-        run (module, argv[1], _wtoi (argv[2]));
+        if (continuous)
+            checkContinuous (module);
+        else if (profile)
+            checkProfileStream (module, argv[2]);
+        else if (probe)
+            checkStreamProbe (module, argv[2]);
+        else
+            run (module, argv[1], _wtoi (argv[2]));
         const auto canUnload = std::bit_cast<decltype (&DllCanUnloadNow)> (GetProcAddress (module, "DllCanUnloadNow"));
         require (canUnload && canUnload() == S_OK);
-        require (FreeLibrary (module) != FALSE && GetModuleHandleW (TEST_APO_DLL) == nullptr);
+        require (FreeLibrary (module) != FALSE && GetModuleHandleW (dll) == nullptr);
     }
     catch (const FailedCheck& failed)
     {

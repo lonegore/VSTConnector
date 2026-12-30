@@ -4,6 +4,8 @@
 #include "ui/DropDown.h"
 #include "ui/Widgets.h"
 
+void openRecordingDevices();
+
 /** A list of audio devices that keeps showing the chosen one while it is disconnected. */
 class DeviceBox final : public DropDown
 {
@@ -63,6 +65,8 @@ private:
     AppController::Page page = AppController::Page::cable;
     DeviceBox deviceBox;
     TrackSlider levelSlider;
+    PushButton applyLevel;
+    juce::String levelDevice;
     TextLabel levelLabel { theme::secondaryText, juce::Justification::centredRight };
     PushButton listenButton { theme::Icon::headphones };
 };

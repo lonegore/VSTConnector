@@ -7,6 +7,7 @@
 #include <juce_core/juce_core.h>
 
 #include <memory>
+#include <optional>
 #include <windows.h>
 
 #include <audioclient.h>
@@ -19,6 +20,31 @@ namespace wasapi
 {
 
 using Microsoft::WRL::ComPtr;
+
+// The SDK omits IPolicyConfig. Preserve the Windows 10/11 vtable up to the two calls we use.
+struct __declspec(uuid("F8679F50-850A-41CF-9C72-430F290290C8")) PolicyConfig : IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode() = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue (PCWSTR, BOOL, const PROPERTYKEY&, const PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint (LPCWSTR id, ERole role) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility (LPCWSTR id, BOOL enabled) = 0;
+};
+
+inline ComPtr<PolicyConfig> audioPolicy()
+{
+    constexpr CLSID client { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
+    ComPtr<PolicyConfig> policy;
+    CoCreateInstance (client, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (&policy));
+    return policy;
+}
 
 struct CoTaskMemDeleter
 {
@@ -49,6 +75,10 @@ private:
 juce::Result failure (Text operation, HRESULT code);
 
 HRESULT createEnumerator (ComPtr<IMMDeviceEnumerator>& enumerator);
+juce::String readId (IMMDevice& device);
+inline constexpr PROPERTYKEY sarIdentityKey { { 0xf4b15b6f, 0x8c3f, 0x48b6, { 0xa1, 0x15, 0x42, 0xfd, 0xe1, 0x9e, 0xf0, 0x5b } }, 0 };
+// An empty string is a device without the property. A failed read leaves the identity unknown.
+std::optional<juce::String> sarId (IPropertyStore& properties);
 HRESULT activateClient (const juce::String& endpointId, ComPtr<IAudioClient3>& client);
 
 /** Shared mode always mixes in float32; anything else is reported as unsupported. */

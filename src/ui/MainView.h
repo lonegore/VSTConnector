@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/CatalogPanel.h"
+#include "ui/CablePage.h"
 #include "ui/AsioPanel.h"
 #include "ui/ChainPanel.h"
 #include "ui/DevicePanels.h"
@@ -23,6 +24,9 @@ public:
     Workspace& panels() noexcept { return workspace; }
 
     void openSheet (std::unique_ptr<Sheet> sheet);
+    bool canOpenSheet() const noexcept { return sheet == nullptr && ! cablePage.confirming(); }
+    CablePage& virtualCablePage() noexcept { return cablePage; }
+    void openVirtualDevices();
     void openSettings();
     void showDirectPage (bool show) { showPage (show ? AppController::Page::direct : AppController::Page::cable); }
     void showPage (AppController::Page);
@@ -58,9 +62,10 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
     void timerCallback() override;
     void closeSheet();
+    void confirmApoChange (bool repair);
     ProfileStore::Entry selectedProfile() const;
     void saveProfile (bool asCopy);
-    void askForNewProfile();
+    void askForNewProfile (std::vector<EffectRecord> effects = {});
     void positionPages();
     void finishPageTurn();
     bool showingApo() const;
@@ -73,8 +78,9 @@ private:
     struct Tab final : PushButton
     {
         void paintButton (juce::Graphics&, bool, bool) override;
-    } cableTab, directTab, asioTab, voiceTab;
+    } cableTab, directTab, asioTab, voiceTab, virtualDevices;
     juce::Component pages;
+    CablePage cablePage;
     DirectPage directPage;
     AudioPanel audioPanel;
     MonitorPanel monitorPanel;
