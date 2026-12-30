@@ -76,7 +76,8 @@ Listen state and input meter while its output goes silent. Check the first UI up
 before the engine responds and verify that **Unmute** restores sound. The separate
 VST safeguard in **Tools → Channels** takes effect on **Apply**. Check intermediate wheel
 frames for the list and the settings column, and confirm that scrolling over an enabled
-slider leaves its parent stationary. The engine, monitoring and ASIO send levels use **Apply**.
+slider leaves its parent stationary. Engine settings and the monitoring level use **Apply**.
+The ASIO guitar send changes immediately on drag or wheel (1 dB per step). Double-click resets it to 0 dB.
 Voice speed, slowdown limit and sensitivity change immediately. `Ui` sets 0.85×,
 10 s and −6 dB on a simulated microphone and checks the resulting speech delay.
 In `voice-small`, check that the speed control and the status strip both show

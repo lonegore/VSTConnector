@@ -34,7 +34,10 @@ public:
             verifyWindow (options, studio);
         });
         if (juce::SystemStats::getEnvironmentVariable ("VSTC_SNAPSHOTS", {}).isNotEmpty())
-            snapshotOverview (folder.path.getChildFile ("overview"));
+        {
+            snapshotOverview (folder.path.getChildFile ("overview"), Scene::overview);
+            snapshotOverview (folder.path.getChildFile ("microphone"), Scene::microphone);
+        }
         verifyDropDown();
         verifyToggle (lookAndFeel);
         verifyMeter();
@@ -101,7 +104,8 @@ private:
     static constexpr const char* effectNames[] = { "Air", "Echo Remover", "Clarity", "Voice Comp", "Noise Gate", "Tone EQ",
                                                    "De-Esser", "Studio Limiter", "Tape Colour", "Test Gain" };
 
-    void prepareData (const juce::File& root, const test::Studio& studio, bool overview = false)
+    enum class Scene { tests, overview, microphone };
+    void prepareData (const juce::File& root, const test::Studio& studio, Scene scene = Scene::tests)
     {
         beginTest ("The window works with a full chain and catalogue");
         PluginHost host;
@@ -129,7 +133,7 @@ private:
             profile.effects.push_back (std::move (effect));
         }
 
-        if (overview)
+        if (scene != Scene::tests)
         {
             ApplicationAudio audio (AppPaths { data });
             const auto example = [&] (const juce::String& exe, const juce::String& presetName, const juce::String& effect)
@@ -143,12 +147,15 @@ private:
                 expect (audio.save ({ "C:\\Apps\\" + exe, studio.phones.id, preset.id, false, false, true }));
             };
             example ("Discord.exe", "Discord", "Compressor");
-            example ("chrome.exe", "Browser EQ", "Dynamic EQ");
-            example ("Spotify.exe", "Music", "Stereo Width");
-            profile.effects = { profile.effects[1], profile.effects[3], profile.effects[7] };
+            if (scene == Scene::overview)
+            {
+                example ("chrome.exe", "Browser EQ", "Dynamic EQ");
+                example ("Spotify.exe", "Music", "Stereo Width");
+                profile.effects = { profile.effects[1], profile.effects[3], profile.effects[7] };
+            }
         }
         expect (ProfileStore (data.getChildFile ("profiles")).save (profile).wasOk());
-        if (! overview)
+        if (scene == Scene::tests)
         {
             Profile music;
             music.name = "Music";
@@ -194,11 +201,11 @@ private:
         expect (catalog.save (data.getChildFile ("cache").getChildFile ("plugins.xml")).wasOk());
     }
 
-    void snapshotOverview (const juce::File& root)
+    void snapshotOverview (const juce::File& root, Scene scene)
     {
         test::Studio::run (root, [&] (const test::Studio& studio, const AppController::Options& options)
         {
-            prepareData (root, studio, true);
+            prepareData (root, studio, scene);
             AppController controller (options);
             controller.launch();
             auto& routes = controller.directRoutes();
@@ -240,9 +247,9 @@ private:
                 expect (direct != nullptr);
                 if (! direct) return;
                 preview (preview, *direct);
-                expectEquals (apps, 3);
+                expectEquals (apps, scene == Scene::overview ? 3 : 1);
                 // A controller refresh would replace the simulated states with the disabled rules.
-                expect (test::snapshotNow (view, juce::String ("overview-") + code));
+                expect (test::snapshotNow (view, juce::String (scene == Scene::overview ? "overview-" : "direct-") + code));
             }
         });
     }
@@ -511,17 +518,18 @@ private:
             microphones->setSelectedItemIndex (1, juce::sendNotificationSync);
             view.refresh();
             expect (slider->isEnabled() && slider->getTooltip() == tr (Text::asioGuitarLevelHint));
-            slider->setValue (-6, juce::sendNotificationSync);
-            expectEquals (guitar.sendLevelDb(), 0);
-            view.refresh();
-            findButton (*panel, tr (Text::cableApply))->onClick();
+            expect (! findButton (*panel, tr (Text::cableApply)) && slider->getWidth() == microphones->getWidth());
+            slider->setValue (-7, juce::sendNotificationSync);
+            expectEquals (guitar.sendLevelDb(), -7);
+            const auto point = slider->getLocalBounds().getCentre().toFloat();
+            slider->mouseWheelMove ({ juce::Desktop::getInstance().getMainMouseSource(), point, {}, juce::MouseInputSource::defaultPressure,
+                0, 0, 0, 0, slider, slider, juce::Time::getCurrentTime(), point, {}, 0, false }, { 0, 0.1f, false, false, false });
             expectEquals (guitar.sendLevelDb(), -6);
             expect (! controller.notice (AppController::Page::asio));
             view.refresh();
+            expectEquals (slider->getValue(), -6.0);
             snapshot (view, "asio-mix-" + code);
             slider->setValue (slider->getDoubleClickReturnValue(), juce::sendNotificationSync);
-            expectEquals (guitar.sendLevelDb(), -6);
-            findButton (*panel, tr (Text::cableApply))->onClick();
             expectEquals (guitar.sendLevelDb(), 0);
             microphones->setSelectedItemIndex (0, juce::sendNotificationSync);
             view.refresh();
@@ -988,7 +996,7 @@ private:
                         expect (meters[0]->getBottom() - LevelMeter::deviceBarHeight == box->getBottom() + 2
                                 && meters[0]->getX() + LevelMeter::deviceLabelWidth == box->getX()
                                 && meters[0]->getRight() == box->getRight(), "The bar sits below the selector and matches its width");
-                snapshot (view, "direct-" + code);
+                snapshot (view, "direct-group-" + code);
                 view.setSize (MainView::preferredWidth, MainView::preferredHeight);
                 verifyVoice (controller, view, code, studio);
                 verifyAsio (controller, view, code);
@@ -2188,8 +2196,20 @@ private:
             expectEquals (sheet->enginePanel().getHeight(), 298, "Engine keeps its full height while the column scrolls");
             if (height == 825 || height == 784)
                 snapshot (view, "virtual-fixed-" + juce::String (height) + "-" + code);
-            if (height == 825)
+            if (height == 825 && juce::SystemStats::getEnvironmentVariable ("VSTC_SNAPSHOTS", {}).isNotEmpty())
+            {
+                VirtualCable browser { "Browser" }, music { "Music" };
+                browser.listen = music.listen = true;
+                browser.destination = music.destination = "*";
+                browser.mix.db = -6;
+                music.mix.db = -12;
+                expect (controller.saveCables ({ first, browser, music }).wasOk());
+                sheet->refresh();
+                expectEquals (sheet->listPanel().getNumChildComponents(), 3);
                 snapshot (view, "virtual-aligned-" + code);
+                expect (controller.saveCables ({ first }).wasOk());
+                sheet->refresh();
+            }
         }
         view.setSize (MainView::minimumWidth, MainView::minimumHeight);
         const auto cablePage = AppController::Page::virtualCable;

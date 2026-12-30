@@ -71,7 +71,7 @@ body:has(.vc.wide) { overflow: hidden }
 @container (min-width: 921px) {
   .vc .board { height: var(--height); padding-right: 12px }
   .vc.wide .board { height: max(var(--height), 100dvh - 174px) }
-  .vc.wide :is(.mode-0, .mode-1) .board { height: max(var(--height), 100dvh - 227px) }
+  .vc.wide :is(.mode-0, .mode-1, .mode-4) .board { height: max(var(--height), 100dvh - 227px) }
   .vc .column { flex: var(--size); overflow: hidden auto; scrollbar-color: #464646 transparent; scrollbar-width: thin }
   .vc .column > .panel { flex: none }
   .vc .column > :is(.chain, .catalog, .apo) { flex: 1 0 230px; min-height: 0 }
@@ -193,7 +193,8 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .scroll p { color: var(--quiet); padding-top: 16px }
 .vc .apo-tools { flex-wrap: wrap; margin: 10px 0 12px }
 .vc .apo-tools button { min-width: 135px }
-.vc .apo-tools [data-action=run] { margin-left: auto }
+.vc .apo-tools :is([data-action=run], [data-action=cable-mute]) { margin-left: auto }
+.vc .apo-tools :is([data-action=cables], [data-action=back]) { min-width: 185px }
 .vc .apo { min-height: 446px }
 .vc .mode-1 .catalog { height: 615px }
 .vc .apo > .scroll { position: relative; overflow-anchor: none; isolation: isolate }
@@ -233,6 +234,35 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .apo-info { color: var(--lime); padding: 10px 0; font-size: 13px }
 .vc .apo .fx-list { max-height: 172px; margin-bottom: 6px }
 .vc .apo .chain-foot { display: none }
+.vc .mode-4 { --height: 625px }
+.vc .cables .device-head { position: relative; gap: 5px }
+.vc .cables .device-head button { border: none; background: transparent }
+.vc .cables .device-head [data-action=cable-power] { border: var(--edge) }
+.vc .cables .device-head [data-action=cable-power][aria-pressed=false] { color: var(--quiet) }
+.vc .cables .device-head [data-action=select-cable] { flex: 1.5; min-width: 0; padding-bottom: 12px }
+.vc .cables [data-action=select-cable] span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vc .cables .field { font-size: 0 }
+.vc .cables .field select, .vc .cables .pair .field { font-size: 14px }
+.vc .cables .pair { padding: 8px 8px 14px; flex-wrap: wrap }
+.vc .cables .pair .field { flex-basis: 110px }
+.vc .cables .meter { position: absolute; bottom: 1px; left: 100px; width: calc(60% - 95px); pointer-events: none; font-size: 11px }
+.vc .cables .meter i { order: 1; height: 4px }
+.vc .mode-4 .meter i { scale: var(--level) 1; transform-origin: left }
+.vc .mode-4 .live i::before { animation-delay: var(--phase) }
+.vc .mix, .vc .engine { min-height: 288px; gap: 6px; justify-content: space-between }
+.vc .mode-4 :is(.mix, .engine) :is(select, .pair button) { min-height: 31px; padding-block: 2px }
+.vc .mix strong { color: var(--lime); font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vc .mix .stereo { display: flex; gap: 10px; align-items: center }
+.vc .stereo .meter { flex: 1; margin: 0 }
+.vc .stereo .meter i { max-width: none }
+.vc .mix .control { grid-template-columns: 90px 1fr 60px }
+.vc .mix .slider { grid-area: 1 / 2; height: 28px }
+.vc .mix .reading { grid-area: 1 / 3; text-align: right }
+.vc .mix .field, .vc .engine .field { grid-template-columns: 90px 1fr; align-items: center; color: inherit }
+.vc .mix .pair .field { flex: 1.65 }
+.vc .engine .field { grid-template-columns: 42% 1fr }
+.preview dialog [type=text] { padding: 6px; border: var(--edge); background: #101010; color: inherit; cursor: text }
+.preview dialog a { color: var(--lime) }
 .vc .status { padding: 11px 14px; border-top: 1px solid #252525; color: var(--quiet); font-size: 13px; flex-wrap: wrap }
 .vc .status span:first-child { color: #ddd }
 .vc .status span + span { border-left: var(--edge); padding-left: 12px }
@@ -242,8 +272,6 @@ body:has(.vc.wide) { overflow: hidden }
   box-shadow: 0 18px 64px #0009; overflow-wrap: anywhere;
 }
 .preview dialog::backdrop { background: #000a }
-.preview dialog:has(img) { width: min(1120px, 94vw) }
-.preview dialog img { display: block; width: 100%; margin-bottom: 12px }
 .preview h3 { margin: 0 0 18px; font-size: 18px }
 .preview .options { display: grid; gap: 12px; border: var(--edge); padding: 14px; grid-template-columns: minmax(0, 1fr) }
 .preview dialog p { color: var(--quiet) }
@@ -259,7 +287,8 @@ body:has(.vc.wide) { overflow: hidden }
 }
 @container (max-width: 920px) {
   .vc .board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 14px 12px; align-items: start }
-  .vc .mode-1 .board, .vc .column:only-child { grid-template-columns: minmax(0, 1fr) }
+  .vc :is(.mode-1, .mode-4) .board, .vc .column:only-child { grid-template-columns: minmax(0, 1fr) }
+  .vc .cables { min-height: 184px; max-height: 420px }
   .vc .column:nth-child(3), .vc .column:only-child { grid-column: 1 / -1 }
   .vc .workspace .catalog { height: 360px }
   .vc .titlebar { flex-wrap: wrap }
@@ -279,7 +308,7 @@ body:has(.vc.wide) { overflow: hidden }
   .vc .tabs button { min-height: 40px; padding: 4px }
   .vc .apo-tools { display: grid; grid-template-columns: 1fr 1fr }
   .vc .apo-tools button { min-width: 0; padding-inline: 3px; margin: 0 }
-  .vc .apo-tools [data-action=run] { margin: 0 }
+  .vc .apo-tools :is([data-action=run], [data-action=cable-mute], [data-action=cables], [data-action=back]) { margin: 0; min-width: 0 }
   .vc .status { padding-inline: 6px }
   .vc .status span:nth-child(n+3) { display: none }
   .vc .profiles .field { gap: 5px; min-width: 0 }
@@ -291,6 +320,9 @@ body:has(.vc.wide) { overflow: hidden }
   .vc .asio { gap: 6px }
 }
 @container (max-width: 560px) {
+  .vc .cables .device-head .field { flex-basis: calc(100% - 62px); margin-left: 24px }
+  .vc .cables .meter { top: 26px; bottom: auto; width: calc(100% - 110px) }
+  .vc .cables .device-head [data-action=select-cable] { min-height: 40px }
   .vc .device-head { flex-wrap: wrap; padding-bottom: 5px; row-gap: 4px }
   .vc .device-head .endpoint { --label-width: 53px; flex-basis: calc(100% - 100px) }
   .vc .endpoint .field { font-size: 12px }
@@ -300,6 +332,13 @@ body:has(.vc.wide) { overflow: hidden }
   .vc .voice .pair { flex-wrap: wrap }
   .vc .voice .pair > * { flex: 1 1 125px }
   .vc .voice .pair button { flex-basis: 110px }
+}
+@container (max-width: 355px) {
+  .vc .mix .pair, .vc .engine .pair { flex-wrap: wrap }
+  .vc .mix .pair .field { flex-basis: 100% }
+  .vc .engine .pair button { flex-basis: 90px }
+  .vc .mix .control { grid-template-columns: 78px 1fr 52px }
+  .vc .mix .field, .vc .engine .field { grid-template-columns: 40% minmax(0, 1fr) }
 }
 @container (max-width: 295px) {
   .vc .fx { gap: 3px; padding-inline: 0 }

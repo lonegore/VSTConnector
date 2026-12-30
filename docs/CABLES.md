@@ -4,7 +4,7 @@
 
 Чтобы передать звук приложения в OBS или голосовой чат, создай кабель. Приложение отправит звук на устройство воспроизведения, а в OBS или чате можно будет выбрать одноимённое устройство записи. Для обработки звука только в наушниках попробуй SFX на вкладке **Без кабеля**.
 
-![Кабель Discord и параметры прослушивания](screenshots/0.6.1/virtual-aligned-ru.png)
+![Кабели Discord, Browser и Music. Справа — настройки Discord](screenshots/0.6.1/virtual-aligned-ru.png)
 
 1. Открой **Через кабель → Виртуальный кабель**. Для возврата нажми **← К обработке** или `Esc`. Если SAR отсутствует, установи подписанный драйвер через панель движка. При создании первого кабеля Windows может запросить разрешение на установку службы.
 2. Нажми **+ Добавить кабель**. Введи уникальное имя, например Browser. Выбери формат Windows и выход для прослушивания. По умолчанию кабель включится сразу, а звук пойдёт на стандартный выход Windows. Чтобы только сохранить настройки, сними флажок **Включить кабель после создания**. Нажми **Создать кабель**.
@@ -54,7 +54,7 @@
 
 Use **Virtual cable** to send an app's sound to OBS or voice chat. The app plays to one end of the cable. Select the recording device with the same name in OBS or your chat app. If you only need effects in your headphones, try SFX on the **Cable-free** tab.
 
-![Discord cable and monitoring settings](screenshots/0.6.1/virtual-aligned-en.png)
+![Discord, Browser and Music cables with monitoring settings for Discord](screenshots/0.6.1/virtual-aligned-en.png)
 
 1. Open **Via cable → Virtual cable**. Use **← Back to effects** or `Esc` to return. If needed, install the signed SAR driver from the engine panel. Windows may ask for permission to install the service when you create the first cable.
 2. Click **+ Add cable**. Enter a unique name such as Browser, choose the Windows format and select where to listen. By default the cable starts immediately, with monitoring on the Windows default output. Clear **Enable cable after creation** to save the settings for later. Click **Create cable**.

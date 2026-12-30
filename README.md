@@ -110,6 +110,8 @@ instrument input and headphone pair. Add amp and cabinet plugins and click **Sta
 To share guitar and voice together, use **Send to microphone** with an APO mic.
 The guitar is mixed in after the voice effects. [ASIO setup and latency](docs/ASIO.md#guitar-through-asio)
 
+![ASIO guitar input with an amp, cabinet, delay and reverb](docs/screenshots/0.6.1/asio-en.png)
+
 ## Plugins and profiles
 
 Mix VST2 and VST3 in one chain. Drag effects to reorder them and use **Bypass all** to compare.

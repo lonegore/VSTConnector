@@ -9,8 +9,8 @@ const number = (value, digits = 1) => value.toFixed(digits).replace('.', t('.', 
 const ms = t('ms', 'мс'), seconds = t('s', 'с'), hz = t('Hz', 'Гц');
 const tabs = [t('Via cable', 'Через кабель'), t('Cable-free', 'Без кабеля'), 'ASIO', t('Voice speed', 'Скорость голоса')];
 const inputs = ['Studio USB Microphone', 'Headset Microphone', 'Line In'];
-const outputs = ['Line 1 (Virtual Audio Cable)', 'Studio Headphones', 'USB Speakers',
-  'Discord (Virtual Audio Cable)', 'Browser (Virtual Audio Cable)'];
+const baseOutputs = ['Line 1 (Virtual Audio Cable)', 'Studio Headphones', 'USB Speakers'];
+let outputs;
 const profileLabel = t('Profile', 'Профиль');
 const start = t('Start', 'Запустить'), stop = t('Stop', 'Остановить');
 const settings = t('Settings', 'Настройки'), profiles = t('Profiles…', 'Профили…');
@@ -18,6 +18,8 @@ const close = t('Close', 'Закрыть'), remove = t('Remove', 'Удалить
 const input = t('Input', 'Вход'), output = t('Output', 'Выход');
 const devices = t('Audio devices', 'Аудиоустройства');
 const virtualCable = t('Virtual cable', 'Виртуальный кабель');
+const cablePage = 4;
+const tabIndex = () => page === cablePage ? 0 : page;
 const soundSettings = t('Windows sound settings…', 'Параметры звука Windows…');
 const plugins = t('Plugins', 'Плагины'), folders = t('Folders', 'Папки');
 const catalog = {
@@ -44,15 +46,15 @@ const effect = name => ({ name, on: name !== 'Tape Colour', mix: 100, gain: 0 })
 const rack = (profile = 'Voice chat') => ({
   profile: Object.keys(presets).indexOf(profile), chains: Object.values(presets).map(list => list.map(effect)), bypass: false
 });
-const device = (out, index = 0) => {
-  const profile = out ? ({ 3: 'Discord', 4: 'Browser' }[index] ?? 'Music') : 'Voice chat';
+const device = (out, index = 0, profile = out ? 'Music' : 'Voice chat') => {
   return { ...rack(profile), out, index, enabled: !out, folded: out };
 };
 const layouts = [
   [['audio', 'monitor'], ['chain'], ['catalog']],
   [['apo', 'monitor'], ['catalog']],
   [['asio'], ['chain'], ['catalog']],
-  [['voice'], ['signal', 'monitor']]
+  [['voice'], ['signal', 'monitor']],
+  [['cables'], ['mix', 'engine']]
 ];
 let pages, page, muted, preferences;
 function reset() {
@@ -62,13 +64,21 @@ function reset() {
     query: '', expanded: new Set(i === 2 ? [] : ['Northwind'])
   }));
   pages[0].rack = rack();
-  Object.assign(pages[1], { devices: [device(false), device(true, 1), device(true, 3), device(true, 4)], selected: 0 });
+  Object.assign(pages[1], { devices: [device(false), device(true, 1),
+    device(true, 3, 'Discord'), device(true, 4, 'Browser')], selected: 0 });
   pages[2].rack = rack('Guitar');
   pages[2].fields.buffer = 1;
+  pages[2].fields.send = 1;
+  pages[2].fields.guitar = -6;
   pages[3].sources = [
     { speed: 80, limit: 2, sensitivity: 0, run: true, delay: .39 },
     { speed: 90, limit: 10, sensitivity: 0, run: false, delay: 0 }
   ];
+  Object.assign(pages[cablePage], {
+    devices: [cable('Discord', 1), cable('Browser', 2, -6), cable('Music', 3, -12)], selected: 0,
+    engine: { ...enginePresets[0] }, draft: { ...enginePresets[0] }
+  });
+  updateOutputs();
   muted = false;
   preferences = {};
   page = 0;
@@ -80,7 +90,8 @@ const currentRack = () => page === 1 ? active().devices[active().selected] : act
 const chain = (r = currentRack()) => r.chains[r.profile];
 const effectList = () => app.querySelector(page === 1 ? '.device.selected .fx-list' : '.fx-list');
 const voice = () => pages[3].sources[pages[3].fields.source];
-const running = () => page === 3 ? voice().run : active().run;
+const running = () => page === cablePage ? active().devices.some(c => c.enabled && c.application && !c.muted)
+  : page === 3 ? voice().run : active().run;
 const rates = [44100, 48000, 96000];
 const buffers = () => page === 2 ? [64, 128, 256, 512, 1024] : [120, 240, 480, 960, 1920];
 const duration = samples => `${number(samples * 1000 / rates[active().fields.rate])} ${ms}`;
@@ -90,17 +101,19 @@ const format = name => ['Plate Reverb', 'Transient Shaper', 'Chorus', 'Doubler',
 function button(action, text, label = '', extra = '') {
   return `<button type="button" data-action="${action}" ${label ? `title="${label}" aria-label="${label}"` : ''} ${extra}>${text}</button>`;
 }
+const escapeText = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 const pressed = value => `aria-pressed="${value}"`;
 const disabled = value => value ? 'disabled' : '';
-function select(id, label, options, value = active().fields[id] ?? 0, lock = false) {
+function select(id, label, options, value = active().fields[id] ?? 0, lock = false, unavailable = []) {
   return `<label class="field">${label}<select data-field="${id}" ${disabled(lock)}>
-    ${options.map((name, i) => `<option ${i === value ? 'selected' : ''}>${name}</option>`).join('')}
+    ${options.map((name, i) => `<option ${i === value ? 'selected' : ''} ${disabled(unavailable.includes(i))}>${escapeText(name)}</option>`).join('')}
   </select></label>`;
 }
 function check(id, label, value) {
   return `<label class="check"><input type="checkbox" data-field="${id}" ${value ? 'checked' : ''}>${label}</label>`;
 }
 function readout(id, value) {
+  if (id === 'balance') return value ? `${value < 0 ? 'L' : 'R'} ${Math.abs(value)}%` : '0';
   if (id === 'speed') return `${number(value / 100, 2)}×`;
   if (id === 'limit') return `${value} ${seconds}`;
   if (id === 'mix') return `${value}%`;
@@ -240,13 +253,113 @@ function apo() {
       </div></div>
     </div>`).join('') || `<p>${t('Add an input or output above.', 'Добавь вход или выход кнопкой сверху.')}</p>`;
 }
+const addCable = t('Add cable', 'Добавить кабель'), rename = t('Rename', 'Переименовать');
+const apply = t('Apply', 'Применить'), cancel = t('Cancel', 'Отмена'), tools = t('Tools', 'Инструменты');
+const listenWindows = t('Listen to this device in Windows', 'Прослушивать это устройство в Windows');
+const destinations = [t('Keep Windows preference', 'Как в свойствах Windows'), t('Windows default', 'По умолчанию в Windows'), ...baseOutputs.slice(1)];
+const apps = [t('Choose app', 'Приложение'), 'Discord.exe', 'chrome.exe', 'Spotify.exe', 'firefox.exe', 'Game.exe', 'obs64.exe'];
+const cableRates = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000, 128000, 176400, 192000];
+const widths = [t('Mono', 'Моно'), t('Stereo', 'Стерео'), '5.1 (6)', '7.1 (8)'];
+const enginePresets = [
+  { priority: 0, interval: 0, timer: 1, workers: 0 },
+  { priority: 1, interval: 0, timer: 2, workers: 0 },
+  { priority: 0, interval: 3, timer: 0, workers: 0 }
+];
+const cable = (name, application = 0, volume = 0) => ({
+  name, application, volume, balance: 0, muted: false, enabled: true, folded: true, listen: true,
+  destination: 1, vstBuffer: 0, sync: false, frequency: 8, depth: 1, width: 1, routing: 0
+});
+const selectedCable = () => active().devices[active().selected];
+function updateOutputs() {
+  const s = pages[cablePage];
+  // Keep the selected endpoint when a cable moves, changes name or disappears.
+  const next = s.devices.filter(c => c.enabled);
+  if (s.endpoints) {
+    const remap = index => {
+      if (index == null || index < baseOutputs.length) return index;
+      const i = next.indexOf(s.endpoints[index - baseOutputs.length]);
+      return i < 0 ? 0 : baseOutputs.length + i;
+    };
+    for (const p of pages) p.fields.monitor = remap(p.fields.monitor);
+    for (const p of [pages[0], pages[3]]) p.fields.output = remap(p.fields.output);
+    for (const d of pages[1].devices) if (d.out) d.index = remap(d.index);
+  }
+  s.endpoints = next;
+  outputs = [...baseOutputs, ...next.map(c => `${c.name} (Virtual Audio Cable)`)];
+}
+function cableState(c) {
+  if (!c?.enabled) return t('Off', 'Выкл.');
+  if (c.muted) return t('Muted', 'Заглушено');
+  return c.application ? t('Running', 'Работает') : t('Waiting', 'Ожидает');
+}
+function cableMeter(c, side = 0) {
+  const pan = c.width === 1 ? 1 + Math.min(0, side * c.balance / 100) : 1;
+  const live = c.enabled && !c.muted && c.application && pan > 0;
+  const db = Math.min(0, -12 + c.volume + 20 * Math.log10(pan));
+  return `<div class="meter ${live ? 'live' : ''}" style="--level:${Math.max(0, 1 + db / 72)};--phase:${-.38 * c.application - .09 * side}s">
+    <i></i>${side ? '' : `${live ? number(db) : '−∞'} dB`}</div>`;
+}
+function cableRows() {
+  return active().devices.map((c, i) => `
+    <div class="device ${i === active().selected ? 'selected' : ''}" data-device="${i}">
+      <div class="device-head">
+        ${button('move-device', '', t('Drag or use Alt + arrows', 'Перетащи или нажми Alt + стрелки'), disabled(active().devices.length < 2))}
+        ${button('cable-fold', icon('fold', 16), t('Windows format', 'Формат Windows'), `aria-expanded="${!c.folded}"`)}
+        ${button('cable-power', icon('devicePower', 16), t('Enable cable', 'Включить кабель'), pressed(c.enabled))}
+        ${button('select-cable', `<span>${escapeText(c.name)}</span><span>${cableState(c)}</span>`)}
+        ${cableMeter(c)}
+        ${select('application', t('Application', 'Приложение'), apps, c.application, !c.enabled)}
+        ${button('unlink', icon('close', 16), t('Clear app assignment', 'Сбросить привязку приложения'), disabled(!c.application))}
+      </div>
+      ${c.folded ? '' : formatFields(c)}
+    </div>`).join('') || `<p>${t('Use + Add cable to create a device.', 'Нажми «+ Добавить кабель», чтобы создать устройство.')}</p>`;
+}
+function formatFields(c) {
+  return `<div class="pair">${select('frequency', t('Rate', 'Частота'), cableRates.map(rateLabel), c.frequency)}
+    ${select('depth', t('Bit depth', 'Битность'), [8, 16, 24, 32], c.depth)}
+    ${select('width', t('Channels', 'Каналы'), widths, c.width)}</div>`;
+}
+function cableMix() {
+  const c = selectedCable();
+  if (!c) return `<p>${t('No cable selected', 'Нет выбранного кабеля')}</p>`;
+  const buffers = [5, 10, 20, 40].filter(n => n * cableRates[c.frequency] <= 2048000);
+  return `<strong>${escapeText(c.name)}</strong>
+    <div class="stereo">L ${cableMeter(c, -1)} R ${cableMeter(c, 1)}</div>`
+    + range('volume', t('Volume', 'Громкость'), c.volume, -60, 12, 0)
+    + range('balance', t('Balance', 'Баланс'), c.balance, -100, 100, 0, c.width !== 1)
+    + check('listen', listenWindows, c.listen)
+    + select('destination', t('Listen on', 'Выход'), destinations, c.destination, !c.listen)
+    + pair(select('vstBuffer', t('VST buffer', 'Буфер VST'), [t('Auto (10 ms)', 'Авто (10 мс)'), ...buffers.map(n => `${n} ${ms}`)], c.vstBuffer),
+      check('sync', t('Clock sync', 'Синхронизация'), c.sync))
+    + pair(button('rename-cable', rename), button('delete-cable', t('Delete', 'Удалить')));
+}
+function enginePanel() {
+  const { engine, draft } = active();
+  const same = other => Object.keys(draft).every(k => draft[k] === other[k]);
+  const preset = enginePresets.findIndex(same);
+  return select('preset', t('Preset', 'Режим'), [t('Default', 'По умолчанию'), t('Audio priority', 'Приоритет аудио'),
+    t('Power saving', 'Экономия'), t('Custom', 'Свои настройки')], preset < 0 ? 3 : preset, false, [3])
+    + select('priority', t('Priority', 'Приоритет'), [t('Normal', 'Обычный'), 'Audio', 'Pro Audio'], draft.priority)
+    + select('interval', t('Processing interval', 'Шаг обработки'), [1, 2, 3, 4].map(n => `${n} ${ms}`), draft.interval)
+    + select('timer', t('Timer, µs', 'Таймер, мкс'), [t('System default', 'Системный'), 1000, 500, 250], draft.timer)
+    + select('workers', t('Worker threads', 'Рабочие потоки'), [1, 2, 4], draft.workers)
+    + pair(button('tools', tools), button('cancel-engine', cancel, '', disabled(same(engine))) + button('apply-engine', apply, '', disabled(same(engine))));
+}
+function cableMute() {
+  const c = selectedCable();
+  return button('cable-mute', icon('mute') + (c?.muted ? t('Unmute', 'Вернуть звук') : t('Mute', 'Заглушить')),
+    '', `${pressed(!!c?.muted)} ${disabled(!c?.enabled)}`);
+}
 function selectDevice(target) {
   const row = target.closest('.device');
   if (!row || row.classList.contains('selected')) return;
   app.querySelector('.device.selected')?.classList.remove('selected');
   row.classList.add('selected');
   active().selected = +row.dataset.device;
-  app.querySelector('.profiles select').selectedIndex = currentRack().profile;
+  if (page === cablePage) {
+    app.querySelector('.mix').outerHTML = panel('mix');
+    app.querySelector('[data-action=cable-mute]').outerHTML = cableMute();
+  } else app.querySelector('.profiles select').selectedIndex = currentRack().profile;
 }
 app.addEventListener('focusin', event => selectDevice(event.target));
 function toggleDevice(btn) {
@@ -270,24 +383,28 @@ function revealDevice(row) {
 }
 function panel(id) {
   const panels = {
+    cables: [t('Cables', 'Кабели'), cableRows], mix: [t('Cable settings', 'Настройки кабеля'), cableMix],
+    engine: [t('Cable engine', 'Движок кабелей'), enginePanel],
     audio: [devices, () => audioPanel(false)], asio: ['ASIO', () => audioPanel(true)],
     monitor: [t('Monitoring', 'Мониторинг'), monitor], apo: [devices, apo],
     voice: [tabs[3], voicePanel], signal: [t('Signal', 'Сигнал'), signal],
     chain: [t('Effect chain', 'Цепочка эффектов'), effects], catalog: [plugins, pluginPanel]
   };
   const [title, content] = panels[id];
-  return `<div class="panel ${id}" data-panel="${id}">
+  const list = id === 'apo' || id === 'cables';
+  return `<div class="panel ${id}${id === 'cables' ? ' apo' : ''}" data-panel="${id}">
     ${button('panel', `<span>${title}</span>`, '', `aria-label="${t('Move panel', 'Переместить панель')}: ${title}"`)}
-    ${id === 'apo' ? `<div class="scroll">${content()}</div>` : content()}</div>`;
+    ${list ? `<div class="scroll">${content()}</div>` : content()}</div>`;
 }
 function columnSize(col) {
-  const widths = { audio: 296, monitor: page === 3 ? 366 : 296, catalog: 306, asio: 316, signal: 366 };
+  const widths = { audio: 296, monitor: page === 3 ? 366 : 296, catalog: 306, asio: 316, signal: 366, mix: 403, engine: 403 };
   return col.every(id => widths[id]) ? `0 0 ${Math.max(...col.map(id => widths[id]))}px` : '1 1 0';
 }
 function columnsHTML(columns, draw) {
   return columns.map(col => `<div class="column" style="--size:${columnSize(col)}">${col.map(draw).join('')}</div>`).join('');
 }
 function status() {
+  if (page === cablePage) return [`SAR · ${active().engine.interval + 1} ${ms}`, t('Simulation', 'Симуляция')];
   const fields = active().fields;
   const apo = page === 1 || (page === 3 && !fields.source);
   if (apo) return ['Windows APO', t('Devices enabled: ', 'Включено устройств: ') + pages[1].devices.filter(d => d.enabled).length];
@@ -302,7 +419,9 @@ function render(direction = 0) {
   const scrolls = [...app.querySelectorAll('.column, .scroll')].map(el => el.scrollTop);
   const focus = document.activeElement;
   const focusIndex = [...app.querySelectorAll('button,select,input')].indexOf(focus);
-  const state = !running() ? t('Stopped', 'Остановлен') : muted ? t('Muted', 'Заглушено')
+  const manager = page === cablePage;
+  const state = manager ? (running() ? t('Running', 'Работает') : t('Idle', 'Ожидание'))
+    : !running() ? t('Stopped', 'Остановлен') : muted ? t('Muted', 'Заглушено')
     : page === 1 ? t('Cable-free: Ready', 'Без кабеля: Готов') : t('Running', 'Работает');
   const captions = document.querySelectorAll('.captions figure');
   captions.forEach((fig, i) => fig.hidden = i !== page);
@@ -311,7 +430,7 @@ function render(direction = 0) {
   const restore = t('Restore', 'Восстановить');
   app.innerHTML = `
     <div class="titlebar">
-      <b>VST Connector</b><span class="state ${running() && !muted ? 'on' : ''}">${state}</span>
+      <b>VST Connector</b><span class="state ${running() && (manager || !muted) ? 'on' : ''}">${state}</span>
       ${currentRack() ? `<div class="profiles">${profileSelect()}${button('profiles', profiles)}</div>` : ''}
       ${button('settings', icon('settings') + settings)}
       <div class="window-buttons">
@@ -320,9 +439,11 @@ function render(direction = 0) {
         ${button('close', icon('close', 16), close)}
       </div>
     </div>
-    <div class="tabs">${tabs.map((name, i) => button('tab', name, '', `data-tab="${i}" ${pressed(page === i)}`)).join('')}</div>
+    <div class="tabs">${tabs.map((name, i) => button('tab', name, '', `data-tab="${i}" ${pressed(tabIndex() === i)}`)).join('')}</div>
     <div class="workspace mode-${page}">
       ${page === 0 ? `<div class="apo-tools">${button('cables', '› ' + virtualCable)}${run()}${mute()}${button('sound', soundSettings)}</div>` : ''}
+      ${manager ? `<div class="apo-tools">${button('back', t('← Back to effects', '← К обработке'))}
+        ${button('add-cable', '＋ ' + addCable, '', disabled(s.devices.length >= 64))}${cableMute()}${button('sound', soundSettings)}</div>` : ''}
       ${page === 1 ? `<div class="apo-tools">${button('add-input', t('＋ Add input', '＋ Добавить вход'))}
         ${button('add-output', t('＋ Add output', '＋ Добавить выход'))}${run()}${mute()}</div>` : ''}
       <div class="board">${columnsHTML(s.columns, panel)}</div>
@@ -339,17 +460,61 @@ function render(direction = 0) {
         next.focus({ preventScroll: true });
     }
   } else {
-    app.querySelector('[data-tab][aria-pressed=true]').focus({ preventScroll: true });
+    app.querySelector(manager ? '[data-action=back]' : focus?.dataset.action === 'back' ? '[data-action=cables]' :
+      '[data-tab][aria-pressed=true]').focus({ preventScroll: true });
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
       app.querySelector('.workspace').animate({ opacity: [.3, 1], transform: [`translateX(${direction * 4}%)`, 'none'] },
         { duration: 230, easing: 'ease-out' });
   }
 }
 
-function show(title, content) {
+function show(title, content, confirm = '') {
   dialog.innerHTML = `<h3 id="vc-title">${title}</h3>${content}
-    <div class="dialog-foot">${button('dismiss', close)}</div>`;
+    <div class="dialog-foot">${button('dismiss', confirm ? cancel : close)}${confirm}</div>`;
   if (!dialog.open) dialog.showModal();
+}
+function editCable(creating) {
+  const c = creating ? cable('') : selectedCable();
+  show(creating ? addCable : rename, `<form class="options">
+    <label class="field">${t('Cable name', 'Название кабеля')}
+      <input type="text" required maxlength="63" value="${escapeText(c.name)}" placeholder="Game" autocomplete="off"></label>
+    ${creating ? formatFields(c) + check('listen', listenWindows, true)
+      + select('destination', t('Listen on', 'Выход'), destinations, 1)
+      + check('enabled', t('Enable cable after creation', 'Включить кабель после создания'), true) : ''}
+    </form>`, button(creating ? 'create-cable' : 'save-name', creating ? t('Create cable', 'Создать кабель') : rename));
+  dialog.querySelector('input').select();
+}
+dialog.addEventListener('submit', event => {
+  event.preventDefault();
+  dialog.querySelector('.dialog-foot button:last-child').click();
+});
+function saveCable(creating) {
+  const input = dialog.querySelector('[type=text]');
+  const name = input.value.trim(), s = active();
+  const duplicate = s.devices.some(c => (creating || c !== selectedCable()) && c.name.toLowerCase() === name.toLowerCase());
+  input.setCustomValidity(!name || duplicate ? t('Enter a unique cable name.', 'Введи уникальное название кабеля.') : '');
+  if (!input.reportValidity()) return;
+  if (creating) {
+    const c = cable(name);
+    for (const field of dialog.querySelectorAll('[data-field]'))
+      c[field.dataset.field] = field.type === 'checkbox' ? field.checked : field.selectedIndex;
+    s.selected = s.devices.push(c) - 1;
+  } else selectedCable().name = name;
+  updateOutputs();
+  dialog.close();
+  render();
+  const row = app.querySelector('.device.selected');
+  row.querySelector('[data-action=select-cable]').focus({ preventScroll: true });
+  revealDevice(row);
+}
+function showTools() {
+  const c = selectedCable();
+  const content = c ? `<strong>${escapeText(c.name)}</strong>
+    ${select('routing', t('Channels', 'Каналы'), [t('Stereo', 'Стерео'), t('Swap L/R', 'Поменять L/R'), t('Mix to mono', 'Свести в моно')], c.routing, c.width !== 1)}
+    <p>${apps[c.application]} → ${escapeText(c.name)} → ${c.listen ? destinations[c.destination] : t('Monitoring off', 'Прослушивание выключено')}</p>
+    <p>${cableState(c)} · ${rateLabel(cableRates[c.frequency])} · ${widths[c.width]}</p>` : '';
+  show(tools, `<div class="options">${content}
+    <a target="_blank" rel="noopener" href="https://github.com/lonegore/VSTConnector/blob/main/docs/CABLES.md${ru ? '' : '#english'}">${t('All cable tools', 'Все инструменты кабелей')} ↗</a></div>`);
 }
 function showSettings() {
   const channels = ['1 + 2', '1', '2'];
@@ -367,6 +532,7 @@ function updateDelay() {
   v.delay = !v.run || muted ? 0 : v.speed > 100 ? 10 - 1000 / v.speed : (100 - v.speed) * .0195;
 }
 preview.addEventListener('input', ({ target }) => {
+  if (target.type === 'text') target.setCustomValidity('');
   if (target.type === 'search') {
     active().query = target.value;
     app.querySelector('.plugin-list').innerHTML = pluginList();
@@ -374,11 +540,17 @@ preview.addEventListener('input', ({ target }) => {
   }
   if (target.type !== 'range') return;
   const id = target.dataset.field, value = target.valueAsNumber;
-  const object = dialog.open ? chain()[dialog.dataset.fx] : page === 3 && id !== 'level' ? voice() : active().fields;
+  const object = page === cablePage ? selectedCable() : dialog.open ? chain()[dialog.dataset.fx] : page === 3 && id !== 'level' ? voice() : active().fields;
   object[id] = value;
   target.parentElement.style.setProperty('--position', `${100 * (value - target.min) / (target.max - target.min)}%`);
   target.setAttribute('aria-valuetext', readout(id, value));
   target.closest('label').querySelector('.reading').textContent = readout(id, value);
+  if (page === cablePage) {
+    app.querySelector('.device.selected .meter').outerHTML = cableMeter(object);
+    const [left, right] = app.querySelectorAll('.stereo .meter');
+    left.outerHTML = cableMeter(object, -1);
+    right.outerHTML = cableMeter(object, 1);
+  }
   if (id === 'speed' || id === 'limit') {
     if (id === 'speed') updateDelay();
     app.querySelector('.hint').textContent = voiceHint();
@@ -391,15 +563,42 @@ preview.addEventListener('dblclick', ({ target }) => {
   target.value = target.dataset.reset;
   target.dispatchEvent(new Event('input', { bubbles: true }));
 });
+preview.addEventListener('wheel', event => {
+  const slider = event.target.closest('.slider')?.querySelector('input:enabled');
+  if (!slider || !event.deltaY || event.ctrlKey || event.buttons) return;
+  event.preventDefault();
+  slider.valueAsNumber -= Math.sign(event.deltaY);
+  slider.dispatchEvent(new Event('input', { bubbles: true }));
+}, { passive: false });
 preview.addEventListener('change', ({ target }) => {
   const id = target.dataset.field;
   if (!id || target.type === 'range') return;
   const value = target.type === 'checkbox' ? target.checked : target.selectedIndex;
   selectDevice(target);
   const s = active();
+  if (target.closest('dialog form')) {
+    if (id === 'listen') dialog.querySelector('[data-field=destination]').disabled = !value;
+    return;
+  }
+  if (id === 'routing') {
+    selectedCable().routing = value;
+    return;
+  }
   if (dialog.open && id !== 'profile') {
     preferences[id] = value;
     return;
+  }
+  if (page === cablePage) {
+    if (id === 'preset') s.draft = { ...enginePresets[value] };
+    else if (id in s.draft) s.draft[id] = value;
+    else {
+      const c = selectedCable();
+      if (id === 'application' && value)
+        for (const other of s.devices) if (other.application === value) other.application = 0;
+      c[id] = value;
+      if (id === 'frequency' && [0, 5, 10, 20, 40][c.vstBuffer] * cableRates[value] > 2048000) c.vstBuffer = 0;
+    }
+    return render();
   }
   switch (id) {
     case 'endpoint':
@@ -448,6 +647,7 @@ function reorder(list, from, to) {
   rows.forEach((item, i) => translate(item, before[i] - top - item.offsetTop));
   if (group) {
     active().selected = to;
+    if (page === cablePage) updateOutputs();
     row.querySelector('[data-action=move-device]').focus({ preventScroll: true });
   } else selectRow(row);
   slide(list);
@@ -621,7 +821,7 @@ preview.addEventListener('click', event => {
   switch (action) {
     case 'reset': return reset();
     case 'tab': {
-      const direction = Math.sign(+btn.dataset.tab - page);
+      const direction = Math.sign(+btn.dataset.tab - tabIndex());
       page = +btn.dataset.tab;
       return render(direction);
     }
@@ -639,12 +839,32 @@ preview.addEventListener('click', event => {
       app.classList.toggle('wide');
       break;
     case 'settings': return showSettings();
-    case 'cables': {
-      const image = new URL(`../screenshots/0.6.1/virtual-aligned-${ru ? 'ru' : 'en'}.png`, import.meta.url);
-      return show(virtualCable, `<a href="${image}"><img src="${image}" alt="${virtualCable}"></a>
-        <p>${t('Screenshot. In the app, select a cable on the left to adjust its settings on the right. Press Esc to return.',
-          'Снимок экрана. В программе выбери кабель слева, чтобы изменить его настройки справа. Для возврата нажми Esc.')}</p>`);
-    }
+    case 'cables': page = cablePage; return render(1);
+    case 'back': page = 0; return render(-1);
+    case 'select-cable': return;
+    case 'add-cable': return editCable(true);
+    case 'rename-cable': return editCable(false);
+    case 'create-cable': return saveCable(true);
+    case 'save-name': return saveCable(false);
+    case 'delete-cable': return show(t('Delete cable?', 'Удалить кабель?'), `<p>${escapeText(selectedCable().name)}</p>`,
+      button('confirm-delete', t('Delete', 'Удалить')));
+    case 'confirm-delete':
+      dialog.close();
+      s.devices.splice(s.selected, 1);
+      s.selected = Math.max(0, Math.min(s.selected, s.devices.length - 1));
+      updateOutputs();
+      render();
+      return app.querySelector(s.devices.length ? '.selected [data-action=select-cable]' : '[data-action=add-cable]').focus({ preventScroll: true });
+    case 'cable-fold': s.devices[row].folded = !s.devices[row].folded; break;
+    case 'cable-power':
+      s.devices[row].enabled = !s.devices[row].enabled;
+      updateOutputs();
+      break;
+    case 'cable-mute': selectedCable().muted = !selectedCable().muted; break;
+    case 'unlink': s.devices[row].application = 0; break;
+    case 'cancel-engine': s.draft = { ...s.engine }; break;
+    case 'apply-engine': s.engine = { ...s.draft }; break;
+    case 'tools': return showTools();
     case 'sound': return show(soundSettings, `<p>${t('In the desktop app this opens the Recording tab of the Windows Sound dialog.',
       'В программе эта кнопка открывает вкладку «Запись» в окне «Звук» Windows.')}</p>`);
     case 'dismiss': return dialog.close();
@@ -742,6 +962,14 @@ preview.addEventListener('keydown', event => {
     if (event.key === 'Escape') finishDrag(event);
     event.preventDefault();
     return;
+  }
+  if (page === cablePage && !dialog.open && !app.classList.contains('collapsed')) {
+    if (event.key === 'Escape') return app.querySelector('[data-action=back]').click();
+    if (event.ctrlKey && event.key.toLowerCase() === 'm') {
+      event.preventDefault();
+      if (!event.repeat) app.querySelector('[data-action=cable-mute]').click();
+      return;
+    }
   }
   if (event.key === 'Escape' && !dialog.open && app.classList.contains('wide')) app.querySelector('[data-action=expand]').click();
   if (event.target.dataset.action === 'move-device' && event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
