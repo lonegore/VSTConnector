@@ -19,7 +19,7 @@
 - [**Voice speed**](#voice-speed): Change speed and pitch without plugins.
 - [**Automatic (SAR)**](#automatic-sar): Route an app to a dedicated output.
 - [**Via cable**](#via-cable): Send your processed voice to Discord or OBS. [Create a virtual cable](#virtual-cable)
-- [**Guitar through ASIO**](#guitar-through-asio): Play through a virtual amp and mix the guitar with your voice.
+- [**Guitar through ASIO**](#guitar-through-asio): Apply VST effects to your guitar and send it along with your voice to Discord or OBS.
 
 Extract the ZIP and run `VST Connector.exe`. For SFX, run it as administrator. Install your own 64-bit plugins and click **Scan**. The screenshots show example devices and effects.
 
@@ -238,8 +238,8 @@ Windows shows two devices with the same name. Send the app's audio to the playba
 
 ## Guitar through ASIO
 
-Use the **ASIO** tab to play through a virtual amp and hear it in your headphones without opening
-FL Studio or another DAW. Guitar has its own effect chain and profiles.
+Use the **ASIO** tab to apply your own VST effects to your guitar and hear the result in your headphones
+without opening FL Studio or another DAW. Guitar has its own effect chain and profiles.
 
 Plug your guitar and headphones into the same interface. Turn off direct monitoring, select the
 interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz and 128 samples
