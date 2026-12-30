@@ -115,11 +115,11 @@ output { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums }
 .play svg { fill: currentColor; stroke: none }
 .play:not(.playing) path + path, .play.playing path:first-child { display: none }
 .time { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap }
-.volume { gap: 5px }
-.volume .slider { flex: 1 }
+.transport .volume { gap: 5px }
+.transport .volume .slider { flex: 1 }
 @media (max-width: 470px), (min-width: 721px) and (max-width: 930px) {
   .transport { grid-template-columns: auto 1fr auto; row-gap: 4px }
-  .volume { grid-column: 1 / -1; padding-left: 10px; gap: 20px }
+  .transport .volume { grid-column: 1 / -1; padding-left: 10px; gap: 20px }
 }
 .file:focus-within, .slider:has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 3px }
 /* Match the desktop track, with a larger native hit area for touch and keyboard use. */
@@ -210,6 +210,8 @@ summary::after { flex: 0 0 12px; height: 12px; align-self: center; color: var(--
 .releases a::after { content: "↗"; color: var(--muted); margin-left: auto }
 footer { border-top: 1px solid var(--line); padding-block: 26px; gap: 24px; flex-wrap: wrap; font-size: 14px; color: var(--muted) }
 footer span { font-weight: 700; margin-right: auto }
+footer span a { color: var(--lime) }
+footer span a:hover { text-decoration: underline }
 @media (max-width: 910px) {
   .github span { display: none }
   .bar { min-height: 62px; flex-wrap: wrap }

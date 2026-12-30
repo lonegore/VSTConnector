@@ -235,28 +235,32 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .apo .fx-list { max-height: 172px; margin-bottom: 6px }
 .vc .apo .chain-foot { display: none }
 .vc .mode-4 { --height: 625px }
-.vc .cables .device-head { position: relative; gap: 5px }
+.vc .cables .device-head { gap: 5px }
 .vc .cables .device-head button { border: none; background: transparent }
 .vc .cables .device-head [data-action=cable-power] { border: var(--edge) }
 .vc .cables .device-head [data-action=cable-power][aria-pressed=false] { color: var(--quiet) }
-.vc .cables .device-head [data-action=select-cable] { flex: 1.5; min-width: 0; padding-bottom: 12px }
-.vc .cables [data-action=select-cable] span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.vc .cables .device-head [data-action=select-cable] {
+  display: grid; grid-template-columns: minmax(64px, 2fr) minmax(0, 3fr); gap: 1px 8px;
+  flex: 1.5; min-width: 0; padding: 3px 4px; text-align: center;
+}
+.vc .cables [data-action=select-cable] span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .vc .cables .field { font-size: 0 }
 .vc .cables .field select, .vc .cables .pair .field { font-size: 14px }
 .vc .cables .pair { padding: 8px 8px 14px; flex-wrap: wrap }
 .vc .cables .pair .field { flex-basis: 110px }
-.vc .cables .meter { position: absolute; bottom: 1px; left: 100px; width: calc(60% - 95px); pointer-events: none; font-size: 11px }
-.vc .cables .meter i { order: 1; height: 4px }
-.vc .mode-4 .meter i { scale: var(--level) 1; transform-origin: left }
-.vc .mode-4 .live i::before { animation-delay: var(--phase) }
-.vc .mix, .vc .engine { min-height: 288px; gap: 6px; justify-content: space-between }
+.vc .cables .meter {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: inherit;
+  margin: 0; font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.vc .mode-4 .meter i { max-width: none }
+.vc .mode-4 .live i::before { scale: var(--level) 1; animation-delay: var(--phase) }
+.vc .mix, .vc .engine { min-height: 288px; gap: 4px; justify-content: space-between }
 .vc .mode-4 :is(.mix, .engine) :is(select, .pair button) { min-height: 31px; padding-block: 2px }
 .vc .mix strong { color: var(--lime); font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .vc .mix .stereo { display: flex; gap: 10px; align-items: center }
 .vc .stereo .meter { flex: 1; margin: 0 }
-.vc .stereo .meter i { max-width: none }
 .vc .mix .control { grid-template-columns: 90px 1fr 60px }
-.vc .mix .slider { grid-area: 1 / 2; height: 28px }
+.vc .mix .slider { grid-area: 1 / 2 }
 .vc .mix .reading { grid-area: 1 / 3; text-align: right }
 .vc .mix .field, .vc .engine .field { grid-template-columns: 90px 1fr; align-items: center; color: inherit }
 .vc .mix .pair .field { flex: 1.65 }
@@ -321,8 +325,6 @@ body:has(.vc.wide) { overflow: hidden }
 }
 @container (max-width: 560px) {
   .vc .cables .device-head .field { flex-basis: calc(100% - 62px); margin-left: 24px }
-  .vc .cables .meter { top: 26px; bottom: auto; width: calc(100% - 110px) }
-  .vc .cables .device-head [data-action=select-cable] { min-height: 40px }
   .vc .device-head { flex-wrap: wrap; padding-bottom: 5px; row-gap: 4px }
   .vc .device-head .endpoint { --label-width: 53px; flex-basis: calc(100% - 100px) }
   .vc .endpoint .field { font-size: 12px }

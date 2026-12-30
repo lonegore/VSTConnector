@@ -296,8 +296,8 @@ function cableMeter(c, side = 0) {
   const pan = c.width === 1 ? 1 + Math.min(0, side * c.balance / 100) : 1;
   const live = c.enabled && !c.muted && c.application && pan > 0;
   const db = Math.min(0, -12 + c.volume + 20 * Math.log10(pan));
-  return `<div class="meter ${live ? 'live' : ''}" style="--level:${Math.max(0, 1 + db / 72)};--phase:${-.38 * c.application - .09 * side}s">
-    <i></i>${side ? '' : `${live ? number(db) : '−∞'} dB`}</div>`;
+  return `<span class="meter ${live ? 'live' : ''}" style="--level:${Math.max(0, 1 + db / 72)};--phase:${-.38 * c.application - .09 * side}s">
+    ${side ? '' : `${live ? number(db) : '−∞'} dB`}<i></i></span>`;
 }
 function cableRows() {
   return active().devices.map((c, i) => `
@@ -306,8 +306,7 @@ function cableRows() {
         ${button('move-device', '', t('Drag or use Alt + arrows', 'Перетащи или нажми Alt + стрелки'), disabled(active().devices.length < 2))}
         ${button('cable-fold', icon('fold', 16), t('Windows format', 'Формат Windows'), `aria-expanded="${!c.folded}"`)}
         ${button('cable-power', icon('devicePower', 16), t('Enable cable', 'Включить кабель'), pressed(c.enabled))}
-        ${button('select-cable', `<span>${escapeText(c.name)}</span><span>${cableState(c)}</span>`)}
-        ${cableMeter(c)}
+        ${button('select-cable', `<span>${escapeText(c.name)}</span><span>${cableState(c)}</span>${cableMeter(c)}`)}
         ${select('application', t('Application', 'Приложение'), apps, c.application, !c.enabled)}
         ${button('unlink', icon('close', 16), t('Clear app assignment', 'Сбросить привязку приложения'), disabled(!c.application))}
       </div>
