@@ -40,10 +40,14 @@ body:has(.vc.wide) { overflow: hidden }
 }
 .vc .titlebar b { color: white; font-size: 17px; font-weight: 900; margin-right: 12px }
 .vc .state { margin-right: auto; color: var(--quiet) }
+@container (width > 635px) {
+  .vc .state { position: relative; top: 1px }
+}
 .preview input[type=checkbox], .vc .state::before {
   content: ""; appearance: none; width: 13px; height: 13px; flex: none;
   border: 1px solid #070707; background: linear-gradient(#484848,#343434);
 }
+.vc .state::before { width: 12px; height: 12px }
 .preview input[type=checkbox]:checked, .vc .state.on::before { background: linear-gradient(#b8d83e,#718914) }
 .preview .check { cursor: pointer; min-height: 26px; justify-content: flex-start }
 .vc .profiles .field, .vc .device-head .field { display: flex; align-items: center; gap: 10px }
