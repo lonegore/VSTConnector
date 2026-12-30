@@ -415,6 +415,7 @@ function status() {
 function render(direction = 0) {
   settlePanels?.();
   drag = null;
+  const cableTurn = (page === cablePage && app.querySelector('.mode-0')) || (page === 0 && app.querySelector('.mode-4'));
   const s = active();
   const scrolls = [...app.querySelectorAll('.column, .scroll')].map(el => el.scrollTop);
   const focus = document.activeElement;
@@ -462,9 +463,9 @@ function render(direction = 0) {
   } else {
     app.querySelector(manager ? '[data-action=back]' : focus?.dataset.action === 'back' ? '[data-action=cables]' :
       '[data-tab][aria-pressed=true]').focus({ preventScroll: true });
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-      app.querySelector('.workspace').animate({ opacity: [.3, 1], transform: [`translateX(${direction * 4}%)`, 'none'] },
-        { duration: 230, easing: 'ease-out' });
+    if (!reducedMotion.matches)
+      app.querySelector('.workspace').animate({ opacity: [.3, 1], transform: [`translateX(${direction * (cableTurn ? 18 : 4)}%)`, 'none'] },
+        { duration: cableTurn ? 360 : 230, easing: 'cubic-bezier(.22,.7,.25,1)' });
   }
 }
 
@@ -821,7 +822,7 @@ preview.addEventListener('click', event => {
   switch (action) {
     case 'reset': return reset();
     case 'tab': {
-      const direction = Math.sign(+btn.dataset.tab - tabIndex());
+      const direction = Math.sign(+btn.dataset.tab - tabIndex()) || (page === cablePage ? -1 : 0);
       page = +btn.dataset.tab;
       return render(direction);
     }

@@ -1160,6 +1160,41 @@ private:
         expect (test::pumpUntil ([&] { return ! box.isVisible(); }, 1500));
         verifySliderMotion (window);
 
+        beginTest ("Virtual cable slides in and back under the same tab, including a mid-turn reversal");
+        {
+            MainView view (controller);
+            view.setSize (MainView::minimumWidth, MainView::minimumHeight);
+            window.setSize (view.getWidth(), view.getHeight());
+            window.addAndMakeVisible (view);
+            auto& effects = view.panels();
+            auto& cables = view.virtualCablePage();
+            const auto sliding = [&]
+            {
+                return effects.isShowing() && cables.isShowing() && effects.getX() < 0 && cables.getX() > 0
+                    && effects.getRight() == cables.getX();
+            };
+            const auto atEffects = [&] { return effects.isShowing() && effects.getX() == 0 && ! cables.isVisible(); };
+            const auto atCables = [&] { return cables.isShowing() && cables.getX() == 0 && ! effects.isVisible(); };
+            view.openVirtualDevices();
+            if (theme::animationsAreEnabled())
+                expect (test::pumpUntil (sliding, 1500), "opening cable manager");
+            else
+                expect (atCables());
+            expect (test::pumpUntil (atCables, 1500));
+            expect (view.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)));
+            if (theme::animationsAreEnabled())
+                expect (test::pumpUntil (sliding, 1500), "returning to effects");
+            else
+                expect (atEffects());
+            const auto x = cables.getX();
+            view.openVirtualDevices();
+            if (theme::animationsAreEnabled())
+                expectEquals (cables.getX(), x);
+            expect (test::pumpUntil (atCables, 1500));
+            view.showDirectPage (false);
+            expect (test::pumpUntil (atEffects, 1500));
+        }
+
         beginTest ("Tools fade in and the tab indicator follows rapid changes at minimum window size");
         {
             window.setSize (960, 524);
@@ -2066,8 +2101,9 @@ private:
         expect (back && back->getRight() < add->getX() && ! open->getParentComponent()->isVisible());
         if (back)
         {
-            expect (view.getLocalArea (back, back->getLocalBounds()) == view.getLocalArea (open, open->getLocalBounds()));
+            const auto backBounds = view.getLocalArea (back, back->getLocalBounds());
             back->onClick();
+            expect (backBounds == view.getLocalArea (open, open->getLocalBounds()));
         }
         expect (view.panels().isVisible() && ! sheet->isVisible() && open->getParentComponent()->isVisible() && open->getBottom() < view.panels().getY());
         auto* toolbarSound = findButton (*open->getParentComponent(), tr (Text::openSoundSettings));

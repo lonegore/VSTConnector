@@ -79,7 +79,7 @@ private:
     {
         void paintButton (juce::Graphics&, bool, bool) override;
     } cableTab, directTab, asioTab, voiceTab;
-    juce::Component pages, cableControls;
+    juce::Component pages, cableViews, cableControls;
     PushButton virtualDevices { theme::Icon::chevronRight }, startButton, muteButton { theme::Icon::microphoneOff }, sound;
     CablePage cablePage;
     DirectPage directPage;
@@ -96,6 +96,7 @@ private:
     AppController::Page activePage = AppController::Page::cable;
     juce::VBlankAttachment pageFrames;
     double pagePosition = 0.0;
+    double cablePosition = 0.0;
     StatusBar statusBar;
     Backdrop backdrop;
     std::unique_ptr<Sheet> sheet;

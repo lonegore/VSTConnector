@@ -100,14 +100,15 @@ MainView::MainView (AppController& appController)
     for (auto* child : std::initializer_list<juce::Component*> { &headerBar, &cableTab, &directTab, &asioTab, &voiceTab, &pages, &statusBar })
         addAndMakeVisible (child);
 
-    pages.addAndMakeVisible (workspace);
-    pages.addAndMakeVisible (cableControls);
+    pages.addAndMakeVisible (cableViews);
+    cableViews.addAndMakeVisible (workspace);
+    cableViews.addAndMakeVisible (cableControls);
     for (auto* button : { &virtualDevices, &startButton, &muteButton, &sound })
         cableControls.addAndMakeVisible (button);
     startButton.onClick = [this] { controller.toggleRunning(); };
     muteButton.onClick = [this] { controller.setMuted (! controller.appSettings().muted); };
     sound.onClick = openRecordingDevices;
-    pages.addChildComponent (cablePage);
+    cableViews.addChildComponent (cablePage);
     cablePage.onEditor = [this] (std::unique_ptr<Sheet> editor) { openSheet (std::move (editor)); };
     cablePage.onTools = [this] (size_t selected)
     {
@@ -239,16 +240,19 @@ void MainView::showPage (AppController::Page page)
     if (isTimerRunning())
         setShowing (true);
     const auto target = tabPosition (page);
-    if (! isShowing() || ! getPeer() || ! theme::animationsAreEnabled() || pagePosition == target)
+    // Slide within Via cable without moving the tab underline or spilling into the next tab.
+    const auto cableTarget = devices ? 1.0 : cable ? 0.0 : cablePosition;
+    if (pagePosition >= 1.0)
+        cablePosition = cableTarget;
+    const auto distance = std::max (std::abs (target - pagePosition), std::abs (cableTarget - cablePosition));
+    if (! isShowing() || ! getPeer() || ! theme::animationsAreEnabled() || distance == 0.0)
         return finishPageTurn();
 
     // Reversing mid-turn picks up at the current position.
-    if (devices || cable)
-    {
-        workspace.setVisible (cable);
-        cableControls.setVisible (cable);
-        cablePage.setVisible (devices);
-    }
+    workspace.setVisible (cable || cablePosition < 1.0);
+    cableControls.setVisible (workspace.isVisible());
+    cablePage.setVisible (devices || cablePosition > 0.0);
+    positionPages();
     directPage.setVisible (true);
     asioWorkspace.setVisible (true);
     voicePanel.setVisible (true);
@@ -258,8 +262,9 @@ void MainView::showPage (AppController::Page page)
     voicePanel.setInterceptsMouseClicks (voice, voice);
     directPage.setInterceptsMouseClicks (direct, direct);
     asioWorkspace.setInterceptsMouseClicks (asio, asio);
-    const auto duration = pageTurnSeconds * std::sqrt (std::abs (target - pagePosition));
-    pageFrames = juce::VBlankAttachment (&pages, [this, from = pagePosition, target, duration, start = 0.0] (double now) mutable
+    const auto duration = pageTurnSeconds * std::sqrt (distance);
+    pageFrames = juce::VBlankAttachment (&pages, [this, from = pagePosition, cableFrom = cablePosition,
+                                                 target, cableTarget, duration, page, start = 0.0] (double now) mutable
     {
         if (start == 0.0)
             start = now;
@@ -267,11 +272,12 @@ void MainView::showPage (AppController::Page page)
         // Peak speed at one quarter of the turn, then coast to rest without overshooting.
         const auto remaining = juce::square (juce::square (1.0 - t)) * (1.0 + 4.0 * t);
         pagePosition = std::lerp (target, from, remaining);
+        cablePosition = std::lerp (cableTarget, cableFrom, remaining);
         positionPages();
         if (t == 1.0)
-            juce::MessageManager::callAsync ([self = SafePointer<MainView> (this), target]
+            juce::MessageManager::callAsync ([self = SafePointer<MainView> (this), page, target, cableTarget]
             {
-                if (self && self->pagePosition == target && tabPosition (self->activePage) == target)
+                if (self && self->activePage == page && self->pagePosition == target && self->cablePosition == cableTarget)
                     self->finishPageTurn();
             });
     });
@@ -281,9 +287,11 @@ void MainView::positionPages()
 {
     const auto width = pages.getWidth();
     const auto x = -juce::roundToInt (pagePosition * width);
-    cableControls.setTopLeftPosition (x, 0);
-    workspace.setTopLeftPosition (x, cableControls.getHeight());
-    cablePage.setTopLeftPosition (x, 0);
+    cableViews.setTopLeftPosition (x, 0);
+    const auto cableX = -juce::roundToInt (cablePosition * width);
+    cableControls.setTopLeftPosition (cableX, 0);
+    workspace.setTopLeftPosition (cableX, cableControls.getHeight());
+    cablePage.setTopLeftPosition (cableX + width, 0);
     directPage.setTopLeftPosition (x + width, GroupPanel::titleOverhang - 6);
     asioWorkspace.setTopLeftPosition (x + 2 * width, 0);
     voicePanel.setTopLeftPosition (x + 3 * width, 0);
@@ -294,6 +302,7 @@ void MainView::finishPageTurn()
 {
     pageFrames = {};
     pagePosition = tabPosition (activePage);
+    cablePosition = activePage == AppController::Page::virtualCable ? 1.0 : 0.0;
     positionPages();
     workspace.setVisible (activePage == AppController::Page::cable);
     cableControls.setVisible (workspace.isVisible());
@@ -302,6 +311,8 @@ void MainView::finishPageTurn()
     asioWorkspace.setVisible (asioTab.getToggleState());
     voicePanel.setVisible (voiceTab.getToggleState());
     for (auto* child : pages.getChildren())
+        child->setInterceptsMouseClicks (true, true);
+    for (auto* child : cableViews.getChildren())
         child->setInterceptsMouseClicks (true, true);
 }
 
@@ -673,6 +684,7 @@ void MainView::resized()
     area.setTop (area.getY() - GroupPanel::titleOverhang + 6);
 
     pages.setBounds (area);
+    cableViews.setSize (pages.getWidth(), pages.getHeight());
     cableControls.setSize (pages.getWidth() - Workspace::scrollBarSpace, 44);
     auto controls = cableControls.getLocalBounds().withTrimmedBottom (4);
     controls = controls.withSizeKeepingCentre (controls.getWidth(), theme::controlHeight);
