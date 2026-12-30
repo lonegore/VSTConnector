@@ -19,9 +19,11 @@
 
 ### Обновление с 0.5.0
 
-1. Сохрани профиль. В трее выбери **Остановить обработку и выйти**. Звук на время обновления прервётся.
-2. Скопируй папку `%APPDATA%\VST Connector` и сохрани прежнюю версию программы. Чтобы сохранить путь автозапуска, распакуй содержимое папки из ZIP в прежнюю папку программы. Запусти `VST Connector.exe` и проверь профили, устройства и автозапуск.
-3. Для работы через уже установленный кабель можно оставить прежнюю схему. Для создания кабелей понадобится подписанный драйвер SAR и служба Windows. Программа предложит установить их отдельно. Для SFX драйвер SAR не требуется.
+Открой **Настройки → Проверить обновления**. Когда появится версия 0.6.0, нажми **Обновить и перезапустить**. Оставь настройки открытыми до перезапуска. Программа сама скачает и проверит обновление, сохранит профиль и перезапустится. Обработка звука ненадолго прервётся.
+
+**Если обновиться через настройки не удалось**, нажми **Скачать ZIP**. Сохрани профиль и выбери в трее **Остановить обработку и выйти**. Сделай копию папки `%APPDATA%\VST Connector`, распакуй содержимое папки из ZIP в прежнюю папку программы и запусти `VST Connector.exe`.
+
+Уже установленный кабель можно использовать как раньше. Для создания виртуальных кабелей программа отдельно предложит установить подписанный драйвер SAR и службу Windows. Для SFX драйвер SAR не нужен.
 
 ### Перед включением SFX
 
@@ -31,11 +33,7 @@
 
 До распознавания потока или при опоздании эффекта может прозвучать исходный сигнал. Перед эфиром проверь, что слышат получатели. Для обработки приложений оставь VST Connector открытым или сверни в трей.
 
-### Известные ограничения
-
-При выходе из предыдущей сборки наблюдался сбой аудиопроцесса с `Clear.vst3`. При длительной проверке семи пар SAR зафиксирован пропуск 144 кадров. Сохрани профиль перед выходом и проверь свою конфигурацию перед эфиром. Совместимость с другими драйверами и чистая установка на Windows 11 требуют дополнительной проверки.
-
-[Инструкция по кабелям](CABLES-0.6.0.md) · [Проверки и ограничения](TESTING.md)
+[Инструкция по кабелям](CABLES-0.6.0.md) · [Тестирование](TESTING.md)
 
 ## English
 
@@ -56,9 +54,11 @@ On one Windows 10 PC, median time to receive a packet from the Sony output via W
 
 ### Upgrading from 0.5.0
 
-1. Save your profile. Choose **Stop all processing and exit** in the tray. Audio will pause during the update.
-2. Back up `%APPDATA%\VST Connector` and keep a copy of your previous executable. To preserve the startup path, extract the contents of the folder inside the ZIP into the existing program folder. Start `VST Connector.exe` and check profiles, devices and startup settings.
-3. You can continue using an existing cable. Creating virtual cables requires the signed SAR driver and a Windows service. The app offers to install them separately. SFX works without SAR.
+Open **Settings → Check for updates**. When version 0.6.0 appears, select **Update and restart**. Leave Settings open until the app restarts. VST Connector downloads and verifies the update, saves your profile and restarts automatically. Audio processing pauses briefly.
+
+**If the in-app update fails**, select **Download ZIP**. Save your profile and choose **Stop all processing and exit** in the tray. Back up `%APPDATA%\VST Connector`, extract the contents of the folder inside the ZIP into your existing program folder and start `VST Connector.exe`.
+
+You can keep using your existing cable. To create virtual cables, the app offers to install the signed SAR driver and a Windows service separately. SFX works without SAR.
 
 ### Before enabling SFX
 
@@ -68,8 +68,4 @@ When Protected Audio DG is enabled, the unsigned SFX component cannot be connect
 
 The original audio can pass through while the stream is being identified or if processing misses its deadline. Check what listeners hear before going live. Keep VST Connector open or minimized to the tray for application processing.
 
-### Known limitations
-
-An earlier build experienced an audio process crash on exit with `Clear.vst3`. A sustained test with seven SAR pairs recorded a dropout of 144 frames. Save your profile before exiting and check your setup before going live. Compatibility with other drivers and clean installation on Windows 11 need more testing.
-
-[Virtual cable guide](CABLES-0.6.0.md#english) · [Tests and limitations](TESTING.md)
+[Virtual cable guide](CABLES-0.6.0.md#english) · [Testing](TESTING.md)

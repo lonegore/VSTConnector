@@ -322,17 +322,19 @@ run inside the host, so a faulty plugin can close it. See [known limitations](do
 
 ## Updates
 
-Open **Settings → Check for updates** to check the latest stable release on GitHub.
-Checks run only on request. If an update is available, choose:
-
-- **Download ZIP** to download the full package in your browser. Before replacing files, choose
-  **Exit and turn off APO and cables** in the tray (**Stop all processing and exit** in 0.5.0).
-- **Update and restart** to download and verify the ZIP against GitHub's SHA-256 digest, save the profile
-  and restart from the same folder. Leave Settings open until the restart. Audio stops during the restart
-  and resumes according to your startup settings.
+Open **Settings → Check for updates**. If an update is available, choose **Update and restart**
+and leave Settings open until the app restarts. VST Connector checks stable GitHub releases only
+on request. It downloads the ZIP, verifies it against GitHub's SHA-256 digest, saves your profile
+and restarts from the same folder. Audio processing pauses during the restart and resumes
+according to your startup settings.
 
 Automatic installation needs a writable folder and updates only the EXE. The previous executable stays
 beside it as a `.previous` backup.
+
+**If the in-app update fails**, select **Download ZIP**. Save your profile and choose
+**Exit and turn off APO and cables** in the tray (**Stop all processing and exit** in 0.5.0).
+Back up `%APPDATA%\VST Connector`, extract the contents of the folder inside the ZIP into
+your existing program folder and start `VST Connector.exe`.
 
 ## Building
 
