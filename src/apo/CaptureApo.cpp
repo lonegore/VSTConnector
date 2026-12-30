@@ -4,7 +4,7 @@
  #include "apo/StreamProbe.h"
 #elif defined(VSTC_STREAM_SFX)
  #include "apo/StreamRoute.h"
- #include <evntprov.h>
+ #include "apo/StreamDiagnostics.h"
 #endif
 
 #include <baseaudioprocessingobject.h>
@@ -107,11 +107,32 @@ public:
         apo::probe::report (apo::probe::initializeEntered);
 #elif defined(VSTC_STREAM_SFX)
         if (EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_ID, &activity) != ERROR_SUCCESS) activity = {};
+        const auto status = initializeEffect (size, bytes);
+        diagnostics.send (apo::diag::initialize, activity, { status, route, 0, 0, 0, size });
+        return status;
+    }
+
+    HRESULT initializeEffect (UINT32 size, BYTE* bytes)
+    {
 #endif
         if (m_bIsInitialized)
             return APOERR_ALREADY_INITIALIZED;
         if (! bytes)
             return E_INVALIDARG;
+#if defined(VSTC_STREAM_SFX)
+        if (size == sizeof (APOInitSystemEffects))
+        {
+            // Legacy pre-mix initialization has neither a processing mode nor a discovery flag.
+            APOInitSystemEffects legacy;
+            std::memcpy (&legacy, bytes, sizeof (legacy));
+            if (legacy.APOInit.cbSize != size) return E_INVALIDARG;
+            APOInitSystemEffects2 init {};
+            init.APOInit = { sizeof (init), legacy.APOInit.clsid };
+            init.pDeviceCollection = legacy.pDeviceCollection;
+            init.AudioProcessingMode = AUDIO_SIGNALPROCESSINGMODE_DEFAULT;
+            return initializeSystemEffect<APOInitSystemEffects2> (reinterpret_cast<const BYTE*> (&init));
+        }
+#endif
         if (size == sizeof (APOInitSystemEffects2))
             return initializeSystemEffect<APOInitSystemEffects2> (bytes);
         if (size == sizeof (APOInitSystemEffects3))
@@ -149,6 +170,16 @@ public:
 
     HRESULT STDMETHODCALLTYPE LockForProcess (UINT32 inputs, APO_CONNECTION_DESCRIPTOR** in,
                                                UINT32 outputs, APO_CONNECTION_DESCRIPTOR** out) override
+#if defined(VSTC_STREAM_SFX)
+    {
+        const auto status = prepareStream (inputs, in, outputs, out);
+        diagnostics.send (apo::diag::lock, activity, { status, route, format.sampleRate, format.channels, format.maxFrames });
+        return status;
+    }
+
+    HRESULT prepareStream (UINT32 inputs, APO_CONNECTION_DESCRIPTOR** in,
+                           UINT32 outputs, APO_CONNECTION_DESCRIPTOR** out)
+#endif
     {
         if (! m_bIsInitialized)
             return APOERR_NOT_INITIALIZED;
@@ -173,7 +204,10 @@ public:
 #if defined(VSTC_STREAM_SFX)
         sent = false;
         if (assigned && apo::isSupported (format) && format.channels == 2 && format.sampleRate == 48000)
-            session.open (place, endpointId, format);
+        {
+            const auto opened = session.open (place, endpointId, format);
+            diagnostics.send (apo::diag::session, activity, { opened });
+        }
 #else
         silence = assigned && apo::isSupported (format) && FAILED (session.open (place, endpointId, format)) && microphone;
 #endif
@@ -184,6 +218,7 @@ public:
 
         auto result = lockMemory();
 #if defined(VSTC_STREAM_SFX)
+        diagnostics.send (apo::diag::memory, activity, { result });
         if (FAILED (result))
         {
             unlockMemory();
@@ -434,6 +469,9 @@ private:
         discovery = init.InitializeForDiscoveryOnly != FALSE;
         assigned = ! discovery && flow == eRender && init.AudioProcessingMode != AUDIO_SIGNALPROCESSINGMODE_RAW
                 && ProcessIdToSessionId (GetCurrentProcessId(), &sessionId) && apo::streamPlace (place, activity, sessionId != 0);
+        route = discovery ? apo::diag::discovery : flow != eRender ? apo::diag::capture
+              : init.AudioProcessingMode == AUDIO_SIGNALPROCESSINGMODE_RAW ? apo::diag::raw
+              : activity == GUID {} ? apo::diag::noActivity : assigned ? apo::diag::assigned : apo::diag::noRoute;
  #else
         // A program that asks for the raw microphone gets it. An unreadable entry must not cost the user the sound.
         microphone = flow == eCapture;
@@ -521,6 +559,8 @@ private:
     bool pulseReady = false, vst = false, sent = false;
 #elif defined(VSTC_STREAM_SFX)
     GUID activity {};
+    apo::diag::Writer diagnostics;
+    apo::diag::Route route {};
     std::atomic<bool> sent { false };
 #endif
     apo::SessionPlace place;
@@ -560,6 +600,8 @@ public:
     {
 #if defined(VSTC_STREAM_PROBE)
         apo::probe::report (apo::probe::createRequested);
+#elif defined(VSTC_STREAM_SFX)
+        apo::diag::Writer().send (apo::diag::create);
 #endif
         if (! result)
             return E_POINTER;
@@ -590,6 +632,7 @@ STDAPI DllGetClassObject (REFCLSID clsid, REFIID iid, void** result)
     apo::probe::report (apo::probe::factoryRequested);
 #elif defined(VSTC_STREAM_SFX)
     if (! apo::isStreamClass (clsid)) return CLASS_E_CLASSNOTAVAILABLE;
+    apo::diag::Writer().send (apo::diag::factory);
     properties.clsid = clsid;
 #else
     if (! apo::isCaptureClass (clsid))

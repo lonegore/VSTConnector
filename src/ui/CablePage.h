@@ -16,7 +16,7 @@ public:
     std::function<void (std::unique_ptr<Sheet>)> onEditor;
     void refresh();
     void visit();
-    void downloadDriver();
+    void downloadDriver (std::function<void (bool)> finished = {});
     bool confirming() const { return pending.has_value(); }
     bool cancelDrag();
     bool escape();

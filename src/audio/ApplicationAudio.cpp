@@ -1,5 +1,6 @@
 #include "audio/ApplicationAudio.h"
 #include "audio/ApplicationSink.h"
+#include "audio/CableEngine.h"
 #include "audio/StreamAudio.h"
 #include "audio/AudioEngine.h"
 #include "audio/EndpointCatalog.h"
@@ -238,6 +239,14 @@ struct AutomaticRoute
         return state;
     }
 };
+}
+
+std::optional<ApplicationAudio::State> ApplicationAudio::sarProblem()
+{
+    const auto version = CableEngine::driverVersion();
+    if (version.isEmpty()) return CableEngine::hasSarPackage() ? State::sarInactive : State::sarMissing;
+    if (version != CableEngine::driverBuild) return State::sarVersion;
+    return {};
 }
 
 struct ApplicationAudio::Worker
@@ -688,7 +697,7 @@ int ApplicationAudio::run (const juce::StringArray& args, const AppPaths& paths)
         {
             stop();
             automatic.reset();
-            data->state = state;
+            data->state = state == State::sinkError ? sarProblem().value_or (state) : state;
             if (! delay) break;
             // Release our route before waiting. Revalidate the process, session and output on retry.
             process.reset();

@@ -57,6 +57,9 @@ public:
     };
     using Readings = std::vector<Reading>;
 
+    static constexpr auto driverBuild = "0.14.0.433";
+    static constexpr auto sarProduct = "{19ACD01F-A888-4A8E-AD4C-AB39A89CA009}";
+    static bool hasSarPackage();
     static bool driverAvailable();
     static juce::String driverVersion();
     static bool testTone (const VirtualCable&);

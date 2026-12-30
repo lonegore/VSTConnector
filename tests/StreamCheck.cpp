@@ -20,7 +20,8 @@ void runStreamEffects (apo::probe::GainPulse&, PCWSTR endpoint, bool delayed, HA
                        PCWSTR ticket, DWORD pid, ULONGLONG born, HANDLE target, HANDLE reference);
 void runProfileHost (PCWSTR directory, PCWSTR path, PCWSTR endpoint, DWORD pid, ULONGLONG born, HANDLE process, HANDLE cancel);
 void checkSavedProfile (PCWSTR path, DWORD pid, ULONGLONG born);
-void checkContinuousProfile();
+void checkContinuousProfile (bool legacy);
+namespace streamAudio { void checkProbe (void (*) (const GUID&, bool)); }
 
 namespace
 {
@@ -264,11 +265,11 @@ struct Trace
     ~Trace() { stop(); }
 };
 
-DWORD simulate (const GUID& key)
+DWORD simulate (const GUID& key, bool diagnostic = false)
 {
     wchar_t text[40] {};
     StringFromGUID2 (key, text, 40);
-    auto args = std::wstring (L"\"" PROBE_HOST L"\" --stream-probe ") + text;
+    auto args = std::wstring (L"\"" PROBE_HOST L"\" ") + (diagnostic ? L"--diagnostic " : L"--stream-probe ") + text;
     STARTUPINFOW startup { sizeof (startup) };
     PROCESS_INFORMATION process {};
     TraceLoggingWriteActivity (testClient, "IAudioRenderClient::GetBuffer", &key, nullptr);
@@ -323,9 +324,9 @@ struct PulseControl
 
 int run (int argc, wchar_t** argv)
 {
-    if (argc == 2 && ! wcscmp (argv[1], L"--continuous"))
+    if (argc == 2 && (! wcscmp (argv[1], L"--continuous") || ! wcscmp (argv[1], L"--continuous-legacy")))
     {
-        checkContinuousProfile();
+        checkContinuousProfile (! wcscmp (argv[1], L"--continuous-legacy"));
         return 0;
     }
     if (argc == 3 && ! wcscmp (argv[1], L"--profile-test"))
@@ -357,6 +358,15 @@ int run (int argc, wchar_t** argv)
     GUID key {};
     if (test)
     {
+        streamAudio::checkProbe ([] (const GUID& activity, bool withDll)
+        {
+            if (withDll) simulate (activity, true);
+            else
+            {
+                TraceLoggingWriteActivity (testClient, "IAudioRenderClient::GetBuffer", &activity, nullptr);
+                TraceLoggingWriteActivity (testClient, "IAudioRenderClient::ReleaseBuffer", &activity, nullptr);
+            }
+        });
         if (FAILED (CoCreateGuid (&key)))
             throw L"Cannot create test activity";
         results.clients.push_back (Client::pin (GetCurrentProcessId()));

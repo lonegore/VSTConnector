@@ -42,7 +42,9 @@ public:
     };
     enum class State { off, starting, waiting, ambiguous, sameOutput, audible, playing, deviceError, profileError, failed, paused,
                        switching, routingConflict, bypassed, sinkError, linkError, ready,
-                       sfxMissing, sfxAccess, sfxWaiting, sfxHost, sfxEmpty };
+                       sfxMissing, sfxAccess, sfxWaiting, sfxHost, sfxEmpty, sfxUnsupported,
+                       sarMissing, sarInactive, sarVersion, sfxUnmatched, sfxOtherOutput, sfxNoPackets };
+    static std::optional<State> sarProblem();
     struct SwitchTimeout
     {
         bool expired (State state, juce::uint64 now)

@@ -5,6 +5,7 @@
 #include "Snapshot.h"
 #include "app/BackgroundAudio.h"
 #include "audio/SarPair.h"
+#include "audio/StreamAudio.h"
 #include "audio/CablePcm.h"
 #include "audio/CableService.h"
 #include "effects/PlainEffect.h"
@@ -290,6 +291,177 @@ private:
 
     void verifyStreamEffect()
     {
+        beginTest ("An empty render endpoint can opt into a first stream effect and return to its original state");
+        {
+            const test::TemporaryFolder folder;
+            TestRegistry registry (folder.path.getChildFile ("Program"));
+            const auto fx = registry.effects (speakers);
+            const auto slot = juce::String (effectName) + "13";
+            const auto modes = juce::String (modesName) + "5";
+            const auto off = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
+            registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+            bool refuse = false;
+            registry.places.setEndpointEnabled = [&] (const auto& id, bool enabled) { return id == speakers && (enabled || ! refuse); };
+            juce::uint32 probe = 0;
+            registry.places.checkStream = [&] (const auto& id) { expect (id == speakers); return probe; };
+            const CaptureSetup setup (registry.places, dll ("first"));
+            const auto change = [&] (Action action) { return setup.changeTask ({ speakers }, action)().kind; };
+            const auto connection = [&] { return CaptureSetup::streamConnection (setup.streamState (speakers)); };
+            const auto original = registry.content();
+            const auto create = connection();
+            expect (create && *create != Action::streamOn, "Offer explicit first-effect setup on a bare output");
+            if (create)
+            {
+                expect (change (Action::streamOn) == Kind::blocked && registry.content() == original);
+                refuse = true;
+                expect (change (*create) == Kind::failed && registry.content() == original, "Refresh failure rolls back a new FxProperties key");
+                refuse = false;
+                probe = CaptureSetup::graphFailure;
+                const auto failure = setup.changeTask ({ speakers }, *create)();
+                expect (failure.kind == Kind::failed && failure.code == ERROR_DEVICE_NOT_AVAILABLE && registry.content() == original,
+                        "Unusable shared audio graph rolls back and reports a failed audio check");
+                probe = 0;
+                using T = CaptureSetup::Trial;
+                using P = streamAudio::Probe;
+                for (auto working : { T::compositeWithLegacy, T::single, T::legacy, T::none })
+                {
+                    auto automatic = registry.places;
+                    std::vector<T> seen;
+                    automatic.verifyEffect = [&] (const auto& id)
+                    {
+                        seen.push_back (setup.streamTrial (id));
+                        return streamAudio::OutputCheck { P::unmatched, seen.back() == working ? P::ready : P::unmatched, {} };
+                    };
+                    const CaptureSetup helper (automatic, dll ("first"));
+                    const auto result = helper.changeTask ({ speakers }, *create)();
+                    const std::vector<T> order { T::compositeWithLegacy, T::single, T::legacy };
+                    expect (seen.size() == (working == order[0] ? 1u : working == order[1] ? 2u : 3u)
+                            && std::equal (seen.begin(), seen.end(), order.begin()));
+                    if (working == T::none)
+                        expect (result.kind == Kind::failed && result.code == ERROR_NOT_SUPPORTED);
+                    else
+                    {
+                        expect (result.kind == Kind::done && setup.streamTrial (speakers) == working);
+                        expect (helper.changeTask ({ speakers }, *create)().kind == Kind::blocked
+                                && setup.streamTrial (speakers) == working, "Never reconfigure a working connection");
+                        expect (change (Action::streamOff) == Kind::done);
+                    }
+                    expect (registry.content() == original, "Remove all changes when no slot works or after disconnect");
+                }
+                for (auto inconclusive : { P::noEvents, P::initialized, P::format, P::access, P::unavailable })
+                {
+                    auto automatic = registry.places;
+                    int checks = 0;
+                    automatic.verifyEffect = [&] (const auto&)
+                    {
+                        ++checks;
+                        return streamAudio::OutputCheck { inconclusive, P::unmatched, {} };
+                    };
+                    const CaptureSetup helper (automatic, dll ("first"));
+                    expect (helper.changeTask ({ speakers }, *create)().kind == Kind::failed
+                            && checks == 1 && registry.content() == original, "Uncertain results must not trigger slot changes");
+                }
+                expect (change (*create) == Kind::done && setup.streamState (speakers) == CaptureSetup::StreamState::installed);
+                expect (registry.text (fx, modes) == defaultMode && registry.text (fx, slot).isNotEmpty());
+                const auto installed = registry.content();
+                const auto single = juce::String (effectName) + "5";
+                const auto clsid = registry.text (fx, slot);
+                const auto lfx = juce::String (effectName) + "1";
+                const auto mfx = juce::String (effectName) + "6";
+                expect (setup.streamTrial (speakers) == CaptureSetup::Trial::compositeWithLegacy);
+                registry.setText (fx, mfx, foreign);
+                const auto occupiedMfx = registry.content();
+                expect (change (Action::streamLegacy) == Kind::blocked && registry.content() == occupiedMfx,
+                        "A legacy stream effect cannot displace or mask a modern driver effect");
+                registry.removeValue (fx, mfx);
+                probe = CaptureSetup::graphFailure;
+                expect (change (Action::streamLegacy) == Kind::failed && registry.content() == installed);
+                probe = 0;
+                expect (change (Action::streamLegacy) == Kind::done && registry.text (fx, lfx) == clsid
+                        && registry.text (fx, slot).isEmpty() && registry.text (fx, single).isEmpty()
+                        && registry.text (fx, modes).isEmpty() && setup.streamTrial (speakers) == CaptureSetup::Trial::legacy
+                        && setup.streamReport (speakers).contains ("FX1=ours") && setup.streamState (speakers) == CaptureSetup::StreamState::installed);
+                const auto legacy = registry.content();
+                expect (change (Action::streamSingle) == Kind::blocked && change (Action::streamComposite) == Kind::blocked);
+                expect (setup.change (firstMicrophone, true).kind == Kind::done && setup.change (firstMicrophone, false).kind == Kind::done
+                        && registry.content() == legacy, "LFX keeps the shared DLL registration and protection settings in use");
+                refuse = true;
+                expect (change (Action::restoreLegacy) == Kind::failed && registry.content() == legacy);
+                expect (change (Action::streamOff) == Kind::failed && registry.content() == legacy);
+                refuse = false;
+                expect (change (Action::restoreLegacy) == Kind::done && registry.content() == installed);
+                probe = CaptureSetup::graphFailure;
+                expect (change (Action::streamSingle) == Kind::failed && registry.content() == installed,
+                        "A failed single SFX probe restores the Test 2 list");
+                probe = 0;
+                expect (change (Action::streamSingle) == Kind::done && registry.text (fx, single) == clsid
+                        && registry.text (fx, slot).isEmpty() && setup.streamState (speakers) == CaptureSetup::StreamState::installed,
+                        "Switch a Test 2 trial to the single SFX property");
+                const auto switched = registry.content();
+                const auto report = setup.streamReport (speakers);
+                expect (report.contains ("FX5=ours FX13.count=0") && report.contains ("COM.dll=ok")
+                        && ! report.contains (folder.path.getFullPathName()) && ! report.contains (speakers));
+                expect (setup.change (firstMicrophone, true).kind == Kind::done && setup.change (firstMicrophone, false).kind == Kind::done
+                        && registry.content() == switched, "A single SFX still owns its registration and protection after microphone removal");
+                expect (change (Action::streamSingle) == Kind::blocked && registry.content() == switched);
+                refuse = true;
+                expect (change (Action::streamOff) == Kind::failed && registry.content() == switched);
+                refuse = false;
+                expect (change (Action::streamComposite) == Kind::done && registry.content() == installed);
+                expect (change (Action::streamLegacy) == Kind::done && change (Action::streamOff) == Kind::done && registry.content() == original);
+                expect (change (*create) == Kind::done && registry.text (fx, slot) == clsid);
+                expect (change (Action::streamSingle) == Kind::done);
+                const CaptureSetup updated (registry.places, dll ("test4"));
+                expect (updated.streamState (speakers) == CaptureSetup::StreamState::outdated
+                        && updated.changeTask ({ speakers }, Action::streamOff)().kind == Kind::done
+                        && registry.content() == original, "Test 4 removes Test 3 single SFX including our added modes and key");
+                expect (updated.changeTask ({ speakers }, *create)().kind == Kind::done
+                        && updated.streamState (speakers) == CaptureSetup::StreamState::installed
+                        && updated.changeTask ({ speakers }, Action::streamOff)().kind == Kind::done && registry.content() == original);
+                expect (change (*create) == Kind::done);
+                registry.setText (fx, single, foreign);
+                const auto occupied = registry.content();
+                expect (change (Action::streamSingle) == Kind::blocked && registry.content() == occupied);
+                registry.removeValue (fx, single);
+                const auto reinstalled = registry.content();
+                refuse = true;
+                expect (change (Action::streamOff) == Kind::failed && registry.content() == reinstalled);
+                refuse = false;
+                expect (change (Action::streamOff) == Kind::done && registry.content() == original, "Remove only what setup added");
+                registry.setNumber (fx, off, 1);
+                registry.setList (fx, modes, defaultMode);
+                const auto disabled = registry.content();
+                const auto withEffects = connection();
+                expect (withEffects && withEffects != create && change (*create) == Kind::blocked);
+                if (withEffects)
+                {
+                    probe = CaptureSetup::graphFailure;
+                    expect (change (*withEffects) == Kind::failed && registry.content() == disabled, "Undo the effects switch on a failed probe");
+                    probe = 0;
+                    expect (change (*withEffects) == Kind::done && registry.number (fx, off) == DWORD { 0 });
+                    expect (change (Action::streamLegacy) == Kind::done && registry.text (fx, modes) == defaultMode
+                            && change (Action::streamOff) == Kind::done && registry.content() == disabled);
+                    expect (change (*withEffects) == Kind::done);
+                    expect (change (Action::streamSingle) == Kind::done);
+                    expect (change (Action::streamOff) == Kind::done && registry.content() == disabled);
+                }
+                registry.remove (fx);
+                registry.setNumber (fx, "Other", 77);
+                expect (change (*create) == Kind::done);
+                registry.setList (fx, modes, foreign);
+                expect (change (Action::streamOff) == Kind::done && registry.text (fx, modes) == foreign
+                        && registry.number (fx, "Other") == DWORD { 77 });
+                registry.remove (fx);
+                for (const auto& property : { juce::String (effectName) + "5", juce::String (effectName) + "1",
+                                         juce::String (effectName) + "2", slot, modes })
+                {
+                    registry.setText (fx, property, foreign);
+                    const auto before = registry.content();
+                    expect (! connection() && change (*create) == Kind::blocked && registry.content() == before);
+                    registry.remove (fx);
+                }
+            }
+        }
         beginTest ("Per-stream setup preserves vendor effects, disables protected audio and rolls back a failed refresh");
         using S = CaptureSetup::StreamState;
         const test::TemporaryFolder folder;
@@ -313,6 +485,9 @@ private:
         expect (setup.streamState (speakers) == S::available);
         expect (change (Action::streamOn) == Kind::done && setup.streamState (speakers) == S::installed);
         expect (registry.text (fx, slot) == foreign && change (Action::streamOn) == Kind::blocked);
+        const auto vendor = registry.content();
+        expect (change (Action::streamSingle) == Kind::blocked && registry.content() == vendor, "Never convert a vendor chain");
+        expect (change (Action::streamLegacy) == Kind::blocked && registry.content() == vendor);
         expect (CaptureSetup (registry.places, dll ("new")).streamState (speakers) == S::outdated);
         expect (change (Action::streamOff) == Kind::done && registry.content() == original);
         refuse = true;

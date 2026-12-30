@@ -404,13 +404,16 @@ void CablePage::visit()
     loaded = false;
 }
 
-void CablePage::downloadDriver()
+void CablePage::downloadDriver (std::function<void (bool)> finished)
 {
     if (available || downloading || app.simulatesCables())
+    {
+        if (finished) finished (available);
         return;
+    }
     downloading = true;
     refreshEngine();
-    juce::Thread::launch ([page = SafePointer<CablePage> (this)]
+    juce::Thread::launch ([page = SafePointer<CablePage> (this), finished]
     {
         const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
             .getChildFile ("SAR-" + juce::Uuid().toString() + ".msi");
@@ -420,7 +423,7 @@ void CablePage::downloadDriver()
         juce::MemoryBlock bytes;
         const bool ok = stream && stream->readIntoMemoryBlock (bytes, 2617345) == 2617344
                      && file.replaceWithData (bytes.getData(), bytes.getSize()) && verifiedInstaller (file);
-        juce::MessageManager::callAsync ([page, file, ok]
+        juce::MessageManager::callAsync ([page, file, ok, finished]
         {
             const bool started = page && ok && ! CableEngine::driverAvailable() && file.startAsProcess();
             if (! started)
@@ -431,6 +434,7 @@ void CablePage::downloadDriver()
                 page->visit();
                 page->error = started || page->available ? juce::String() : tr (Text::driverError);
                 page->refresh();
+                if (finished) finished (started || page->available);
             }
         });
     });

@@ -709,10 +709,30 @@ private:
                 test::pumpMessages (100);
                 view.setSize (MainView::minimumWidth, MainView::minimumHeight);
             }
+            auto discord = ApplicationAudio::Rule::forNewApplication ("C:\\Voice Chat\\Discord.exe");
+            discord.sfx = false;
+            discord.automatic = true;
+            const auto hint = ApplicationSheet::describe ({ ApplicationAudio::State::ready }, discord);
+            expect (hint.contains ("VST Connector - Discord"), "Show the exact output when the Discord voice route is idle");
+            expect (! ApplicationSheet::describe ({ ApplicationAudio::State::ready }, ApplicationAudio::Rule::forNewApplication ("C:\\Music.exe")).contains ("Discord"));
+            const ApplicationAudio::Reading playing { ApplicationAudio::State::playing };
+            const auto dry = ApplicationSheet::describe (playing, discord);
+            expect (ApplicationSheet::isWarning (playing.state, discord));
+            discord.profile = "voice";
+            const auto wet = ApplicationSheet::describe (playing, discord);
+            expect (! ApplicationSheet::isWarning (playing.state, discord));
+            discord.bypassed = true;
+            const auto bypass = ApplicationSheet::describe (playing, discord);
+            expect (ApplicationSheet::isWarning (playing.state, discord));
+            expect (dry.contains ("VST") && wet != dry && bypass != wet && bypass != dry, "Distinguish no profile and chain bypass from processing");
             if (exe)
                 for (auto* child : exe->getParentComponent()->getChildren())
-                    if (auto* icon = dynamic_cast<IconButton*> (child); icon && icon->getTitle() == tr (Text::appSettings, { "Discord +1" }))
-                        icon->onClick();
+                    if (auto* button = dynamic_cast<juce::Button*> (child); button && button->getTitle() == tr (Text::appSettings, { "Discord +1" }))
+                    {
+                        expect (dynamic_cast<IconButton*> (button) && button->getWidth() == 30
+                                && button->getTooltip() == button->getTitle(), "Compact settings icon with a localized hint");
+                        button->onClick();
+                    }
             auto* close = findButton (view, tr (Text::close));
             auto* sheet = close ? close->findParentComponentOfClass<ApplicationSheet>() : nullptr;
             expect (sheet != nullptr);
@@ -758,6 +778,111 @@ private:
                 expect (follows);
                 expectTextsFit (*sheet, "SFX " + code);
                 snapshot (view, "applications-sfx-" + code);
+                // The simulated studio has physical outputs, but no Windows default.
+                for (auto* child : sheet->getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (0).startsWith (tr (Text::cableFollow)))
+                        box->setSelectedItemIndex (1, juce::sendNotificationSync);
+                using State = ApplicationAudio::State;
+                std::optional<State> issue = State::sarMissing;
+                for (auto state : { CaptureSetup::StreamState::empty, CaptureSetup::StreamState::emptyEffectsOff })
+                {
+                    sheet->checkSfx = [state] (const auto&) { return state; };
+                    sheet->refresh();
+                    auto* connect = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Подключить SFX" : "Connect SFX"));
+                    expect (connect && connect->isVisible(), "A first effect uses the regular connect button");
+                    expectTextsFit (*sheet, "First SFX " + code);
+                    snapshot (view, "app-first-sfx-" + code);
+                }
+                sheet->checkSfx = [] (const auto&) { return CaptureSetup::StreamState::installed; };
+                juce::String clipboard;
+                sheet->copyReport = [&] (const auto& value) { clipboard = value; };
+                std::function<void (streamAudio::OutputCheck)> result;
+                sheet->probeSfx = [&] (const auto& id, auto finish)
+                {
+                    expect (id.isNotEmpty());
+                    result = std::move (finish);
+                };
+                sheet->refresh();
+                auto* probe = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Проверить выход" : "Check output"));
+                expect (probe && probe->isVisible() && probe->isEnabled(), "Check actual SFX operation after registration");
+                using P = streamAudio::Probe;
+                const auto hasResult = [&]
+                {
+                    for (auto* child : sheet->getChildren())
+                        if (auto* label = dynamic_cast<juce::Label*> (child); label && label->getText().contains (
+                            juce::String::fromUTF8 (code == "ru" ? "Связь: " : "Communications: "))) return true;
+                    return false;
+                };
+                if (probe)
+                {
+                    for (auto type : { P::access, P::format, P::unavailable, P::noEvents, P::initialized, P::ready, P::unmatched })
+                    {
+                        probe->onClick();
+                        expect (! probe->isEnabled() && result);
+                        if (result) result ({ type, type, "FX13.ours=1" });
+                        expect (probe->isEnabled() && hasResult());
+                        expectTextsFit (*sheet, "SFX check " + code);
+                    }
+                    snapshot (view, "app-check-sfx-" + code);
+                    auto* copy = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Скопировать отчёт" : "Copy report"));
+                    expect (copy && copy->isVisible());
+                    if (copy)
+                    {
+                        copy->onClick();
+                        expect (! clipboard.contains ("Test") && clipboard.contains ("FX13.ours=1")
+                                && clipboard.contains ("EXE:") && ! clipboard.contains (":\\"));
+                    }
+                    sheet->refresh();
+                    auto* disconnect = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Отключить SFX" : "Disconnect SFX"));
+                    expect (disconnect && disconnect->isVisible() && ! disconnect->getBounds().intersects (probe->getBounds()));
+                    for (auto* child : sheet->getChildren())
+                        if (auto* button = dynamic_cast<juce::TextButton*> (child); button && button->isVisible())
+                            expect (! button->getButtonText().contains ("LFX")
+                                    && (! button->getButtonText().contains ("SFX") || button == disconnect));
+                    snapshot (view, "app-connected-" + code);
+                    probe->onClick();
+                    if (result) result ({ P::ready, P::ready, "FX1=ours" });
+                    expect (copy && ! copy->isVisible(), "Do not offer a diagnostic report for a healthy output");
+                    expectTextsFit (*sheet, "Legacy LFX " + code);
+                    snapshot (view, "app-legacy-" + code);
+                    probe->onClick();
+                }
+                sheet->checkSfx = [] (const auto&) { return CaptureSetup::StreamState::unsupported; };
+                sheet->checkDriver = [&] { return issue; };
+                std::function<void (bool)> complete;
+                sheet->onInstallDriver = [&] (auto finished) { complete = std::move (finished); };
+                sheet->refresh();
+                if (result) result ({ P::ready, P::ready });
+                expect (! hasResult(), "Ignore stale results after an output change");
+                sheet->probeSfx = {};
+                auto* fallback = findButton (*sheet, juce::String::fromUTF8 (code == "ru" ? "Выбрать SAR" : "Use SAR"));
+                expect (fallback && fallback->isVisible(), "Offer SAR on a present, incompatible SFX output");
+                snapshot (view, "app-unsupported-" + code);
+                if (fallback) fallback->onClick();
+                auto* install = findButton (*sheet, tr (Text::installDriver));
+                expect (install && install->isVisible() && install->isEnabled(), "Offer installation inside the application settings");
+                if (install)
+                {
+                    install->onClick();
+                    expect (complete && ! install->isEnabled());
+                    if (complete) complete (false);
+                    expect (install->isEnabled());
+                    install->onClick();
+                    if (complete) complete (true);
+                    expect (install->getButtonText() != tr (Text::installDriver), "Launching MSI does not mean installation succeeded");
+                    issue = State::sarInactive;
+                    sheet->refresh();
+                    expect (! install->isVisible(), "Do not reinstall a present but inactive driver");
+                    issue = State::sarVersion;
+                    sheet->refresh();
+                    expect (! install->isVisible());
+                    issue.reset();
+                    sheet->refresh();
+                    expect (! install->isVisible());
+                    expectTextsFit (*sheet, "SAR " + code);
+                }
+                sheet->checkDriver = [] { return std::optional<State>(); };
+                sheet->onInstallDriver = {};
                 if (auto* remove = findButton (*sheet, tr (Text::remove)))
                 {
                     remove->onClick();
@@ -768,13 +893,36 @@ private:
             {
                 ApplicationAudio audio (controller.paths());
                 expect (audio.rules().size() == 1 && ! audio.rules().front().sfx && ! audio.rules().front().enabled);
-                ApplicationSheet fresh (controller, audio, "C:\\Tools\\New.exe");
+                ApplicationSheet fresh (controller, audio, "C:\\Tools\\Discord.exe");
+                fresh.placeIn (view.getLocalBounds());
                 bool defaultsToSfx = false;
                 for (auto* child : fresh.getChildren())
                     if (auto* box = dynamic_cast<DropDown*> (child); box && box->getItemText (1).contains ("SFX"))
                         defaultsToSfx = box->getSelectedId() == 2
                             && box->getText() == juce::String::fromUTF8 (code == "ru" ? "SFX без кабеля" : "Cable-free SFX");
                 expect (defaultsToSfx, "New apps default to SFX");
+                using State = ApplicationAudio::State;
+                std::optional<State> issue = State::sarMissing;
+                fresh.checkDriver = [&] { return issue; };
+                fresh.onInstallDriver = [] (auto done) { done (false); };
+                for (auto* child : fresh.getChildren())
+                    if (auto* box = dynamic_cast<DropDown*> (child))
+                    {
+                        if (box->getItemText (1).contains ("SFX"))
+                            box->setSelectedItemIndex (0, juce::sendNotificationSync);
+                        else if (dynamic_cast<ProfileBox*> (box) || box->getItemText (0).startsWith (tr (Text::cableFollow)))
+                            box->setSelectedItemIndex (1, juce::sendNotificationSync);
+                    }
+                auto* apply = findButton (fresh, tr (Text::cableApply));
+                expect (apply && ! apply->isEnabled(), "A new enabled SAR rule needs a working driver");
+                expect (test::snapshotNow (fresh, "app-install-" + code));
+                issue.reset();
+                fresh.refresh();
+                expect (apply && apply->isEnabled(), "Apply becomes available when the driver is ready");
+                expect (test::snapshotNow (fresh, "app-discord-" + code));
+                issue = State::sarMissing;
+                if (apply) apply->onClick();
+                expect (audio.rules().size() == 1 && apply && ! apply->isEnabled(), "Apply rechecks driver availability before saving");
             }
             if (exe)
             {
@@ -782,7 +930,7 @@ private:
                 auto button = [&] (const juce::String& title)
                 {
                     for (auto* child : row.getChildren())
-                        if (auto* icon = dynamic_cast<IconButton*> (child); icon && icon->getTitle() == title)
+                        if (auto* icon = dynamic_cast<juce::Button*> (child); icon && icon->getTitle() == title)
                         {
                             icon->onClick();
                             return true;

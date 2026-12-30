@@ -340,8 +340,15 @@ public:
         init.AudioProcessingMode = AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS;
     }
 
-    HRESULT initialize (Devices& devices)
+    HRESULT initialize (Devices& devices, bool legacy = false)
     {
+        if (legacy)
+        {
+            APOInitSystemEffects first {};
+            first.APOInit = { sizeof (first), init.APOInit.clsid };
+            first.pDeviceCollection = &devices;
+            return object->Initialize (sizeof (first), reinterpret_cast<BYTE*> (&first));
+        }
         init.pDeviceCollection = &devices;
         return object->Initialize (sizeof (init), bytes());
     }
@@ -481,7 +488,7 @@ private:
 TRACELOGGING_DEFINE_PROVIDER (testClient, "VstConnector.TestClient",
     (0xb4db42cb, 0x7780, 0x47c6, 0x95, 0x44, 0x51, 0x75, 0xa4, 0x7f, 0xe5, 0xd9));
 
-void checkContinuous (HMODULE module)
+void checkContinuous (HMODULE module, PCWSTR diagnostic, bool legacy)
 {
     const auto getClass = std::bit_cast<decltype (&DllGetClassObject)> (GetProcAddress (module, "DllGetClassObject"));
     ComPtr<IClassFactory> factory;
@@ -491,15 +498,22 @@ void checkContinuous (HMODULE module)
     devices->id = L"synthetic-output";
     GUID id {}, other {};
     require (SUCCEEDED (CoCreateGuid (&id)) && SUCCEEDED (CoCreateGuid (&other)));
+    if (diagnostic) require (SUCCEEDED (CLSIDFromString (diagnostic, &id)));
     Stream target (*factory.Get(), apo::streamClass), control (*factory.Get(), apo::streamClass);
     auto previous = id;
     require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_GET_SET_ID, &previous));
-    require (SUCCEEDED (target.initialize (*devices.Get())));
+    require (SUCCEEDED (target.initialize (*devices.Get(), legacy)));
     require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &other));
-    require (SUCCEEDED (control.initialize (*devices.Get())));
+    require (SUCCEEDED (control.initialize (*devices.Get(), legacy && ! diagnostic)));
     require (! EventActivityIdControl (EVENT_ACTIVITY_CTRL_SET_ID, &previous));
     target.lock();
     control.lock();
+    if (diagnostic)
+    {
+        target.unlock();
+        control.unlock();
+        return;
+    }
     apo::SessionPlace place;
     require (apo::streamPlace (place, id, true));
     apo::Handle mapping (OpenFileMappingW (FILE_MAP_READ, FALSE, apo::SessionNames (place.name, 0).block));
@@ -835,12 +849,13 @@ int wmain (int argc, wchar_t** argv)
     try
     {
         if (! profile) setMinimumWorkingSet (enoughToLock);
-        const bool continuous = ! wcscmp (argv[1], L"--continuous");
+        const bool diagnostic = ! wcscmp (argv[1], L"--diagnostic");
+        const bool continuous = diagnostic || ! wcscmp (argv[1], L"--continuous");
         const auto dll = continuous ? STREAM_DLL : probe ? STREAM_PROBE_DLL : TEST_APO_DLL;
         const auto module = LoadLibraryExW (dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         require (module != nullptr);
         if (continuous)
-            checkContinuous (module);
+            checkContinuous (module, diagnostic ? argv[2] : nullptr, diagnostic || ! wcscmp (argv[2], L"legacy"));
         else if (profile)
             checkProfileStream (module, argv[2]);
         else if (probe)

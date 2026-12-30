@@ -19,16 +19,16 @@ Use the disk icon to save, rename or delete your presets. Choose **Custom** to r
 With [**Cable-free SFX**](#cable-free-sfx), you can add a compressor to voice chat and leave music playing through the same headphones unchanged.
 
 1. Open **Cable-free → + Add application**. Apps with audio appear first, marked **Playing**. The list also includes saved apps, Windows playback sessions and common running browsers, players and voice clients. Use **Browse for EXE…** for anything missing.
-2. On a compatible output, VST Connector offers to connect SFX if needed. Confirm to connect, or cancel to leave the output unchanged. Choose a profile with active effects beside the EXE to start processing. Use the sliders to connect later or change modes.
+2. On a compatible output, VST Connector offers to connect SFX if needed. Confirm to connect, or cancel to leave the output unchanged. Choose a profile with active effects beside the EXE to start processing. Click the **sliders icon** between + and × to connect later or change modes.
 3. Keep VST Connector open or in the tray. Selecting a saved app focuses its row and preserves its settings.
 
 Use the **power button in the row** to turn processing on or off. Hover over it or expand the row to check the output and processing status. The meter shows the level after effects. Drag apps and devices by the handle on the left. The order persists across restarts.
 
-![Three built-in effects for Discord and a separate microphone chain](screenshots/0.7.0/application-profile-en.png)
+![Three built-in effects for Discord and a separate microphone chain](screenshots/0.7.1/application-profile-en.png)
 
 To group apps, click the app name in a row and select the EXEs. A green square means selected, a grey square means unselected. The status on the right shows which apps are **Playing**, can play audio or are closed. Click a selected app again to remove it. Each row keeps at least one app. You can select up to 16 EXEs across all rows, with each EXE in just one row. The apps in a row share the profile, output and mode. Each app has its own audio processing chain.
 
-![Adding and removing apps from a group](screenshots/0.7.0/application-group-en.png)
+![Adding and removing apps from a group](screenshots/0.7.1/application-group-en.png)
 
 **Shared profiles.** Rows using the same profile share the effects, their order, individual bypass switches and plugin settings. Each row keeps its own output, power and whole-chain bypass. Chain edits save automatically. Close the plugin editor to pass parameter changes to the other instances. Choose **Profiles… → Save as…** for an independent copy. Use **+** beside the profile for an empty profile.
 
@@ -36,9 +36,15 @@ To group apps, click the app name in a row and select the EXEs. A green square m
 
 ### Cable-free SFX
 
-If you skipped setup, click the sliders beside the EXE. Choose **Cable-free SFX**, an output and a profile. Click **Connect SFX**, confirm and click **Apply**. Connecting turns off Protected Audio DG if it is on; the prompt warns about DRM audio. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**.
+If you skipped setup, click the **sliders icon** beside the EXE. Choose **Cable-free SFX**, an output and a profile. Click **Connect SFX**, confirm and click **Apply**. Connecting turns off Protected Audio DG if it is on; the prompt warns about DRM audio. If Windows system effects are off, the prompt offers to turn them on too, including driver effects. This briefly interrupts **all audio on that output**.
 
-The source app must play through the selected output. For example, switch Discord from **VST Connector - Discord** to your headphones if you previously used that route. Effects also apply to notifications from the same EXE. SFX requires a compatible output with a CompositeFX stream list and shared, non-RAW 48 kHz stereo audio. [What changes in Windows](#cable-free-apo)
+The source app must play through the selected output. For example, switch Discord from **VST Connector - Discord** to your headphones if you previously used that route. Effects also apply to notifications from the same EXE. SFX requires a compatible output and shared, non-RAW 48 kHz stereo audio. [What changes in Windows](#cable-free-apo)
+
+**Automatic setup.** If the driver has no stream effect list and the slot is free, VST Connector checks available connections without playing a sound. Audio on the output may pause several times during setup. The Windows enhancements checkbox does not need to be visible. If no method works, setup attempts to undo the changes and offers SAR.
+
+**Check output.** If you hear no effect, run VST Connector as administrator and click this button. The check tests playback and communications separately. If the channel opens, restart the app and watch Pre-VST and Post-VST during playback. In Discord, check another participant’s voice.
+
+If the check fails, you can **Copy report**. Review it before sharing: it includes the EXE filename, output name and Windows diagnostics. It contains no audio or full file paths.
 
 The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output, turns system effects back off if VST Connector enabled them, and restores Protected Audio DG when the last VST Connector effect is gone.
 
@@ -56,7 +62,7 @@ The power button turns off processing for one row. **Disconnect SFX** removes th
 3. Use the device and check for **Running** in the header. The latency estimate includes plugins and one Windows packet.
    Load shows the share of packet time spent processing, not total CPU usage.
 
-![Microphone level, per-device power switch and a collapsed application row](screenshots/0.7.0/direct-en.png)
+![Microphone level, per-device power switch and a collapsed application row](screenshots/0.7.1/direct-en.png)
 
 <details>
 <summary>Device settings, monitoring and troubleshooting</summary>
@@ -166,12 +172,12 @@ Choose a source on **Voice speed**:
 Select the recording end in Discord or OBS. This route has its own device choices and runs without the
 first tab or its VST profile. A microphone with APO already includes its Windows effects.
 
-![Independent microphone and cable selection on the Voice speed tab](screenshots/0.7.0/voice-cable-en.png)
+![Independent microphone and cable selection on the Voice speed tab](screenshots/0.7.1/voice-cable-en.png)
 
 **APO:** select a microphone with APO installed and click **Enable effect**. All apps using that input receive
 the result. Speed changes after the VST chain and before the ASIO guitar is mixed in.
 
-![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.7.0/voice-en.png)
+![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.7.1/voice-en.png)
 
 **Listen** plays the outgoing signal. Speed changes pitch, too. The delay bar shows queued speech,
 excluding the roughly 30 ms used to detect pauses when changing speed.
@@ -190,7 +196,9 @@ in a new audio engine session. Reopening the window reconnects to an APO effect 
 
 ## Automatic (SAR)
 
-To process Discord voice separately, click the sliders in the app row and select **Automatic (SAR)**. This mode requires the SAR driver and creates a dedicated playback device in Windows. Select Default in the app and Windows mixer. VST Connector assigns the app to the dedicated output and sends processed audio to your headphones. With **Windows default**, audio follows device changes with a possible brief pause.
+To process Discord voice separately, click the **sliders icon** in the app row and select **Automatic (SAR)**. If SFX is unavailable, click **Use SAR**. If the driver is missing, click **Install SAR** here and finish the Windows setup wizard. The app checks for the driver automatically. Choose a profile and your headphones, then click **Apply**.
+
+Leave the app and Windows mixer outputs on Default. VST Connector assigns the app to a dedicated playback device and sends processed audio to your headphones. With **Windows default**, audio follows device changes with a possible brief pause.
 
 Some apps need a restart. VST Connector clears its own mixer assignment on normal shutdown while the source app is running. If the app has already closed or a crash occurs, check the mixer the next time it starts.
 
@@ -223,7 +231,7 @@ If you hear a doubled voice, check whether another host is sending the microphon
 If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
 the corresponding options in Discord.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.7.0/main-en.png)
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.7.1/main-en.png)
 
 ## Virtual cable
 
@@ -241,7 +249,7 @@ interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz 
 if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
 **Send to microphone** off. You won't need APO or a virtual cable.
 
-![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.7.0/asio-en.png)
+![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.7.1/asio-en.png)
 
 ### Share guitar and voice in Discord or OBS
 
@@ -249,7 +257,7 @@ if available. Add your amp and cabinet plugins, then press **Start**. For headph
 2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
 3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
 
-![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.7.0/asio-mix-en.png)
+![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.7.1/asio-mix-en.png)
 
 The guitar goes through its VST chain to your headphones. The background APO engine receives
 a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
@@ -283,11 +291,11 @@ The original file stays untouched. Importing does not start audio.
 <details>
 <summary>View the import preview, plugin folders and startup settings</summary>
 
-![Light Host import preview with plugin versions and saved settings](screenshots/0.7.0/import-en.png)
+![Light Host import preview with plugin versions and saved settings](screenshots/0.7.1/import-en.png)
 
-![Plugin folders and scan report](screenshots/0.7.0/folders-en.png)
+![Plugin folders and scan report](screenshots/0.7.1/folders-en.png)
 
-![Startup options, audio channels, language and updates](screenshots/0.7.0/settings-en.png)
+![Startup options, audio channels, language and updates](screenshots/0.7.1/settings-en.png)
 
 </details>
 

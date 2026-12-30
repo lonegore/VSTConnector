@@ -187,7 +187,7 @@ int check (const ApplicationAudio::Rule&, const AppPaths&, liveProfile::Channel&
            const std::function<bool (const ApplicationAudio::Reading&)>&);
 }
 
-static void checkProfile (PCWSTR path, DWORD pid, ULONGLONG born, bool continuous)
+static void checkProfile (PCWSTR path, DWORD pid, ULONGLONG born, bool continuous, bool legacy = false)
 {
     if (! continuous) requireNormalUser();
     juce::ScopedJuceInitialiser_GUI gui;
@@ -221,7 +221,7 @@ static void checkProfile (PCWSTR path, DWORD pid, ULONGLONG born, bool continuou
     {
         const auto rule = ApplicationAudio::streamRule (paths, path, endpoint);
         juce::ChildProcess peer;
-        if (! rule || ! peer.start (juce::StringArray { juce::String (path), "--continuous", "test" }, 0)) throw L"Cannot start SFX client";
+        if (! rule || ! peer.start (juce::StringArray { juce::String (path), "--continuous", legacy ? "legacy" : "test" }, 0)) throw L"Cannot start SFX client";
         const auto deadline = GetTickCount64() + 15000;
         liveProfile::Channel edits ("Local\\VstcCheck-" + juce::Uuid().toString(), true);
         if (! edits) throw L"Live profile channel";
@@ -283,7 +283,7 @@ static void checkProfile (PCWSTR path, DWORD pid, ULONGLONG born, bool continuou
 }
 
 void checkSavedProfile (PCWSTR path, DWORD pid, ULONGLONG born) { checkProfile (path, pid, born, false); }
-void checkContinuousProfile() { checkProfile (juce::File (PROBE_HOST).getFullPathName().toWideCharPointer(), 0, 0, true); }
+void checkContinuousProfile (bool legacy) { checkProfile (juce::File (PROBE_HOST).getFullPathName().toWideCharPointer(), 0, 0, true, legacy); }
 
 void runProfileHost (PCWSTR directory, PCWSTR path, PCWSTR endpoint, DWORD pid, ULONGLONG born, HANDLE process, HANDLE cancel)
 {

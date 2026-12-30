@@ -27,7 +27,7 @@ within one CTest invocation.
 Set `VSTC_SNAPSHOTS` to an existing folder to keep the pictures rendered by Ui and Capture. The documentation
 uses `overview`, `main`, `direct`, `asio`, `asio-mix`, `voice`, `voice-cable`, `settings`, `folders`, `import`,
 `application-profile`, `application-group` and `virtual-aligned` in English and Russian.
-Review all 26 PNGs in `docs/screenshots/0.7.0` before packaging. Check the version in Settings,
+Review all 26 PNGs in `docs/screenshots/0.7.1` before packaging. Check the version in Settings,
 both expanded chains and the three built-in effects in the Discord profile and the green and grey selection squares in the group menu.
 The test uses simulated devices, levels, application activity and example effect names. Check minimum-size layouts separately.
 `virtual-devices-ru.png` and `virtual-devices-en.png` show the seven simulated cables.
@@ -273,6 +273,8 @@ installing owner, then launch the local client. Removing the service disconnects
 - Add a silent EXE from the list and another by path. Both should start enabled with **Cable-free SFX** and **Windows default**. Cancel the connection prompt. Verify the row requests a profile, no worker starts and the endpoint remains unchanged. On a previously connected test output, select a profile, start playback and check the meters. Reselect a disabled app and check its saved mode, power and output. Drag an app between devices, cancel with Escape, reorder again and reopen. Check that the editor title contains only the plug-in name, including after reopening a minimized editor.
 - On a compatible test output with system effects off and Protected Audio DG enabled, check that the prompt names the output and warns about driver effects, Protected Audio DG, DRM audio and the playback pause. Changing the default while the prompt is open must invalidate confirmation. With permission, confirm and then disconnect. Check the original system effects switch, driver effects, defaults and the restored Protected Audio DG value. `Capture` uses an isolated registry to check rollback, automatic Protected Audio DG disable for SFX, sharing with APO and restoration after the last effect.
 - `Process` exercises update cleanup in a temporary folder. Verify numbered and matching hash backups disappear after startup, while unrelated files, hard links and incorrect hashes survive.
+- Add an EXE on a connected output without SFX support. Verify that its row expands and application settings open automatically. Choose **Use SAR**. With the driver missing, check **Install SAR** in this same window. `Ui` simulates a failed download, wizard launch, an inactive driver, a version mismatch and a ready driver in both languages. Only a compatible driver should unlock Apply for an enabled automatic rule. Reopen a saved SAR rule with the driver absent via the sliders icon and check that Install SAR is enabled immediately.
+- With Discord idle, check that the row names the dedicated output and that application settings show the path under **Voice & Video**. Check again with a non-Discord app: no Discord instructions should appear.
 - In **Automatic (SAR)**, test Discord with concurrent voice, mute/unmute sounds and a stream. Only the communications role should switch. Compare the dedicated output against the main output; record which sounds the installed client actually routes there. Repeat with an explicit output, then verify all three app roles and six system defaults after disabling.
 
 - Check Applications at minimum size in both languages: refresh, select by path, choose a profile or pass-through where supported, apply and confirm/cancel removal. Power is controlled only in the row. Applying settings to a disabled row must leave it disabled. Round-trip `applications.json` through backup. Check safe start and malformed rules.
@@ -420,6 +422,11 @@ undocumented, and this tool does not authorize or process an audio stream.
 
 - Build `vstc_stream_check` and run `vstc_stream_check.exe --continuous` as administrator. This offline test uses a private ETW provider, synthetic output, separate test client, temporary catalogue, the production stream DLL and a restricted `--sfx-profile` host. Check the original signal before attachment, then a distinct first block and 180 replies. The processed signal must lag by one 480-frame block (10 ms at 48 kHz); the control must return the current block. As one plug-in and then the whole chain enter and leave bypass, the gain must follow 0.25 → 0.5 → 1 → 0.5 → 0.25. The peer allows extra reply time, so the block shift gives no wall-clock latency estimate. No audio device or installed rule is used.
 - `Capture` exercises the CompositeFX list in a private registry hive. Check preserved third-party entries, rejected unsupported outputs, failure rollback and removal. `State` rejects incompatible mode flags. `Ui` checks mode selection at minimum window size in both languages.
+- Check **Connect SFX** on an empty output. Verify the first working registration wins and that failed automatic selection restores the original output and offers SAR. Test failure during refresh and shared audio initialization, disconnect after a driver change, and restoration of missing vs. existing properties. On a consenting test machine, verify actual meter movement during playback, bypass comparison and successful disconnect before removing the build.
+- Use **Check output** after registration. Confirm separate playback and communications results and discard late results when switching outputs. `vstc_stream_check --self-test` uses synthetic client events and a local shared block to check a matching endpoint, a different endpoint and missing events. A successful silent probe alone does not establish that the target app is processed.
+- Verify automatic FX13 → FX5 → FX1 fallback only on a fresh output. A working channel in either category must stop the search. Check that uncertain event data never triggers fallback. Exercise failed refresh, failed initialization and occupied slots in the isolated registry. Compare reports without sharing audio, file paths or device IDs.
+- In the private registry, disconnect the previous single SFX with a different DLL, reconnect and verify complete cleanup. `vstc_stream_check --self-test` loads the shipping SFX in a separate process with two synthetic streams. Check the observer marker, matched initialization and lock, separation of the other stream, missing DLL events, failed priming and timeouts. Zero activation counts alone do not prove that the DLL was never loaded.
+- Verify FX13 → FX1 → FX13, blocked transitions on occupied driver slots, rollback on refresh or graph failure, and direct removal of FX1 with and without pre-existing modes. Run `vstc_stream_check --continuous-legacy` and `--continuous`. Both use two synthetic streams; only the selected stream should change gain. On the target machine check `FX1=ours`, `initBytes`, render pairing and the open channel, then test Discord and an unrelated app separately.
 - Separately, with consent and a verified backup, check initial connection, shared output, multiple EXEs, disable/re-enable, host loss, standby, source restart and removal. Compare driver effects, output levels, defaults and unrelated app assignments afterwards. The synthetic check does not validate the installed Windows event provider on another build.
 
 ### Cable-free devices
@@ -646,7 +653,7 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - A read-only import check loaded 20 instances including bypassed and linked copies. All 18 VST2 program
   chunks matched on readback. The other two used named controls. Listening equivalence remains unverified.
 
-## 0.7.0 compatibility and release checks
+## 0.7.1 compatibility and release checks
 
 - Reproduce the `Clear.vst3` crash seen on exit of an earlier device APO engine. Test normal exit,
   update and restart with the editor both open and closed. Check Windows Application events and
@@ -654,7 +661,7 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - Repeat the seven-pair SAR hardware run. An earlier run lost 144 frames after 15 min 9 s.
   Record discontinuities, late wakeups, clock drift and CPU load over several hours, including
   the default VST buffer and the optional 5 ms setting. Keep the hardware results separate from simulation.
-- Use clean Windows 10 and 11 x64 machines. Check first run and upgrades from 0.5.0, 0.6.0 and 0.6.1 with existing
+- Use clean Windows 10 and 11 x64 machines. Check first run and upgrades from 0.5.0, 0.6.0, 0.6.1 and 0.7.0 with existing
   profiles, startup settings and routes. Test driver and service setup, SFX connection, cancellation,
   removal and recovery after sleep, reboot and a process crash. Verify original driver effects,
   recording and playback defaults, app assignments, levels and monitoring after cleanup.
@@ -664,8 +671,8 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
   and all 26 screenshots. Build and test the release commit in CI. Unpack the ZIP in a clean folder
   and check the EXE version, both READMEs, images, local links, licenses and SHA-256.
 - Verify that both READMEs and the English and Russian website pages link to
-  `VST-Connector-0.7.0-x64.zip` under `v0.7.0`. Compare the downloaded ZIP with the local build.
-  Check the social previews, interactive demo and the update from 0.6.1 against the published asset.
+  `VST-Connector-0.7.1-x64.zip` under `v0.7.1`. Compare the downloaded ZIP with the local build.
+  Check the social previews, interactive demo and the update from 0.7.0 against the published asset.
 
 ## Additional coverage needed
 

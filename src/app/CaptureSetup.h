@@ -6,6 +6,7 @@
 #include <optional>
 
 struct HKEY__;
+namespace streamAudio { struct OutputCheck; }
 
 /** Puts our effect into the signal path of one audio device and takes it out again.
 
@@ -34,6 +35,7 @@ public:
         std::function<bool (const juce::String& endpointId, bool enabled)> setEndpointEnabled;
         std::function<juce::uint32 (const juce::String&)> checkStream;
         std::function<juce::uint32()> restartAudio;
+        std::function<streamAudio::OutputCheck (const juce::String&)> verifyEffect;
 
         static Places ofWindows();
         const juce::String& rootFor (const juce::String& id) const;
@@ -47,13 +49,19 @@ public:
         effectsOff      // the user has switched off the effects of this device
     };
 
-    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff, streamOnWithEffects };
-    enum class StreamState { unsupported, protectedAudio, available, installed, outdated, effectsOff, installedEffectsOff };
+    enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff, streamOnWithEffects,
+                        streamCreate, streamCreateWithEffects, streamSingle, streamComposite, streamLegacy, restoreLegacy };
+    enum class Trial { none, composite, compositeWithLegacy, single, legacy };
+    Trial streamTrial (const juce::String& endpointId) const;
+    juce::String streamReport (const juce::String& endpointId) const;
+    enum class StreamState { unsupported, protectedAudio, available, installed, outdated, effectsOff, installedEffectsOff, empty, emptyEffectsOff };
     StreamState streamState (const juce::String& endpointId) const;
     static std::optional<Action> streamConnection (StreamState state)
     {
         if (state == StreamState::available || state == StreamState::protectedAudio) return Action::streamOn;
         if (state == StreamState::effectsOff || state == StreamState::installedEffectsOff) return Action::streamOnWithEffects;
+        if (state == StreamState::empty) return Action::streamCreate;
+        if (state == StreamState::emptyEffectsOff) return Action::streamCreateWithEffects;
         return {};
     }
 
@@ -113,6 +121,7 @@ public:
 private:
     static juce::MemoryBlock embeddedDll();
     Outcome changeStream (const juce::String&, Action) const;
+    Outcome selectStream (const juce::String&) const;
     Outcome changeDirectly (const juce::StringArray& endpointIds, Action, const juce::String& user) const;
     Outcome move (const juce::String& from, const juce::String& to, const juce::String& user) const;
     Outcome install (const juce::String& endpointId, const juce::String& user, bool replaceEqualizer, void* transaction = nullptr) const;

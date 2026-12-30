@@ -13,13 +13,13 @@
   <meta property="og:title" content="VST Connector — Free VST host for Windows">
   <meta property="og:description" content="Real-time effects for your microphone, guitar and system audio. Try the voice speed demo in your browser.">
   <meta property="og:url" content="https://lonegore.github.io/VSTConnector/">
-  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.7.0/overview-en.png">
+  <meta property="og:image" content="https://lonegore.github.io/VSTConnector/screenshots/0.7.1/overview-en.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/icon.png">
   <link rel="stylesheet" href="assets/site.css?v=6">
   <link rel="stylesheet" href="assets/preview.css?v=14">
   <script defer src="assets/site.js?v=5"></script>
-  <script type="module" src="assets/preview.js?v=14"></script>
+  <script type="module" src="assets/preview.js?v=15"></script>
   <script type="application/ld+json">
     {"@context":"https://schema.org","@type":"SoftwareApplication","name":"VST Connector",
      "url":"https://lonegore.github.io/VSTConnector/","operatingSystem":"Windows 10, Windows 11",
@@ -46,11 +46,11 @@
   <main>
     <div class="hero">
       <canvas aria-hidden="true"></canvas>
-      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.7.0</span> · Free &amp; open source</a>
+      <a class="version" href="https://github.com/lonegore/VSTConnector/releases/latest"><span>v0.7.1</span> · Free &amp; open source</a>
       <h1>VST <em>Connector</em></h1>
       <p>Apply VST2 and VST3 effects directly to individual apps and your microphone. On compatible Windows devices, no virtual cable is needed.</p>
       <div class="actions">
-        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.7.0/VST-Connector-0.7.0-x64.zip">
+        <a class="download" href="https://github.com/lonegore/VSTConnector/releases/download/v0.7.1/VST-Connector-0.7.1-x64.zip">
           <svg aria-hidden="true"><use href="assets/icons.svg#windows"/></svg>Download for Windows
         </a>
         <a href="https://github.com/lonegore/VSTConnector#readme"><svg aria-hidden="true"><use href="assets/icons.svg#book"/></svg>User guide</a>
@@ -65,14 +65,14 @@
       </div>
       <div class="captions" aria-live="polite">
         <figure>
-          <noscript><img src="screenshots/0.7.0/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></noscript>
+          <noscript><img src="screenshots/0.7.1/main-en.png" width="1180" height="698" alt="VST Connector with a microphone, a virtual cable and a chain of VST2 and VST3 effects"></noscript>
           <figcaption>Try the built-in compressor, equalizer and limiter, or mix them with VST2 and VST3 plugins. Send the result to Discord or OBS through a virtual cable.</figcaption>
         </figure>
         <figure hidden>
           <figcaption>Give Discord and your microphone separate effects. Open an effect to try its controls. Cable-free processing requires compatible audio drivers.</figcaption>
         </figure>
         <figure hidden>
-          <figcaption>Apply VST effects to your guitar through ASIO. Listen on headphones or use an APO-enabled microphone to send your guitar and voice to Discord or OBS. <a href="screenshots/0.7.0/asio-mix-en.png">See the microphone mix settings</a></figcaption>
+          <figcaption>Apply VST effects to your guitar through ASIO. Listen on headphones or use an APO-enabled microphone to send your guitar and voice to Discord or OBS. <a href="screenshots/0.7.1/asio-mix-en.png">See the microphone mix settings</a></figcaption>
         </figure>
         <figure hidden>
           <figcaption>Slow down or speed up your voice without plugins. Watch the delay as you speak and clear queued speech in one click.</figcaption>
@@ -88,7 +88,7 @@
         <p>Open <b>Cable-free → Add application</b> and choose Discord. Add the built-in compressor to even out voices, adjust the tone with the equalizer and catch peaks with the limiter. Your microphone can use a separate profile.</p>
         <a class="guide" href="https://github.com/lonegore/VSTConnector#process-one-application-without-a-cable">Set up app audio <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a>
       </div>
-      <figure><a href="screenshots/0.7.0/application-profile-en.png"><img src="screenshots/0.7.0/application-profile-en.png" width="1247" height="1000" loading="lazy" alt="Three built-in effects for Discord and a separate USB microphone chain"></a></figure>
+      <figure><a href="screenshots/0.7.1/application-profile-en.png"><img src="screenshots/0.7.1/application-profile-en.png" width="1247" height="1000" loading="lazy" alt="Three built-in effects for Discord and a separate USB microphone chain"></a></figure>
     </section>
     <section class="wrap split" id="demo" hidden>
       <div>
@@ -149,7 +149,7 @@
       <h2>Frequently asked questions</h2>
       <div>
         <details><summary>Can I use it without a virtual cable?</summary><p>Yes, if your audio driver supports APO. Enable APO processing for your microphone in VST Connector, then select the same microphone in Discord or OBS.</p></details>
-        <details><summary>How do I connect SFX?</summary><p>Run VST Connector as administrator and add an app under Cable-free. On a compatible 48 kHz stereo output, you can enable Windows system effects and connect SFX in one confirmation. Like APO setup, connecting SFX turns off Protected Audio DG if needed; the previous value returns after the last APO or SFX is removed. Audio on that output pauses briefly.</p></details>
+        <details><summary>How do I connect SFX?</summary><p>Run VST Connector as administrator and add an app under Cable-free. Choose a 48 kHz stereo output, click Connect SFX and confirm. Setup finds a compatible connection automatically. If the meters stay idle during playback, click Check output.</p><p>Audio on this output may pause several times during setup. Connecting SFX turns off system-wide Protected Audio DG, which can affect DRM playback. Removing the last APO or SFX restores the previous setting.</p></details>
         <details><summary>Which plugins work?</summary><p>Compressor, Equalizer and Limiter work immediately. To use your own 64-bit VST2 or VST3 effects, add their folders and click Scan.</p></details>
         <details><summary>Why does my voice sound delayed?</summary><p>Devices, buffers and plugins all add latency. Try a smaller buffer if the sound stays clean. Voice speed also queues speech, especially when speeding up. Double-click the speed slider to return to 1×.</p></details>
         <details><summary>Why can I hear myself twice?</summary><p>Keep monitoring on in just one place. Check Listen in VST Connector, audio monitoring in OBS and direct monitoring on your interface. Use headphones.</p></details>
@@ -159,6 +159,7 @@
     <section class="wrap split" id="updates">
       <div><h2>What’s new</h2><a class="guide" href="https://github.com/lonegore/VSTConnector/releases">All releases <svg aria-hidden="true"><use href="assets/icons.svg#arrow"/></svg></a></div>
       <div class="releases">
+        <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.7.1"><em>v0.7.1</em>Automatic SFX setup and a silent output check</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.7.0"><em>v0.7.0</em>Built-in compressor, equalizer, limiter and custom presets</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.1"><em>v0.6.1</em>Manage virtual cables under Via cable</a>
         <a href="https://github.com/lonegore/VSTConnector/releases/tag/v0.6.0"><em>v0.6.0</em>Per-app effects and virtual cables</a>

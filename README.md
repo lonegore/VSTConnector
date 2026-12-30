@@ -10,12 +10,12 @@ Clean up your microphone with plugins and select it as usual in Discord or OBS.<
 You can also create virtual cables and change your voice speed and pitch right in the app.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.7.0/VST-Connector-0.7.0-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.7.1/VST-Connector-0.7.1-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://lonegore.github.io/VSTConnector/">Website &amp; voice demo</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="docs/GUIDE.md">User guide</a></p>
 
-![Separate profiles for Discord.exe, chrome.exe, Spotify.exe and a USB microphone with a three-plugin voice chain](docs/screenshots/0.7.0/overview-en.png)
+![Separate profiles for Discord.exe, chrome.exe, Spotify.exe and a USB microphone with a three-plugin voice chain](docs/screenshots/0.7.1/overview-en.png)
 
 **Compressor, Equalizer and Limiter are built in.** Add them to Discord or your microphone without installing or scanning plugins. The screenshots use simulated devices and levels.
 
@@ -48,15 +48,21 @@ You can also create virtual cables and change your voice speed and pitch right i
 ### Cable-free SFX
 
 1. Play audio in the app. Open **Cable-free → + Add application** and select its EXE. Use **Browse for EXE…** if needed.
-2. Confirm the SFX connection on a compatible output. To set it up later, click the sliders beside the EXE,
-   select **Cable-free SFX**, choose your output, then click **Connect SFX → Apply**.
-3. Select a profile with active effects. Keep VST Connector open or in the tray.
+2. If the output needs setup, select it, click **Connect SFX** and confirm the Windows changes.
+   Setup finds a compatible connection automatically. Click the **sliders icon** between + and × to reopen settings.
+3. Choose a profile with active effects and click **Apply**. Keep VST Connector open or in the tray.
+
+If the meters stay idle during playback, click **Check output** for a silent test.
+Make sure the app itself uses the same output.
+
+If SFX is unavailable, choose **Use SAR**. Click **Install SAR** if prompted, finish setup, select your headphones and click **Apply**.
+For Discord voice, join a call. If voices still bypass the effects, choose **Discord → Voice & Video → Output Device → VST Connector - Discord**.
 
 The app must play through the selected output. A browser EQ affects audio from the selected EXE,
 including its notifications. Other EXEs on the same headphones keep their own sound.
 Use the row's power button to compare. **Disconnect SFX** affects every app on that output.
 
-![Discord with built-in compression, EQ and limiting, and a separate USB microphone chain with Noise Gate, De-Esser and Voice Comp](docs/screenshots/0.7.0/application-profile-en.png)
+![Discord with built-in compression, EQ and limiting, and a separate USB microphone chain with Noise Gate, De-Esser and Voice Comp](docs/screenshots/0.7.1/application-profile-en.png)
 
 Click an app name to group several EXEs. They share the profile, output and mode, with separate plugin instances.
 You can select up to 16 EXEs across all rows. [Grouping and output settings](docs/GUIDE.md#process-one-application-without-a-cable)
@@ -70,7 +76,7 @@ You can select up to 16 EXEs across all rows. [Grouping and output settings](doc
 Every app receiving that input through APO hears the processed voice. **RAW streams and unsupported formats
 bypass both effects and mute.** Use hardware mute for privacy. Audio can pass through unchanged while plugins load.
 
-![Microphone effects and monitoring](docs/screenshots/0.7.0/direct-en.png)
+![Microphone effects and monitoring](docs/screenshots/0.7.1/direct-en.png)
 
 ## Via cable
 
@@ -82,7 +88,7 @@ Use an existing virtual audio cable, or create one in VST Connector for a separa
    Match their sample rates, add effects and click **Start**.
 3. In OBS or Discord, choose the cable's **recording** end. To send an app instead, select it in the cable row.
 
-![Virtual cable controls inside Via cable](docs/screenshots/0.7.0/virtual-aligned-en.png)
+![Virtual cable controls inside Via cable](docs/screenshots/0.7.1/virtual-aligned-en.png)
 
 [Cable setup, monitoring and routing](docs/CABLES.md#english) · [Automatic routing for an app](docs/GUIDE.md#automatic-sar)
 
@@ -94,7 +100,7 @@ then click **Start**. No plugin is required. Speed and pitch change together.
 At **0.80×**, four seconds of speech last about five seconds. The app detects pauses and uses them to catch up.
 At **1.25×**, it can buffer speech before playback. Adjust sensitivity and the delay limit while listening.
 
-![Voice speed and delay controls](docs/screenshots/0.7.0/voice-en.png)
+![Voice speed and delay controls](docs/screenshots/0.7.1/voice-en.png)
 
 [Try the voice demo](https://lonegore.github.io/VSTConnector/) · [How buffering works](docs/GUIDE.md#voice-speed)
 
@@ -110,7 +116,7 @@ instrument input and headphone pair. Add amp and cabinet plugins and click **Sta
 To share guitar and voice together, use **Send to microphone** with an APO mic.
 The guitar is mixed in after the voice effects. [ASIO setup and latency](docs/ASIO.md#guitar-through-asio)
 
-![ASIO guitar input with an amp, cabinet, delay and reverb](docs/screenshots/0.7.0/asio-en.png)
+![ASIO guitar input with an amp, cabinet, delay and reverb](docs/screenshots/0.7.1/asio-en.png)
 
 ## Plugins and profiles
 
@@ -123,7 +129,7 @@ Use **Profiles… → Save as…** for an independent copy. [Import from Light H
 
 ## Compatibility and latency
 
-- **Cable-free SFX:** compatible Windows output with a CompositeFX stream list, shared non-RAW audio, 48 kHz stereo.
+- **Cable-free SFX:** compatible Windows output, shared non-RAW audio, 48 kHz stereo.
   Windows system effects must be enabled. The setup prompt can enable driver effects too.
 - **Cable-free APO:** requires a compatible device and driver. [Device setup and troubleshooting](docs/GUIDE.md#cable-free-apo)
 - **Via cable:** using an existing cable needs no administrator rights. SAR is optional for direct processing.

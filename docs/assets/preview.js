@@ -532,7 +532,7 @@ function showSettings() {
     ${check('auto', t('Start processing automatically', 'Автоматически запускать обработку'), preferences.auto)}
     ${pair(select('inChannels', t('Input channels', 'Каналы входа'), channels, preferences.inChannels),
       select('outChannels', t('Output channels', 'Каналы выхода'), channels, preferences.outChannels))}
-    <p>VST Connector 0.7.0 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
+    <p>VST Connector 0.7.1 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
   </div>`);
 }
 function updateDelay() {

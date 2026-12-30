@@ -94,13 +94,20 @@ public:
         if (! blockAccess.isValid() || ! eventAccess.isValid())
             return HRESULT_FROM_WIN32 (ERROR_INVALID_SID);
 
+        DWORD failure = ERROR_ALREADY_EXISTS;
         for (int slot = 0; slot < sessionSlots; ++slot)
         {
             const SessionNames names (place.name, slot);
             Handle newEvent (CreateEventW (eventAccess.get(), FALSE, FALSE, names.request));
+#if defined(VSTC_STREAM_SFX)
+            if (! newEvent) failure = GetLastError();
+#endif
             if (! newEvent || GetLastError() == ERROR_ALREADY_EXISTS)
                 continue;
             Handle newBlock (CreateFileMappingW (INVALID_HANDLE_VALUE, blockAccess.get(), PAGE_READWRITE, 0, sizeof (Exchange), names.block));
+#if defined(VSTC_STREAM_SFX)
+            if (! newBlock) failure = GetLastError();
+#endif
             if (! newBlock || GetLastError() == ERROR_ALREADY_EXISTS)
                 continue;
 
@@ -124,7 +131,7 @@ public:
             return S_OK;
         }
 
-        return HRESULT_FROM_WIN32 (ERROR_ALREADY_EXISTS);
+        return HRESULT_FROM_WIN32 (failure);
     }
 
     void close() noexcept

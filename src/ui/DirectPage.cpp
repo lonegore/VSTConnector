@@ -600,6 +600,14 @@ public:
         return exe.getFileNameWithoutExtension() + " +" + juce::String (rule.others.size());
     }
     bool pending() const { return dirty; }
+    void showSetup()
+    {
+        expanded = true;
+        load();
+        refresh();
+        owner.layoutGroups();
+        owner.viewport.setViewPosition (0, getY());
+    }
     void toggle (const juce::String& path)
     {
         if (! flush()) return;
@@ -800,14 +808,19 @@ public:
     {
         const auto reading = owner.applications.read (rule);
         const auto* out = app.endpoints().find (rule.resolveOutput (app.endpoints().endpoints()), EndpointDirection::render);
+        const auto status = reading.state == State::sarMissing ? tr (Text::appSettings, { name() }) + " → " + tr (Text::installDriver)
+                                                               : ApplicationSheet::describe (reading, rule);
         const auto text = (rule.followsWindows() ? tr (Text::cableFollow) + ": " : juce::String())
-                        + (out ? out->name : tr (Text::directUnavailable)) + "   ·   " + ApplicationSheet::describe (reading, rule.path);
+                        + (out ? out->name : tr (Text::directUnavailable)) + "   ·   " + status;
         power.setTooltip (power.getTitle() + "\n" + text);
         meter.setTooltip (text);
         const auto edited = pending();
         const auto notify = edited == profiles.isEnabled() && owner.selectedApp == this;
-        details.setText (edited ? tr (Text::appDraft) : text, quiet);
-        details.setTooltip (details.getText());
+        const bool idleVoice = reading.state == State::ready && appOutputs::communicationsOnly (rule.path);
+        const bool problem = ApplicationSheet::isWarning (reading.state, rule);
+        details.setText (edited ? tr (Text::appDraft) : (problem || idleVoice) ? status : text, quiet);
+        details.setColour (juce::Label::textColourId, edited || problem ? theme::warning : idleVoice ? theme::text : theme::secondaryText);
+        details.setTooltip (edited ? details.getText() : text);
         power.setEnabled (! edited);
         remove.setEnabled (! edited);
         profiles.setEnabled (! edited);
@@ -1125,27 +1138,10 @@ void DirectPage::addApplication (const juce::String& path)
     if (! applications.save (rule))
         return controller.report (AppController::Page::direct, tr (Text::appSaveError));
     applicationsChanged (path);
-    if (! onQuestion || controller.simulatesCables()) return;
-    const auto* device = controller.endpoints().find (outputId, EndpointDirection::render);
-    if (! device) return;
+    if (selectedApp) selectedApp->showSetup();
+    if (controller.simulatesCables()) return;
     const auto state = CaptureSetup (CaptureSetup::Places::ofWindows()).streamState (outputId);
-    if (const auto action = CaptureSetup::streamConnection (state))
-    {
-        const auto question = *action == CaptureSetup::Action::streamOnWithEffects ? Text::appEnableEffects : Text::appConnectSfx;
-        onQuestion (Text::applicationAudio, tr (question, { device->name }), Text::cableConfirm,
-            [self = SafePointer<DirectPage> (this), rule, outputId, action, name = device->name]
-            {
-                if (! self) return;
-                if (rule.currentOutput() != outputId)
-                    return self->controller.report (AppController::Page::direct, tr (Text::appOutputChanged));
-                ApplicationSheet::runSfx (outputId, *action, [self, name] (auto result)
-                {
-                    using Kind = CaptureSetup::Outcome::Kind;
-                    if (self && result.kind != Kind::done && result.kind != Kind::cancelled)
-                        self->controller.report (AppController::Page::direct, tr (Text::captureSetupFailed, { name, juce::String (result.code) }));
-                });
-            });
-    }
+    if (state != CaptureSetup::StreamState::installed) editApplication (path);
 }
 
 void DirectPage::editApplication (const juce::String& path)

@@ -5,6 +5,7 @@
 #include "apo/RegistryNames.h"
 #include "app/Sha256.h"
 #include "audio/Wasapi.h"
+#include "audio/StreamAudio.h"
 
 #include <cfgmgr32.h>
 #include <ktmw32.h>
@@ -89,9 +90,15 @@ public:
 
     bool has (const std::wstring& name) const { return RegQueryValueExW (key, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; }
 
-    juce::StringArray streamList() const
+    bool missing (const std::wstring& name) const
     {
-        const auto name = effectAt (firstComposite);
+        return RegQueryValueExW (key, name.c_str(), nullptr, nullptr, nullptr, nullptr) == ERROR_FILE_NOT_FOUND;
+    }
+
+    juce::StringArray streamList() const { return guidList (effectAt (firstComposite)); }
+
+    juce::StringArray guidList (const std::wstring& name) const
+    {
         if (RegGetValueW (key, nullptr, name.c_str(), RRF_RT_REG_MULTI_SZ, nullptr, nullptr, nullptr)) return {};
         const auto list = texts (name);
         for (const auto& value : list)
@@ -195,7 +202,6 @@ public:
         return result;
     }
 
-private:
     void close()
     {
         if (key != nullptr)
@@ -203,6 +209,7 @@ private:
         key = nullptr;
     }
 
+private:
     HKEY key = nullptr;
     HANDLE transaction;
 };
@@ -422,7 +429,7 @@ CaptureSetup::Places CaptureSetup::Places::ofWindows()
              true,
              restartAudioDevice,
              "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render",
-             ::setEndpointEnabled, probeStream, restartWindowsAudio };
+              ::setEndpointEnabled, probeStream, restartWindowsAudio, streamAudio::checkOutput };
 }
 
 const juce::String& CaptureSetup::Places::rootFor (const juce::String& id) const
@@ -484,19 +491,91 @@ static bool isStreamId (const juce::String& value)
     return value.length() == 38 && SUCCEEDED (CLSIDFromString (value.toWideCharPointer(), &id)) && apo::isStreamClass (id);
 }
 
+static bool vacantStream (const Key& fx)
+{
+    return fx.missing (effectAt (firstComposite)) && fx.missing (effectAt (stream))
+        && fx.missing (effectAt (legacyStream)) && fx.missing (effectAt (legacyPost))
+        && (fx.missing (modesAt (stream)) || fx.guidList (modesAt (stream)).contains (juce::String (defaultMode), true));
+}
+
+static constexpr DWORD keyAdded = 1, modesAdded = 2;
+static const juce::StringArray defaultsForStream { juce::String (defaultMode), "{98951333-B9CD-48B1-A0A3-FF40682D73F7}",
+                                                 "{4780004E-7133-41D8-8C74-660DADD2C0EE}" }; // Default, Communications, Media
+
+static CaptureSetup::Trial trialKind (const Key& fx, const Key& notes, const std::wstring& added)
+{
+    using T = CaptureSetup::Trial;
+    const auto flags = notes.number (added).value_or (4);
+    if (flags > 3 || ! fx.missing (effectAt (legacyPost))
+        || (! fx.missing (effectsOffValue) && fx.number (effectsOffValue) != DWORD { 0 })) return T::none;
+    const auto modes = fx.guidList (modesAt (stream));
+    const bool hasDefault = modes.contains (juce::String (defaultMode), true);
+    // Modern mode/endpoint effects can take precedence over a legacy pre-mix effect.
+    bool standalone = true;
+    for (int slot = mode; slot <= lastComposite; ++slot)
+        if (slot != firstComposite && (! fx.missing (effectAt (slot)) || ! fx.missing (modesAt (slot)))) standalone = false;
+    if (! fx.missing (effectAt (legacyStream)))
+        return standalone && isStreamId (fx.classId (legacyStream)) && fx.missing (effectAt (stream))
+            && fx.missing (effectAt (firstComposite)) && ((flags & modesAdded) ? fx.missing (modesAt (stream)) : hasDefault)
+            ? T::legacy : T::none;
+    if (! hasDefault) return T::none;
+    if (fx.missing (effectAt (firstComposite)) && isStreamId (fx.classId (stream))) return T::single;
+    const auto list = fx.streamList();
+    if (! fx.missing (effectAt (stream)) || list.size() != 1 || ! isStreamId (list[0])) return T::none;
+    return standalone && (! (flags & modesAdded) || modes == defaultsForStream) ? T::compositeWithLegacy : T::composite;
+}
+
+CaptureSetup::Trial CaptureSetup::streamTrial (const juce::String& id) const
+{
+    Key fx, notes;
+    if (! places.hive || ! id.startsWith (renderEndpoint) || deviceKey (id).isEmpty() || ! isActive (id)
+        || fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"), KEY_QUERY_VALUE)
+        || notes.open (places.hive, wide (places.own), KEY_QUERY_VALUE)) return Trial::none;
+    return trialKind (fx, notes, wide ("SfxAdded:" + id));
+}
+
+juce::String CaptureSetup::streamReport (const juce::String& id) const
+{
+    Key fx, registration, audio;
+    if (! places.hive || ! id.startsWith (renderEndpoint) || deviceKey (id).isEmpty()
+        || fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"), KEY_QUERY_VALUE))
+        return "FxProperties: unavailable";
+    const auto list = fx.streamList();
+    const auto single = fx.classId (stream);
+    auto setup = *this;
+    if (places.needsElevation) setup.dll = dllResource (L"STREAM_APO");
+    const auto clsid = classForHash (sha256 (setup.dll), apo::streamClass);
+    const auto file = dllOf (clsid);
+    const auto modes = fx.guidList (modesAt (stream));
+    const auto value = [] (const Key& key, const std::wstring& name)
+    {
+        if (const auto number = key.number (name)) return juce::String (*number);
+        return juce::String (key.missing (name) ? "absent" : "unknown");
+    };
+    juce::String report;
+    report << "FX1=" << (fx.classId (legacyStream).equalsIgnoreCase (clsid) ? "ours" : fx.missing (effectAt (legacyStream)) ? "absent" : "other")
+           << " FX5=" << (single.equalsIgnoreCase (clsid) ? "ours" : fx.missing (effectAt (stream)) ? "absent" : "other")
+           << " FX13.count=" << list.size() << " FX13.ours=" << int (list.contains (clsid, true))
+           << " modes=" << modes.joinIntoString (",") << "\r\nDisableSysFx=" << value (fx, effectsOffValue)
+           << " DisableProtectedAudioDG=" << (audio.open (places.hive, wide (places.audio), KEY_QUERY_VALUE)
+                                               ? juce::String ("unknown") : value (audio, protectedAudioValue))
+           << " APO.key=" << int (! registration.open (places.hive, wide (places.classes + effectList + clsid), KEY_QUERY_VALUE))
+           << " COM.dll=" << (! file.existsAsFile() ? "unavailable" : setup.isCurrent (file) ? "ok" : "mismatch/unreadable");
+    return report;
+}
+
 CaptureSetup::StreamState CaptureSetup::streamState (const juce::String& id) const
 {
     Key fx;
-    if (! places.hive || ! id.startsWith (renderEndpoint) || deviceKey (id).isEmpty()
-        || fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"), KEY_QUERY_VALUE))
-        return StreamState::unsupported;
-    const auto list = fx.streamList();
-    if (std::ranges::none_of (list, [] (const auto& s) { return ! isStreamId (s); }))
-        return StreamState::unsupported;
+    if (! places.hive || ! id.startsWith (renderEndpoint) || deviceKey (id).isEmpty()) return StreamState::unsupported;
+    const auto opened = fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"), KEY_QUERY_VALUE);
+    if (opened == ERROR_FILE_NOT_FOUND || opened == ERROR_PATH_NOT_FOUND)
+        return isActive (id) ? StreamState::empty : StreamState::unsupported;
+    if (opened) return StreamState::unsupported;
+    auto list = fx.streamList();
+    if (isStreamId (fx.classId (legacyStream))) list.add (fx.classId (legacyStream));
+    if (isStreamId (fx.classId (stream))) list.add (fx.classId (stream));
     const auto disabled = fx.number (effectsOffValue);
-    const bool compatible = isActive (id) && ! fx.has (effectAt (stream))
-        && fx.texts (modesAt (stream)).contains (juce::String (defaultMode), true)
-        && (! fx.has (effectsOffValue) || (disabled && *disabled <= 1));
     for (const auto& value : list)
         if (isStreamId (value))
         {
@@ -504,31 +583,91 @@ CaptureSetup::StreamState CaptureSetup::streamState (const juce::String& id) con
             if (! value.equalsIgnoreCase (classForHash (sha256 (bytes), apo::streamClass))) return StreamState::outdated;
             return disabled == DWORD { 1 } ? StreamState::installedEffectsOff : StreamState::installed;
         }
-    if (! compatible) return StreamState::unsupported;
+    if (! isActive (id) || (! fx.missing (effectsOffValue) && (! disabled || *disabled > 1))) return StreamState::unsupported;
+    if (list.isEmpty())
+    {
+        if (! vacantStream (fx)) return StreamState::unsupported;
+        return disabled == DWORD { 1 } ? StreamState::emptyEffectsOff : StreamState::empty;
+    }
+    if (! fx.missing (effectAt (stream)) || ! fx.guidList (modesAt (stream)).contains (juce::String (defaultMode), true))
+        return StreamState::unsupported;
     if (disabled == DWORD { 1 }) return StreamState::effectsOff;
     return isProtectedAudioDisabled (places) ? StreamState::available : StreamState::protectedAudio;
+}
+
+// Only a newly created, standalone registration may be moved. Stay in the same
+// elevated helper so that closing the settings window cannot interrupt rollback.
+CaptureSetup::Outcome CaptureSetup::selectStream (const juce::String& id) const
+{
+    using P = streamAudio::Probe;
+    using Kind = Outcome::Kind;
+    const auto undo = [&] (juce::uint32 reason)
+    {
+        if (streamState (id) != StreamState::installed || streamTrial (id) == Trial::none)
+            return Outcome { Kind::failed, ERROR_RETRY };
+        const auto removed = changeStream (id, Action::streamOff);
+        return removed.kind == Kind::done ? Outcome { Kind::failed, reason } : Outcome { Kind::failed, ERROR_RETRY };
+    };
+    const auto first = streamTrial (id);
+    if (first != Trial::composite && first != Trial::compositeWithLegacy) return { Kind::failed, ERROR_RETRY };
+    for (auto method : { first, Trial::single, Trial::legacy })
+    {
+        if (method == Trial::legacy && first != Trial::compositeWithLegacy) break;
+        if (method != first)
+        {
+            if (method == Trial::legacy)
+            {
+                const auto back = changeStream (id, Action::streamComposite);
+                if (back.kind != Kind::done) return undo (back.code);
+            }
+            const auto moved = changeStream (id, method == Trial::single ? Action::streamSingle : Action::streamLegacy);
+            if (moved.kind != Kind::done) return undo (moved.code);
+        }
+        const auto check = places.verifyEffect (id);
+        if (streamTrial (id) != method) return { Kind::failed, ERROR_RETRY };
+        if (check.playback == P::ready || check.communications == P::ready) return {};
+        if (check.playback == P::format || check.communications == P::format) return undo (ERROR_BAD_FORMAT);
+        // Missing events or a partially initialised effect are not evidence of an ignored slot.
+        if (check.playback != P::unmatched || check.communications != P::unmatched) return undo (ERROR_NOT_READY);
+    }
+    return undo (ERROR_NOT_SUPPORTED);
 }
 
 CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action action) const
 {
     const auto before = streamState (id);
+    const bool legacy = action == Action::streamLegacy || action == Action::restoreLegacy;
+    const bool convert = legacy || action == Action::streamSingle || action == Action::streamComposite;
+    const int scalar = legacy ? legacyStream : stream;
+    const bool toList = action == Action::streamComposite || action == Action::restoreLegacy;
+    const auto matches = [=] (Trial trial, bool list)
+    {
+        if (! list) return trial == (legacy ? Trial::legacy : Trial::single);
+        return trial == Trial::compositeWithLegacy || (! legacy && trial == Trial::composite);
+    };
     const bool enable = action != Action::streamOff;
-    const bool turnOn = action == Action::streamOnWithEffects;
+    const bool first = action == Action::streamCreate || action == Action::streamCreateWithEffects;
+    const bool turnOn = action == Action::streamOnWithEffects || action == Action::streamCreateWithEffects;
     const bool attached = before == StreamState::installedEffectsOff;
-    if (enable ? streamConnection (before) != action
+    if (convert ? before != StreamState::installed || ! matches (streamTrial (id), ! toList)
+        : enable ? streamConnection (before) != action
                : before != StreamState::installed && before != StreamState::outdated && ! attached)
         return { Outcome::Kind::blocked, ERROR_NOT_SUPPORTED };
     Key fx;
-    if (fx.open (places.hive, wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties"),
-                 places.needsElevation ? KEY_QUERY_VALUE : KEY_QUERY_VALUE | KEY_SET_VALUE))
-        return { Outcome::Kind::failed, ERROR_ACCESS_DENIED };
-    const auto original = fx.streamList();
+    const auto path = wide (places.outputs + "\\" + deviceKey (id) + "\\FxProperties");
+    const auto openFx = [&] { return fx.open (places.hive, path, places.needsElevation ? KEY_QUERY_VALUE : KEY_QUERY_VALUE | KEY_SET_VALUE); };
+    const auto opened = openFx();
+    if (opened && (! first || (opened != ERROR_FILE_NOT_FOUND && opened != ERROR_PATH_NOT_FOUND)))
+        return { Outcome::Kind::failed, failed (opened) };
+    const int singleSlot = ! opened && isStreamId (fx.classId (legacyStream)) ? legacyStream : stream;
+    const bool single = ! opened && isStreamId (fx.classId (singleSlot));
+    const auto original = single ? juce::StringArray { fx.classId (singleSlot) } : opened ? juce::StringArray() : fx.streamList();
     auto next = original;
     for (int i = next.size(); --i >= 0;)
         if (isStreamId (next[i])) next.remove (i);
-    if (next.isEmpty() || ((enable && ! attached) != (next == original))) return { Outcome::Kind::failed, ERROR_RETRY };
-    const auto previous = fx.number (effectsOffValue);
-    if (enable && (turnOn ? previous != DWORD { 1 } : fx.has (effectsOffValue) && previous != DWORD { 0 }))
+    if (original.isEmpty() != first || ((enable && ! attached && ! convert) != (next == original))) return { Outcome::Kind::failed, ERROR_RETRY };
+    const auto previous = opened ? std::nullopt : fx.number (effectsOffValue);
+    if (enable && (turnOn ? previous != DWORD { 1 } : ! opened && ! fx.missing (effectsOffValue) && previous != DWORD { 0 }))
         return { Outcome::Kind::failed, ERROR_RETRY };
     const bool active = isActive (id);
     wasapi::ComPtr<IMMDeviceEnumerator> devices;
@@ -550,8 +689,50 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
             if (active && defaults[int (role)].isEmpty()) return { Outcome::Kind::failed, ERROR_NOT_READY };
         }
     }
+    const auto added = wide ("SfxAdded:" + id);
+    bool removedModes = false;
+    DWORD removedFlags = 0;
+    // A first SFX has no list to append to. Commit its list, modes and ownership together.
+    const auto changeFirst = [&] (const juce::StringArray& expected, const juce::StringArray& target)
+    {
+        fx.close();
+        const auto raw = CreateTransaction (nullptr, nullptr, 0, 0, 0, 0, nullptr);
+        if (raw == INVALID_HANDLE_VALUE) return false;
+        const apo::Handle transaction (raw);
+        Key effects (raw), notes (raw), device (raw);
+        if (device.open (places.hive, wide (places.outputs + "\\" + deviceKey (id)), KEY_QUERY_VALUE)) return false;
+        const auto status = effects.open (places.hive, path, KEY_QUERY_VALUE);
+        const bool absent = status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
+        if ((status && ! absent) || createProtected (places, effects, path)
+            || (single ? (expected.isEmpty() ? ! effects.missing (effectAt (singleSlot)) : effects.classId (singleSlot) != expected[0])
+                       : effects.streamList() != expected)
+            || notes.create (places.hive, wide (places.own))) return false;
+        const auto slot = effectAt (single ? singleSlot : firstComposite);
+        const auto modes = modesAt (stream);
+        if (expected.isEmpty())
+        {
+            if (! notes.missing (added) || ! effects.missing (slot)) return false;
+            if (enable && (! vacantStream (effects) || effects.number (effectsOffValue) != previous
+                           || (! previous && ! effects.missing (effectsOffValue)))) return false;
+            const bool addModes = (enable || removedModes) && effects.missing (modes);
+            if ((single ? effects.set (slot, wide (target[0])) : effects.setList (slot, target))
+                || (addModes && effects.setList (modes, defaultsForStream))
+                || notes.set (added, enable ? (absent ? keyAdded : 0) | (addModes ? modesAdded : 0) : removedFlags)) return false;
+        }
+        else
+        {
+            removedFlags = notes.number (added).value_or (0);
+            if (effects.removeValue (slot) || (notes.has (added) && notes.removeValue (added))) return false;
+            removedModes = singleSlot != legacyStream && (removedFlags & modesAdded) && effects.guidList (modes) == defaultsForStream
+                && effects.missing (effectAt (stream)) && effects.missing (effectAt (firstComposite));
+            if (removedModes && effects.removeValue (modes)) return false;
+            if ((removedFlags & keyAdded) && effects.removeIfEmpty()) return false;
+        }
+        return CommitTransaction (raw) != FALSE;
+    };
     const auto apply = [&] (const juce::StringArray& expected, const juce::StringArray& target)
     {
+        if (expected.isEmpty() || target.isEmpty()) return changeFirst (expected, target);
         if (fx.streamList() != expected) return false;
         if (! places.needsElevation) return fx.setList (effectAt (firstComposite), target) == ERROR_SUCCESS;
         std::vector<PWSTR> entries;
@@ -580,6 +761,34 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
             }
         return ok;
     };
+    if (convert)
+    {
+        // Move only our sole trial entry. A driver change during UAC invalidates the request.
+        fx.close();
+        const auto moveTrial = [&] (bool list)
+        {
+            const auto raw = CreateTransaction (nullptr, nullptr, 0, 0, 0, 0, nullptr);
+            if (raw == INVALID_HANDLE_VALUE) return false;
+            const apo::Handle transaction (raw);
+            Key effects (raw), notes (raw);
+            if (notes.open (places.hive, wide (places.own), KEY_QUERY_VALUE)
+                || effects.open (places.hive, path, KEY_QUERY_VALUE) || createProtected (places, effects, path)
+                || ! matches (trialKind (effects, notes, added), ! list)) return false;
+            const auto clsid = list ? effects.classId (scalar) : effects.streamList()[0];
+            if (! clsid.equalsIgnoreCase (currentClass)
+                || effects.removeValue (effectAt (list ? scalar : firstComposite))) return false;
+            if (legacy && (notes.number (added).value_or (0) & modesAdded)
+                && (list ? effects.setList (modesAt (stream), defaultsForStream) : effects.removeValue (modesAt (stream)))) return false;
+            const auto error = list ? effects.setList (effectAt (firstComposite), { clsid })
+                                    : effects.set (effectAt (scalar), wide (clsid));
+            return ! error && CommitTransaction (raw) != FALSE;
+        };
+        if (! active || ! moveTrial (toList)) return { Outcome::Kind::failed, ERROR_RETRY };
+        if (refresh() && matches (streamTrial (id), toList) && checkStream (id) == 0) return {};
+        if (! moveTrial (! toList)) return { Outcome::Kind::failed, ERROR_RETRY };
+        refresh();
+        return { Outcome::Kind::failed, ERROR_DEVICE_NOT_AVAILABLE };
+    }
     // Remember only switches changed by this connection. The endpoint APO has separate ownership records.
     Key own;
     const auto note = wide ("SfxEffectsOff:" + id);
@@ -656,7 +865,7 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
 
     const auto switchEffects = [&] (DWORD from, DWORD to)
     {
-        if (fx.number (effectsOffValue) != from) return false;
+        if (openFx() || fx.number (effectsOffValue) != from) return false;
         if (! policy) return fx.set (effectsOffValue, to) == ERROR_SUCCESS;
         PROPVARIANT value {};
         value.vt = VT_UI4;
@@ -679,22 +888,27 @@ CaptureSetup::Outcome CaptureSetup::changeStream (const juce::String& id, Action
     const bool recorded = ! turnOn || remembered || own.set (note, DWORD { 1 }) == ERROR_SUCCESS;
     const bool listed = recorded && (next == original || apply (original, next));
     const bool switched = listed && ((turnOn && switchEffects (1, 0)) || (restore && switchEffects (0, 1)));
-    const bool changed = listed && ((! turnOn && ! restore) || switched) && refresh();
+    const bool refreshed = listed && ((! turnOn && ! restore) || switched) && refresh();
+    const bool changed = refreshed && (! first || (streamState (id) == StreamState::installed && checkStream (id) == 0));
+    bool reverted = true;
     if (! changed)
     {
-        if (switched) switchEffects (turnOn ? 0 : 1, turnOn ? 1 : 0);
-        if (listed || fx.streamList() == next)
+        if (switched) reverted = switchEffects (turnOn ? 0 : 1, turnOn ? 1 : 0);
+        if (listed || (! first && ! next.isEmpty() && fx.streamList() == next))
         {
-            if (next != original) apply (next, original);
+            if (next != original && ! apply (next, original)) reverted = false;
             refresh();
         }
     }
-    if ((changed && ! enable && remembered) || (! changed && turnOn && ! remembered && (! switched || fx.number (effectsOffValue) == DWORD { 1 })))
+    if (changed && ! enable && ownOpen && ! next.isEmpty()) own.removeValue (added);
+    if ((changed && ! enable && remembered) || (! changed && turnOn && ! remembered && (! switched || (! openFx() && fx.number (effectsOffValue) == DWORD { 1 }))))
         own.removeValue (note);
     const auto protectionError = changed ? 0u : rollbackProtection();
     if (! changed && ownOpen)
         own.removeIfEmpty();
     const auto cleanup = unregisterUnused();
+    if (first && ! changed && ! cleanup && ! protectionError && reverted)
+        return { Outcome::Kind::failed, failed (! listed ? ERROR_WRITE_FAULT : ! refreshed ? ERROR_NOT_READY : ERROR_DEVICE_NOT_AVAILABLE) };
     if (! changed || cleanup || protectionError)
         return { Outcome::Kind::failed, cleanup ? cleanup : (protectionError ? protectionError : ERROR_RETRY) };
     return {};
@@ -865,7 +1079,9 @@ CaptureSetup::Outcome CaptureSetup::restartEndpoint (const juce::String& id) con
 namespace
 {
 
-const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio", "stream-on", "stream-off", "stream-on-with-effects" };
+const juce::StringArray setupCommands { "on", "off", "replace-equalizer", "restart", "move", "restart-audio", "stream-on", "stream-off",
+                                       "stream-on-with-effects", "stream-create", "stream-create-with-effects", "stream-single", "stream-composite",
+                                       "stream-legacy", "restore-legacy" };
 
 /** A separate process can finish re-enabling the endpoint even if the UI closes. */
 CaptureSetup::Outcome runHelper (const std::wstring& program, const std::wstring& parameters, bool elevate)
@@ -925,14 +1141,20 @@ CaptureSetup::Outcome CaptureSetup::changeDirectly (const juce::StringArray& end
         || ! std::all_of (endpointIds.begin(), endpointIds.end(), isValid) || ! isUser (user))
         return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
 
-    if (action == Action::streamOn || action == Action::streamOff || action == Action::streamOnWithEffects)
+    if (action == Action::streamOn || action == Action::streamOff || action == Action::streamOnWithEffects
+        || action == Action::streamCreate || action == Action::streamCreateWithEffects
+        || action == Action::streamSingle || action == Action::streamComposite || action == Action::streamLegacy || action == Action::restoreLegacy)
     {
         if (endpointIds.size() != 1) return { Outcome::Kind::failed, ERROR_INVALID_PARAMETER };
         auto setup = *this;
         setup.streamDll = true;
         if (places.needsElevation) setup.dll = dllResource (L"STREAM_APO");
         setup.currentClass = classForHash (sha256 (setup.dll), apo::streamClass);
-        return setup.changeStream (endpointIds[0], action);
+        const auto result = setup.changeStream (endpointIds[0], action);
+        if (result.kind == Outcome::Kind::done && places.verifyEffect
+            && (action == Action::streamCreate || action == Action::streamCreateWithEffects))
+            return setup.selectStream (endpointIds[0]);
+        return result;
     }
     if (action == Action::restartEndpoint)
         return restartEndpoint (endpointIds[0]);
@@ -1291,6 +1513,10 @@ bool CaptureSetup::classesInUse (juce::StringArray& result) const
             if (opened != ERROR_SUCCESS)
                 return false;
             result.addArray (effects.texts (effectAt (endpoint), &complete));
+            if (! complete) return false;
+            result.addArray (effects.texts (effectAt (stream), &complete));
+            if (! complete) return false;
+            result.addArray (effects.texts (effectAt (legacyStream), &complete));
             if (! complete) return false;
             result.addArray (effects.texts (effectAt (firstComposite), &complete));
             if (! complete)

@@ -2,6 +2,7 @@
 #include "app/AppController.h"
 #include "app/Strings.h"
 #include "audio/ApplicationSink.h"
+#include <windows.h>
 
 namespace
 {
@@ -13,11 +14,44 @@ String text (const char* ru, const char* en)
     return String::fromUTF8 (currentLanguage() == Language::russian ? ru : en);
 }
 
+String probeResult (streamAudio::Probe result)
+{
+    using P = streamAudio::Probe;
+    switch (result)
+    {
+        case P::ready:       return text ("канал открыт", "channel open");
+        case P::initialized: return text ("эффект загружен, нет канала", "effect loaded, no channel");
+        case P::unmatched:   return text ("канал не найден", "no channel found");
+        case P::noEvents:    return text ("нет данных Windows", "Windows events missing");
+        case P::access:      return text ("нет доступа к событиям", "event access denied");
+        case P::format:      return text ("нужно стерео 48 кГц", "48 kHz stereo required");
+        case P::unavailable: return text ("поток недоступен", "stream unavailable");
+    }
+    return {};
 }
 
-String ApplicationSheet::describe (ApplicationAudio::Reading r, const String& path)
+}
+
+bool ApplicationSheet::isWarning (ApplicationAudio::State state, const ApplicationAudio::Rule& rule)
 {
     using State = ApplicationAudio::State;
+    switch (state)
+    {
+        case State::off:
+        case State::starting:
+        case State::waiting:
+        case State::switching:
+        case State::ready:
+        case State::sfxWaiting: return false;
+        case State::playing: return rule.bypassed || rule.profile.isEmpty();
+        default: return true;
+    }
+}
+
+String ApplicationSheet::describe (ApplicationAudio::Reading r, const ApplicationAudio::Rule& rule)
+{
+    using State = ApplicationAudio::State;
+    const auto& path = rule.path;
     switch (r.state)
     {
         case State::off: return text ("Обработка выключена", "Processing is off");
@@ -26,22 +60,34 @@ String ApplicationSheet::describe (ApplicationAudio::Reading r, const String& pa
         case State::switching: return text ("Переключаем звук приложения…", "Switching application audio…");
         case State::routingConflict: return text ("В микшере выбери для приложения «По умолчанию» и нажми «Применить».", "Set the app to Default in the Windows mixer and click Apply.");
         case State::bypassed: return text ("В самом приложении выбери выход: ", "In the app, select this output: ") + ApplicationSink::nameFor (path);
-        case State::sinkError: return text ("Выход приложения недоступен. Повторяем подключение…", "Application output unavailable. Retrying…");
+        case State::sinkError: return text ("SAR не создал выход. Проверь устройство после обработки. Повторяем…", "SAR could not create the app output. Check the processed output. Retrying…");
+        case State::sarMissing: return text ("Нет драйвера SAR. Нажми «Установить SAR».", "SAR driver missing. Click Install SAR.");
+        case State::sarInactive: return text ("SAR установлен, но драйвер недоступен. Заверши установку и перезагрузи Windows.", "SAR is installed but unavailable. Finish setup and restart Windows.");
+        case State::sarVersion: return text ("Версия драйвера SAR не поддерживается. Нужна 0.14.0.433.", "Unsupported SAR driver. Version 0.14.0.433 is required.");
         case State::linkError: return text ("Восстанавливаем связь с LiveChanger…", "Reconnecting to LiveChanger…");
         case State::waiting: return text ("Ожидание приложения или аудиосеанса", "Waiting for the app or audio session");
         case State::ready: return appOutputs::communicationsOnly (path)
-            ? text ("Выход связи готов • ожидаем голосовой канал", "Communications output ready • waiting for voice chat")
+            ? text ("Голос без эффектов? Discord → Голос и видео → Вывод: ", "Voice unaffected? Discord → Voice & Video → Output: ") + ApplicationSink::nameFor (path)
             : text ("Подключено • пока нет звука", "Connected • no audio yet");
         case State::ambiguous: return text ("У приложения несколько активных процессов или выходов.", "Multiple active processes or outputs.");
         case State::sameOutput: return text ("Выбери другой выход для оригинала: сейчас он совпадает с выходом VST.", "Choose another output for the original. It matches the VST output.");
         case State::audible: return text ("Заглуши запасной выход в Windows. Громкость приложения оставь включённой.", "Mute the spare output in Windows. Leave the app unmuted.");
-        case State::playing: return text ("Обработка включена   ·   Прерываний: ", "Processing   ·   Dropouts: ") + String (r.dropouts);
+        case State::playing:
+            if (rule.enabled && rule.profile.isEmpty())
+                return text ("Звук без эффектов. Выбери профиль VST.", "Audio is passing through. Choose a VST profile.");
+            if (rule.bypassed)
+                return text ("Звук без эффектов. Отключи «Обойти все».", "Effects are bypassed. Turn off Bypass all.");
+            return text ("Обработка включена   ·   Прерываний: ", "Processing   ·   Dropouts: ") + String (r.dropouts);
         case State::deviceError: return text ("Нет доступа к захвату или выходу. Повторяем подключение…", "Capture or output unavailable. Retrying…");
         case State::profileError: return text ("Проверь профиль и включённые плагины, затем нажми «Применить».", "Check the profile and enabled plug-ins, then click Apply.");
         case State::failed: return text ("Обработчик остановился. Для повтора нажми «Применить».", "Worker stopped. Click Apply to retry.");
-        case State::sfxMissing: return text ("Подключи SFX к выбранному выходу.", "Connect SFX to the selected output.");
+        case State::sfxMissing: return text ("Нажми кнопку с ползунками и подключи SFX или выбери SAR.", "Click the sliders to connect SFX or choose SAR.");
+        case State::sfxUnsupported: return text ("SFX недоступен. Кнопка с ползунками → «Выбрать SAR».", "SFX unavailable. Click the sliders → Use SAR.");
         case State::sfxAccess: return text ("Нет доступа к событиям Windows. Запусти VST Connector от администратора.", "Windows events unavailable. Run VST Connector as administrator.");
-        case State::sfxWaiting: return text ("SFX ждёт звук на выбранном выходе (48 кГц, стерео).", "SFX is waiting for audio on this output (48 kHz stereo).");
+        case State::sfxWaiting: return text ("Нет потока EXE. Включи звук в приложении и запусти проверку выхода.", "No app stream detected. Play audio in the app and run the output check.");
+        case State::sfxUnmatched: return text ("Виден поток EXE, но нет связи с эффектом. Запусти проверку выхода.", "App stream detected, but no effect link. Run the output check.");
+        case State::sfxOtherOutput: return text ("Поток найден на другом выходе. Проверь устройство вывода в приложении.", "Stream found on another output. Check the app’s output device.");
+        case State::sfxNoPackets: return text ("Канал EXE открыт, но звук не поступает. Проверь воспроизведение.", "App channel open, but no audio received. Check playback.");
         case State::sfxHost: return text ("Процесс VST остановился. Для повтора нажми «Применить».", "The VST host stopped. Click Apply to retry.");
         case State::sfxEmpty: return text ("Для SFX выбери профиль с активными эффектами.", "Choose a profile with active effects for SFX.");
     }
@@ -52,7 +98,7 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
     : Sheet (812, 439), app (controller), audio (routes)
 {
     for (auto* child : std::initializer_list<juce::Component*> {
-        &modeLabel, &mode, &setup, &disconnect, &step2, &step3, &mixer, &sourceLabel, &source, &reload, &browse, &sourceInfo,
+        &modeLabel, &mode, &setup, &disconnect, &install, &useSar, &probe, &copy, &step2, &step3, &mixer, &sourceLabel, &source, &reload, &browse, &sourceInfo,
         &outputLabel, &profileLabel, &output, &profile, &status, &before, &inputPeak,
         &after, &outputPeak, &remove, &save, &done })
         addAndMakeVisible (child);
@@ -77,6 +123,71 @@ ApplicationSheet::ApplicationSheet (AppController& controller, ApplicationAudio&
         refresh();
     };
     setup.onClick = [this] { changeSfx (setupAction); };
+    copy.onClick = [this]
+    {
+        if (report.isEmpty()) return;
+        const auto live = audio.read (draft);
+        auto details = report;
+        details << "\r\nEXE: " << File (draft.path).getFileName() << " enabled=" << int (draft.enabled)
+                << " bypass=" << int (draft.bypassed) << " state=" << int (live.state)
+                << " pre=" << String (live.input, 6) << " post=" << String (live.output, 6);
+        copyReport (details);
+        copy.setButtonText (text ("Скопировано", "Copied"));
+    };
+    if (! app.simulatesCables())
+        probeSfx = [] (const String& id, auto finish)
+        {
+            juce::Thread::launch ([id, finish]
+            {
+                const auto check = streamAudio::checkOutput (id);
+                juce::MessageManager::callAsync ([finish, check] { finish (check); });
+            });
+        };
+    probe.onClick = [this]
+    {
+        if (! probeSfx || ! probe.isEnabled() || ! probe.isVisible() || changing) return;
+        if (confirmingSfx || confirming) refresh();
+        probe.setEnabled (false);
+        setup.setEnabled (false);
+        copy.setVisible (false);
+        report.clear();
+        step3.setText (text ("Проверяем выход без воспроизведения…", "Checking the output without playback…"), quiet);
+        const auto id = selectedOutput;
+        probeSfx (id, [self = SafePointer<ApplicationSheet> (this), generation = probeGeneration, id] (auto check)
+        {
+            if (! self || generation != self->probeGeneration) return;
+            self->refresh();
+            if (! self->probe.isVisible() || self->selectedOutput != id) return;
+            self->step3.setText (text ("Обычный режим: ", "Playback: ") + probeResult (check.playback)
+                              + text ("   ·   Связь: ", "   ·   Communications: ") + probeResult (check.communications), quiet);
+            using P = streamAudio::Probe;
+            const auto target = appOutputs::communicationsOnly (self->draft.path) ? check.communications : check.playback;
+            self->step2.setText (check.playback == P::access || check.communications == P::access
+                ? text ("Запусти VST Connector от администратора и повтори проверку.", "Run VST Connector as administrator and try again.")
+                : target == P::format
+                ? text ("Выбери стерео, 48 000 Гц в свойствах выхода Windows.", "Set the Windows output to stereo, 48,000 Hz.")
+                : target == P::ready
+                ? text ("Проверен только выход. Перезапусти приложение и проверь «До VST» при воспроизведении.",
+                        "Only the output was tested. Restart the app and check Pre-VST during playback.")
+                : target == P::noEvents || target == P::unavailable
+                ? text ("Проверка не дала ответа. Скопируй отчёт с данными Windows.", "Inconclusive test. Copy the report for the Windows diagnostics.")
+                : text ("Переподключи SFX для автоматического подбора. Если не поможет, выбери режим SAR.",
+                        "Disconnect and reconnect SFX for automatic setup. If that fails, choose SAR mode."), quiet);
+            self->report << "VST Connector " << VSTC_VERSION << " / " << juce::SystemStats::getOperatingSystemName()
+                         << "\r\nOutput: " << self->output.getText() << "\r\n" << self->step3.getText()
+                         << "\r\n" << check.diagnostics;
+            self->copy.setVisible (check.playback != P::ready || check.communications != P::ready);
+            self->timerCallback();
+        });
+    };
+    checkDriver = [this] { return app.simulatesCables() ? std::optional<ApplicationAudio::State>() : ApplicationAudio::sarProblem(); };
+    checkSfx = [this] (const String& id)
+    {
+        return app.simulatesCables() ? CaptureSetup::StreamState::available
+            : CaptureSetup (CaptureSetup::Places::ofWindows()).streamState (id);
+    };
+    useSar.onClick = [this] { mode.setSelectedId (1, juce::sendNotificationSync); };
+    install.onClick = [this] { installSar(); };
     disconnect.onClick = [this] { changeSfx (CaptureSetup::Action::streamOff); };
     save.onClick = [this] { commit (false); };
     remove.onClick = [this]
@@ -109,6 +220,7 @@ void ApplicationSheet::select (const String& path)
 
 void ApplicationSheet::commit (bool erase)
 {
+    if (! erase && draft.automatic && draft.enabled && checkDriver()) return refresh();
     if (canEdit && ! canEdit (draft.path)) return;
     if (beforeSave && ! beforeSave (draft)) return;
     failed = ! audio.save (draft, erase);
@@ -119,7 +231,28 @@ void ApplicationSheet::commit (bool erase)
     refresh();
 }
 
-void ApplicationSheet::runSfx (const String& output, CaptureSetup::Action action, std::function<void (CaptureSetup::Outcome)> finished)
+void ApplicationSheet::installSar()
+{
+    if (! draft.automatic || downloading || ! onInstallDriver) return;
+    if (installerOpen || checkDriver() != ApplicationAudio::State::sarMissing)
+    {
+        installerOpen = false;
+        return refresh();
+    }
+    downloading = true;
+    downloadFailed = false;
+    refresh();
+    onInstallDriver ([self = SafePointer<ApplicationSheet> (this)] (bool started)
+    {
+        if (! self) return;
+        self->downloading = false;
+        self->installerOpen = started;
+        self->downloadFailed = ! started;
+        self->refresh();
+    });
+}
+
+static void runSfx (const String& output, CaptureSetup::Action action, std::function<void (CaptureSetup::Outcome)> finished)
 {
     const auto task = CaptureSetup (CaptureSetup::Places::ofWindows()).changeTask (juce::StringArray (output), action);
     juce::Thread::launch ([task, finished]
@@ -134,37 +267,63 @@ void ApplicationSheet::changeSfx (CaptureSetup::Action action)
     if (changing || ! setup.isEnabled() || ! draft.sfx || app.simulatesCables()) return;
     // Never carry confirmation over to a newly selected Windows default.
     if (selectedOutput.isEmpty() || draft.currentOutput() != selectedOutput) return refresh();
-    if (confirmingSfx != action)
+    using A = CaptureSetup::Action;
+    if (action != A::streamOff && confirmingSfx != action)
     {
         if (confirmingSfx) return refresh();
         confirming = false;
         confirmingSfx = action;
-        setupMessage = action == CaptureSetup::Action::streamOnWithEffects
-            ? text ("Включить системные эффекты Windows и SFX? Если защита Windows включена, программа отключит Protected Audio DG — это может повлиять на DRM-звук. Звук всех приложений на выходе прервётся.",
-                    "Enable Windows system effects and SFX? If Windows protection is on, the app will turn off Protected Audio DG, which may affect DRM audio. All audio on this output will pause briefly.")
-            : text ("Если защита Windows включена, программа отключит Protected Audio DG — это может повлиять на DRM-звук. Звук всех приложений на этом выходе ненадолго прервётся. Продолжить?",
-                    "If Windows protection is on, the app will turn off Protected Audio DG, which may affect DRM audio. All audio on this output will stop briefly. Continue?");
-        (action == setupAction ? setup : disconnect).setButtonText (tr (Text::cableConfirm));
+        step2.setText (text ("Программа отключит Protected Audio DG во всей системе. Возможны проблемы с DRM-звуком.",
+                             "This turns off system-wide Protected Audio DG. DRM playback may be affected."), quiet);
+        step3.setText (action == A::streamCreateWithEffects || action == A::streamOnWithEffects
+            ? text ("Включатся эффекты Windows и драйвера. Звук всех приложений на этом выходе временно прервётся.",
+                    "Windows and driver effects will be enabled. Audio from all apps on this output will pause briefly.")
+            : text ("Во время подключения звук всех приложений на этом выходе может несколько раз прерваться.",
+                    "Audio from all apps on this output may pause several times during setup."), quiet);
+        setupMessage = text ("Подключить SFX к выбранному выходу?", "Connect SFX to this output?");
+        setup.setButtonText (tr (Text::cableConfirm));
         timerCallback();
         return;
     }
     changing = true;
     setEnabled (false);
-    setupMessage = text ("Обновляем выход…", "Updating output…");
-    runSfx (selectedOutput, action, [self = SafePointer<ApplicationSheet> (this)] (auto result)
+    setupMessage = action == A::streamCreate || action == A::streamCreateWithEffects
+        ? text ("Подбираем подключение и проверяем выход…", "Finding a compatible connection and checking the output…")
+        : text ("Обновляем выход…", "Updating output…");
+    runSfx (selectedOutput, action, [self = SafePointer<ApplicationSheet> (this), action] (auto result)
     {
         if (! self) return;
         self->changing = false;
         self->setEnabled (true);
         self->refresh();
         if (result.kind != CaptureSetup::Outcome::Kind::done && result.kind != CaptureSetup::Outcome::Kind::cancelled)
-            self->setupMessage = text ("Не удалось изменить SFX. Код Windows: ", "Could not change SFX. Windows error: ") + String (result.code);
+        {
+            const bool first = action == A::streamCreate || action == A::streamCreateWithEffects;
+            self->setupMessage = first && result.code == ERROR_BAD_FORMAT
+                ? text ("В свойствах выхода Windows выбери стерео, 48 000 Гц и повтори подключение.",
+                        "Set the Windows output to stereo, 48,000 Hz and reconnect.")
+                : first && result.code != ERROR_RETRY
+                ? text ("Не удалось подключить SFX. Попробуй другой выход или выбери SAR. Код: ",
+                        "Could not connect SFX. Try another output or choose SAR. Error: ") + String (result.code)
+                : text ("Проверь состояние выхода. Не удалось изменить SFX. Код Windows: ",
+                        "Check the output status. Could not change SFX. Windows error: ") + String (result.code);
+            if (first && self->setupAction == action)
+            {
+                self->useSar.setVisible (true);
+                self->resized();
+            }
+            self->timerCallback();
+        }
     });
 }
 
 void ApplicationSheet::refresh()
 {
     if (changing) return;
+    ++probeGeneration;
+    report.clear();
+    copy.setVisible (false);
+    copy.setButtonText (text ("Скопировать отчёт", "Copy report"));
     confirmingSfx.reset();
     setupMessage.clear();
     confirming = false;
@@ -180,7 +339,19 @@ void ApplicationSheet::refresh()
     mode.setSelectedId (draft.sfx ? 2 : draft.automatic ? 1 : 3, quiet);
     mode.setEnabled (draft.path.isNotEmpty());
     setup.setVisible (draft.sfx);
+    probe.setVisible (false);
+    probe.setEnabled (probeSfx != nullptr);
+    probe.setButtonText (text ("Проверить выход", "Check output"));
     disconnect.setVisible (false);
+    useSar.setVisible (false);
+    driverProblem = draft.automatic ? checkDriver() : std::nullopt;
+    nextDriverCheck = juce::Time::getMillisecondCounterHiRes() + 1500;
+    if (draft.automatic && ! driverProblem) installerOpen = downloadFailed = false;
+    install.setVisible (driverProblem == ApplicationAudio::State::sarMissing);
+    install.setEnabled (! downloading && onInstallDriver != nullptr);
+    install.setButtonText (installerOpen ? text ("Проверить SAR", "Check SAR")
+                                         : tr (downloading ? Text::verifyingDriver : Text::installDriver));
+    install.setTooltip (installerOpen ? install.getButtonText() : tr (Text::driverHint));
     mixer.setVisible (true);
     const bool linked = draft.path.isNotEmpty() && File (draft.path).getFileName().equalsIgnoreCase ("LiveChanger.exe");
     const bool voice = draft.automatic && appOutputs::communicationsOnly (draft.path);
@@ -192,22 +363,40 @@ void ApplicationSheet::refresh()
     mixer.setButtonText (text ("Микшер Windows", "Windows mixer"));
     if (voice)
     {
-        step2.setText (text ("Discord: через VST идёт только выход связи.", "Discord: only the communications output goes through VST."), quiet);
-        step3.setText (text ("Если голос идёт напрямую, выбери в Discord: ", "If voice bypasses VST, select in Discord: ")
+        step2.setText (text ("Discord: оставь вывод «По умолчанию» и войди в голосовой канал. SAR переключает только звук связи.",
+                             "Discord: keep the output on Default and join a voice channel. SAR routes only communications audio."), quiet);
+        step3.setText (text ("Если голос идёт мимо VST: Discord → Голос и видео → Устройство вывода → ",
+                             "If voice bypasses VST: Discord → Voice & Video → Output Device → ")
                        + ApplicationSink::nameFor (draft.path), quiet);
+    }
+    if (driverProblem)
+    {
+        step2.setText (text ("Для этого режима нужен драйвер SAR. Виртуальный кабель вручную создавать не нужно.",
+                             "This mode requires the SAR driver. You do not need to create a virtual cable yourself."), quiet);
+        step3.setText (install.isVisible() ? text ("Откроется мастер установки. Потребуются права администратора. После установки нажми «Применить».",
+                                                  "Setup requires administrator approval. Click Apply once the driver is installed.")
+                                           : text ("Можно выбрать другой режим или другой выход.", "You can choose a different mode or output."), quiet);
     }
     if (draft.sfx)
     {
         using S = CaptureSetup::StreamState;
-        const auto state = ! current ? S::unsupported : app.simulatesCables() ? S::available
-            : CaptureSetup (CaptureSetup::Places::ofWindows()).streamState (selectedOutput);
+        const auto state = current ? checkSfx (selectedOutput) : S::unsupported;
         const auto connection = CaptureSetup::streamConnection (state);
         const bool detach = state == S::installed || state == S::outdated;
+        const bool first = state == S::empty || state == S::emptyEffectsOff;
+        probe.setVisible (state == S::installed);
         setupAction = connection.value_or (CaptureSetup::Action::streamOff);
+        setup.setVisible (state != S::unsupported);
+        useSar.setVisible (current && state == S::unsupported);
+        useSar.setButtonText (text ("Выбрать SAR", "Use SAR"));
         setup.setEnabled (draft.path.isNotEmpty() && ! app.simulatesCables() && (detach || connection));
         disconnect.setButtonText (text ("Отключить SFX", "Disconnect SFX"));
+        const auto warning = text ("Отключит SFX у всех приложений на этом выходе. Звук ненадолго прервётся.",
+                                   "Disconnects SFX for all apps on this output. Audio will pause briefly.");
+        setup.setTooltip (detach ? warning : String());
+        disconnect.setTooltip (warning);
         disconnect.setVisible (state == S::installedEffectsOff);
-        mixer.setVisible (! disconnect.isVisible());
+        mixer.setVisible (false);
         setup.setButtonText (detach ? disconnect.getButtonText() : state == S::installedEffectsOff
             ? text ("Включить эффекты", "Enable effects") : text ("Подключить SFX", "Connect SFX"));
         step2.setText (text ("Направь весь звук EXE прямо на выбранный выход Windows (48 кГц, стерео).",
@@ -215,14 +404,20 @@ void ApplicationSheet::refresh()
         if (draft.followsWindows())
             step2.setText (text ("В самом приложении выбери выход по умолчанию. Подключи SFX отдельно на каждом выходе.",
                                  "Use the default output in the app itself. Connect SFX separately on each output."), quiet);
-        step3.setText (state == S::unsupported ? text ("Выход не поддерживает SFX.", "This output does not support SFX.")
-            : setupAction == CaptureSetup::Action::streamOnWithEffects
-                ? text ("Для SFX программа включит системные эффекты Windows, включая эффекты драйвера, и отключит общую защиту Protected Audio DG.",
-                        "For SFX, the app will enable Windows system effects, including driver effects, and turn off system-wide Protected Audio DG.")
-            : state == S::protectedAudio ? text ("Для SFX программа отключит общую защиту Windows Protected Audio DG.", "For SFX, the app will turn off system-wide Windows Protected Audio DG.")
+        step3.setText (! current ? text ("Выход недоступен. Выбери подключённое устройство.", "Output unavailable. Choose a connected device.")
+            : state == S::unsupported ? text ("В режиме SAR звук приложения идёт через отдельный выход и возвращается на выбранное устройство.",
+                                               "SAR routes the app through a dedicated output and sends the processed audio to your chosen device.")
+            : state == S::installedEffectsOff ? text ("Windows отключила эффекты на этом выходе. Включи их для обработки.",
+                                                       "Windows effects are off on this output. Enable them to process audio.")
             : state == S::outdated ? text ("Отключи старую версию SFX и подключи заново.", "Disconnect the old SFX version, then reconnect.")
-            : detach ? text ("SFX подключён. Выбери профиль и нажми «Применить».", "SFX connected. Choose a profile and click Apply.")
+            : detach ? text ("Включи звук в приложении и проверь «До VST». Отключение SFX затронет все приложения на этом выходе.",
+                             "Play audio and check Pre-VST. Disconnecting SFX affects all apps on this output.")
+            : first ? text ("Нажми «Подключить SFX». Программа сама подберёт способ подключения. Нужны права администратора.",
+                            "Click Connect SFX. Setup finds a compatible connection automatically. Administrator rights are required.")
                      : text ("Подключи SFX один раз для выхода. Для обработки нужны права администратора.", "Connect SFX once per output. Processing requires administrator rights."), quiet);
+        if (state == S::unsupported)
+            step2.setText (text ("SFX работает только на совместимых выходах Windows (48 кГц, стерео).",
+                                 "SFX requires a compatible Windows output (48 kHz stereo)."), quiet);
     }
     sourceLabel.setText (text ("Приложение", "Application"), quiet);
     source.setTitle (sourceLabel.getText());
@@ -236,7 +431,7 @@ void ApplicationSheet::refresh()
     profileLabel.setText (text ("Профиль VST", "VST profile"), quiet);
     before.setText (text ("До VST", "Pre-VST"), quiet);
     after.setText (text ("После VST", "Post-VST"), quiet);
-    save.setButtonText (text ("Применить", "Apply"));
+    save.setButtonText (tr (Text::cableApply));
     done.setButtonText (tr (Text::close));
 
     paths.clear();
@@ -292,18 +487,25 @@ void ApplicationSheet::refresh()
     output.setEnabled (selected);
     profile.setEnabled (selected);
     save.setEnabled (audio.readable() && selected && draft.output.isNotEmpty()
-                     && (! draft.enabled || (output.getSelectedId() && profile.getSelectedId() && ! draft.needsProfile())));
+                     && (! draft.enabled || (! driverProblem && ! useSar.isVisible() && output.getSelectedId()
+                                             && profile.getSelectedId() && ! draft.needsProfile())));
     remove.setEnabled (std::ranges::find (audio.rules(), draft.path, &ApplicationAudio::Rule::path) != audio.rules().end());
     if (canEdit && ! canEdit (draft.path))
     {
         save.setEnabled (false);
         remove.setEnabled (false);
     }
+    resized();
     timerCallback();
 }
 
 void ApplicationSheet::timerCallback()
 {
+    if (draft.automatic && ! confirming && ! downloading && juce::Time::getMillisecondCounterHiRes() >= nextDriverCheck)
+    {
+        nextDriverCheck = juce::Time::getMillisecondCounterHiRes() + 1500;
+        if (checkDriver() != driverProblem) return refresh();
+    }
     const auto r = audio.read (draft);
     const auto saved = std::ranges::find (audio.rules(), draft.path, &ApplicationAudio::Rule::path);
     String message;
@@ -318,18 +520,46 @@ void ApplicationSheet::timerCallback()
     else if (confirming) message = draft.others.isEmpty() ? text ("Удалить настройку этого приложения?", "Remove this application's rule?")
                                                         : text ("Удалить всю группу приложений?", "Remove this whole group of apps?");
     else if (draft.path.isEmpty()) message = text ("Выбери приложение из списка или укажи его EXE.", "Select an app from the list or browse for its EXE.");
+    else if (driverProblem)
+    {
+        colour = theme::warning;
+        message = downloading ? text ("Скачиваем и проверяем установщик SAR…", "Downloading and verifying the SAR installer…")
+            : install.isVisible() && downloadFailed ? tr (Text::driverError)
+            : install.isVisible() && installerOpen ? text ("Заверши установку SAR. Драйвер проверится автоматически.", "Finish SAR setup. The driver will be detected automatically.")
+            : describe ({ *driverProblem });
+    }
+    else if (useSar.isVisible())
+    {
+        message = text ("На этом выходе SFX недоступен. Нажми «Выбрать SAR» или смени выход.",
+                        "SFX is unavailable on this output. Click Use SAR or choose another output.");
+        colour = theme::warning;
+    }
     else if (draft.enabled && draft.needsProfile()) message = describe ({ ApplicationAudio::State::sfxEmpty });
     else if (saved == audio.rules().end() || *saved != draft)
         message = draft.profile.isEmpty() ? text ("Без профиля звук пойдёт без эффектов. Нажми «Применить» для сохранения.", "No profile: audio will play without effects. Click Apply to save.")
                                           : text ("Нажми «Применить», чтобы сохранить настройки.", "Click Apply to save changes.");
     else
     {
-        message = describe (r, draft.path);
-        if (draft.sfx && r.state == ApplicationAudio::State::sfxWaiting && draft.followsWindows())
-            message = text ("Нет сигнала. Проверь, не закреплён ли другой выход в самом приложении.",
-                            "No signal. Check whether the app is pinned to another output.");
-        if (r.state == ApplicationAudio::State::playing || r.state == ApplicationAudio::State::ready) colour = theme::accent;
-        else if (r.state >= ApplicationAudio::State::ambiguous && r.state != ApplicationAudio::State::sfxWaiting) colour = theme::warning;
+        message = describe (r, draft);
+        if (probe.isVisible() && (report.isNotEmpty() || ! probe.isEnabled()))
+        {
+            if (r.state == ApplicationAudio::State::sfxUnmatched)
+                message = text ("Поток приложения виден, но связи с эффектом пока нет.", "The app stream is visible but has no effect link yet.");
+            if (r.state == ApplicationAudio::State::sfxWaiting)
+                message = text ("Нет потока приложения. Включи воспроизведение.", "No app stream detected. Start playback in the app.");
+        }
+        if (r.state == ApplicationAudio::State::ready && appOutputs::communicationsOnly (draft.path))
+            message = text ("Выход связи подключён. Голос из Discord пока не поступает.",
+                            "Communications output connected. No voice audio from Discord yet.");
+        if (draft.automatic && (r.state == ApplicationAudio::State::sarMissing || r.state == ApplicationAudio::State::sarInactive
+                              || r.state == ApplicationAudio::State::sarVersion))
+            message = text ("Драйвер SAR готов. Нажми «Применить», чтобы подключиться сейчас.", "SAR is ready. Click Apply to reconnect now.");
+        if (draft.sfx && r.state == ApplicationAudio::State::sfxMissing)
+            message = probe.isVisible() ? text ("Нажми «Применить», чтобы запустить обработку.", "Click Apply to start processing.")
+                                        : text ("Выбери выход и подключи SFX.", "Choose an output and connect SFX.");
+        if (isWarning (r.state, draft)) colour = theme::warning;
+        else if (r.state == ApplicationAudio::State::playing) colour = theme::accent;
+        else if (r.state == ApplicationAudio::State::ready) colour = theme::text;
     }
     remove.setButtonText (confirming ? text ("Подтвердить", "Confirm") : tr (Text::remove));
     status.setText (message, quiet);
@@ -343,9 +573,13 @@ void ApplicationSheet::resized()
     auto area = contentArea();
     auto intro = area.removeFromTop (72);
     auto options = intro.removeFromTop (30);
+    const bool pair = probe.isVisible() || disconnect.isVisible() || (setup.isVisible() && useSar.isVisible());
     mixer.setBounds (options.removeFromRight (162));
+    probe.setBounds (mixer.getBounds());
     disconnect.setBounds (mixer.getBounds());
-    setup.setBounds (options.removeFromRight (190).reduced (8, 0));
+    setup.setBounds (draft.sfx && ! pair ? mixer.getBounds() : options.removeFromRight (190).reduced (8, 0));
+    useSar.setBounds (setup.isVisible() ? mixer.getBounds() : setup.getBounds());
+    install.setBounds (setup.getBounds());
     modeLabel.setBounds (options.removeFromLeft (68));
     mode.setBounds (options.withTrimmedRight (6));
     step2.setBounds (intro.removeFromTop (21));
@@ -369,6 +603,7 @@ void ApplicationSheet::resized()
     area.removeFromTop (8);
     auto buttons = area.removeFromBottom (31);
     remove.setBounds (buttons.removeFromLeft (146));
+    copy.setBounds (buttons.removeFromLeft (184).reduced (8, 0));
     done.setBounds (buttons.removeFromRight (136));
     buttons.removeFromRight (10);
     save.setBounds (buttons.removeFromRight (162));

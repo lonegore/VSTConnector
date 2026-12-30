@@ -45,7 +45,7 @@ juce::String readDriverVersion (const std::wstring& path)
            && type == DEVPROP_TYPE_STRING ? juce::String (version) : juce::String();
 }
 
-bool supportedDriver (const std::wstring& path) { return readDriverVersion (path) == "0.14.0.433"; }
+bool supportedDriver (const std::wstring& path) { return readDriverVersion (path) == CableEngine::driverBuild; }
 
 // Invalidate the check immediately, even while the worker is in a driver call.
 struct Watch final : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMMNotificationClient>
@@ -1556,6 +1556,12 @@ int monitor (DWORD parent)
     devices.watch->invalidate();
     return 0;
 }
+}
+
+bool CableEngine::hasSarPackage()
+{
+    return juce::WindowsRegistry::getValue (juce::String ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\")
+                                           + sarProduct + "\\DisplayVersion") == driverBuild;
 }
 
 bool CableEngine::driverAvailable() { return supportedDriver (sar::controlPath()); }

@@ -173,9 +173,15 @@ MainView::MainView (AppController& appController)
     directPage.onApplications = [this] (ApplicationAudio& audio, const juce::String& path)
     {
         auto dialog = std::make_unique<ApplicationSheet> (controller, audio, path);
+        dialog->onInstallDriver = [this] (auto finished)
+        {
+            cablePage.visit();
+            cablePage.downloadDriver (std::move (finished));
+        };
         dialog->canEdit = [this] (const auto& exe) { return directPage.canEditApplication (exe); };
         dialog->beforeSave = [this] (auto& draft) { return directPage.flushApplication (draft); };
         dialog->onSaved = [this] (const auto& exe) { directPage.applicationsChanged (exe); };
+        dialog->refresh();
         openSheet (std::move (dialog));
     };
     directPage.onQuestion = [this] (Text heading, const juce::String& question, Text confirmation, std::function<void()> accept)

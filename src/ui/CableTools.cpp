@@ -70,14 +70,6 @@ String eventDescription (const String& line)
     return prefix + notes.joinIntoString (", ");
 }
 
-// Product code of the supported x64 MSI. Never execute an uninstall command from the registry.
-constexpr auto sarProduct = "{19ACD01F-A888-4A8E-AD4C-AB39A89CA009}";
-bool hasSarPackage()
-{
-    return juce::WindowsRegistry::getValue (String ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\")
-                                           + sarProduct + "\\DisplayVersion") == "0.14.0.433";
-}
-
 void addCopy (CableStore::List& list, VirtualCable copy)
 {
     copy.id = juce::Uuid().toString();
@@ -756,7 +748,7 @@ void CableTools::showComponents()
     }
     else if (component == 2)
     {
-        const bool package = real && hasSarPackage();
+        const bool package = real && CableEngine::hasSarPackage();
         text << label ("Драйвер SAR добавляет виртуальные устройства записи и воспроизведения. Поддерживается версия 0.14.0.433 x64.\n\n",
                        "SAR provides virtual recording and playback devices. Supported version: 0.14.0.433 x64.\n\n")
              << (driver == "0.14.0.433" ? label ("Поддерживаемый драйвер доступен.", "Supported driver available.")
@@ -809,16 +801,16 @@ void CableTools::componentAction (int i)
     }
     if (component == 2)
     {
-        if (i == 1 && onInstallDriver && ! hasSarPackage() && CableEngine::driverVersion().isEmpty())
+        if (i == 1 && onInstallDriver && ! CableEngine::hasSarPackage() && CableEngine::driverVersion().isEmpty())
         {
             juce::MessageManager::callAsync (onInstallDriver);
             close();
         }
-        else if (i == 2 && ! app.needsCables() && hasSarPackage() && cableService::build().isEmpty()
+        else if (i == 2 && ! app.needsCables() && CableEngine::hasSarPackage() && cableService::build().isEmpty()
                  && ! cableService::installed() && ! cableService::process())
         {
             const auto system = File::getSpecialLocation (File::windowsSystemDirectory);
-            if (! system.getChildFile ("msiexec.exe").startAsProcess (String ("/x ") + sarProduct))
+            if (! system.getChildFile ("msiexec.exe").startAsProcess (String ("/x ") + CableEngine::sarProduct))
                 finish (false);
             else message.setText (label ("После завершения мастера обнови статус.", "Refresh status when the wizard finishes."), quiet);
         }
