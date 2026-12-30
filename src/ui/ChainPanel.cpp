@@ -120,7 +120,7 @@ public:
         index = newIndex;
         isSelected = selected;
         effectId = record.id;
-        name = record.plugin.name;
+        name = displayName (record.plugin);
         format = PluginHost::displayFormat (record.plugin);
         const auto available = panel.controller.canOpen (effect);
         isActive = available && ! record.bypassed;
@@ -134,7 +134,8 @@ public:
         const auto hint = tr (unloaded ? Text::enableUnloadedHint : record.bypassed ? Text::enableEffect : Text::bypassHint, { name });
         enabledButton.setTitle (hint);
         enabledButton.setTooltip (hint);
-        unloadLink.setVisible (record.bypassed && ! unloaded && effect.isAvailable());
+        unloadLink.setVisible (record.bypassed && available && ! record.suspended
+                               && (effect.isAvailable() || panel.controller.hasRemoteHost()));
         unloadLink.setButtonText (tr (Text::unloadEffect));
         unloadLink.setTitle (unloadLink.getButtonText() + " " + name);
         unloadLink.setTooltip (tr (Text::unloadHint, { name }));
@@ -403,7 +404,7 @@ juce::Component* ChainPanel::refreshComponentForRow (int row, bool isSelected, j
 
 juce::String ChainPanel::getNameForRow (int row)
 {
-    return row < getNumRows() ? controller.chain()[row].record.plugin.name : juce::String();
+    return row < getNumRows() ? displayName (controller.chain()[row].record.plugin) : juce::String();
 }
 
 void ChainPanel::returnKeyPressed (int row)

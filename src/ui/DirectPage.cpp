@@ -3,6 +3,7 @@
 #include "app/Strings.h"
 #include "ui/ChainPanel.h"
 #include "ui/ApplicationSheet.h"
+#include "plugins/BuiltinEffect.h"
 #include "state/EqualizerImport.h"
 
 namespace
@@ -224,6 +225,7 @@ public:
         panel.refresh();
     }
 
+    bool hasRemoteHost() const override { return route.isEnabled(); }
     void setUnloaded (const juce::String& id, bool unloaded) override
     {
         route.setUnloaded (id, unloaded);
@@ -527,7 +529,7 @@ private:
 };
 
 // The worker owns the live processors. Only load an editor here when the user asks for it.
-class DirectPage::ApplicationRow final : public Row, public ChainController
+class DirectPage::ApplicationRow final : public Row, public ChainController, private juce::Timer
 {
     using Rule = ApplicationAudio::Rule;
     using State = ApplicationAudio::State;
@@ -689,6 +691,7 @@ public:
                     {
                         other->rack.rememberApplicationState (effect);
                         other->rack.setBypassed (effect.id, effect.bypassed);
+                        other->rack.setUnloaded (effect.id, effect.unloaded);
                     }
                     other->original = saved;
                     other->refresh();
@@ -738,7 +741,12 @@ public:
         next.bypassed = bypassed;
         if (! commit (next)) rack.setAllBypassed (rule.bypassed);
     }
-    void setUnloaded (const juce::String& id, bool unloaded) override { if (rack.setUnloaded (id, unloaded)) changed(); }
+    bool hasRemoteHost() const override { return true; }
+    void setUnloaded (const juce::String& id, bool unloaded) override
+    {
+        if (unloaded && ! flush()) return;
+        if (rack.setUnloaded (id, unloaded)) changed (false);
+    }
     void reloadEffect (const juce::String& id) override
     {
         if (app.pluginsPaused()) return report (ApplicationSheet::describe ({ State::paused }));
@@ -760,6 +768,7 @@ public:
         if (! rack[index].isLoaded())
             if (const auto result = app.loadFromCatalog (rack, id); result.failed()) return report (result.getErrorMessage());
         if (! rack.openApplicationEditor (id)) report (tr (Text::pluginStuck));
+        else if (BuiltinEffect::resolve (rack[index].record.plugin)) startTimerHz (4);
     }
     void refresh()
     {
@@ -835,6 +844,24 @@ public:
         drawProfileLabel (g, profiles);
     }
 private:
+    // An editor opened while the application was starting still belongs to the silent draft.
+    void timerCallback() override
+    {
+        if (juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown()) return;
+        for (int i = 0; i < rack.size(); ++i)
+        {
+            const auto& fx = rack[i];
+            if (! fx.editorWindow || ! BuiltinEffect::resolve (fx.record.plugin)) continue;
+            auto* window = dynamic_cast<juce::DocumentWindow*> (fx.editorWindow.get());
+            if (! window || ! window->isVisible()) continue;
+            if (! owner.applications.read (rule).editorHost || window->isMinimised()) return;
+            if (! flush (false)) return stopTimer();
+            if (owner.applications.openEditor (rule, fx.record.id)) window->closeButtonPressed();
+            return;
+        }
+        stopTimer();
+    }
+
     int bodyHeight() const
     {
         const auto fixed = infoHeight + ChainPanel::embeddedHeader + 8;

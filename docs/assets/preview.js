@@ -22,7 +22,11 @@ const cablePage = 4;
 const tabIndex = () => page === cablePage ? 0 : page;
 const soundSettings = t('Windows sound settings…', 'Параметры звука Windows…');
 const plugins = t('Plugins', 'Плагины'), folders = t('Folders', 'Папки');
+const builtIn = t('Built-in', 'Встроенные');
+const compressor = t('Compressor', 'Компрессор'), equalizer = t('Equalizer', 'Эквалайзер'), limiter = t('Limiter', 'Лимитер');
+const builtins = [compressor, equalizer, limiter];
 const catalog = {
+  [builtIn]: builtins,
   Acme: ['Air', 'Echo Remover', 'Clarity', 'Voice Comp'],
   'Blue Hill': ['Noise Gate', 'Tone EQ', 'De-Esser', 'Studio Limiter'],
   Contoso: ['Tape Colour', 'Overdrive', 'Guitar Amp', 'Cabinet'],
@@ -30,16 +34,16 @@ const catalog = {
   Northwind: ['Bus Comp', 'Dynamic EQ', 'Plate Reverb', 'Stereo Width', 'Transient Shaper'],
   Tailspin: ['Phaser', 'Bright EQ', 'Gain', 'Echo'],
   Wingtip: ['Vintage Amp', 'Pan', 'Filter', 'Hall'],
-  Zenith: ['Compressor', 'Bass EQ', 'Doubler', 'Spring']
+  Zenith: ['Bus Limiter', 'Bass EQ', 'Doubler', 'Spring']
 };
 const names = Object.values(catalog).flat();
 const outputEffects = ['Tone EQ', 'Bus Comp', 'Stereo Width', 'Studio Limiter'];
 const presets = {
-  'Voice chat': names.slice(0, 9),
+  'Voice chat': ['Noise Gate', 'De-Esser', 'Voice Comp'],
   Music: outputEffects,
   Guitar: ['Noise Gate', 'Overdrive', 'Guitar Amp', 'Cabinet', 'Stereo Delay', 'Room Reverb'],
-  Discord: outputEffects,
-  Browser: outputEffects,
+  Discord: builtins,
+  Browser: [equalizer],
   [t('No profile', 'Без профиля')]: []
 };
 const effect = name => ({ name, on: name !== 'Tape Colour', mix: 100, gain: 0 });
@@ -61,11 +65,12 @@ function reset() {
   pages = layouts.map((columns, i) => ({
     columns: columns.map(col => [...col]), run: i !== 0, listen: false,
     fields: { monitor: 1, level: -18, rate: 1, buffer: 2, send: 0, guitar: 0, source: 0 },
-    query: '', expanded: new Set(i === 2 ? [] : ['Northwind'])
+    query: '', expanded: new Set([builtIn])
   }));
   pages[0].rack = rack();
-  Object.assign(pages[1], { devices: [device(false), device(true, 1),
-    device(true, 3, 'Discord'), device(true, 4, 'Browser')], selected: 0 });
+  Object.assign(pages[1], { devices: [
+    { ...device(false, 1, 'Discord'), app: true }, device(false), device(true, 1)
+  ], selected: 0 });
   pages[2].rack = rack('Guitar');
   pages[2].fields.buffer = 1;
   pages[2].fields.send = 1;
@@ -96,7 +101,8 @@ const rates = [44100, 48000, 96000];
 const buffers = () => page === 2 ? [64, 128, 256, 512, 1024] : [120, 240, 480, 960, 1920];
 const duration = samples => `${number(samples * 1000 / rates[active().fields.rate])} ${ms}`;
 const rateLabel = rate => `${Math.floor(rate / 1000)} ${String(rate).slice(-3)} ${hz}`;
-const format = name => ['Plate Reverb', 'Transient Shaper', 'Chorus', 'Doubler', 'Vintage Amp'].includes(name) ? 'VST3' : 'VST2';
+const format = name => builtins.includes(name) ? 'DSP'
+  : ['Plate Reverb', 'Transient Shaper', 'Chorus', 'Doubler', 'Vintage Amp'].includes(name) ? 'VST3' : 'VST2';
 
 function button(action, text, label = '', extra = '') {
   return `<button type="button" data-action="${action}" ${label ? `title="${label}" aria-label="${label}"` : ''} ${extra}>${text}</button>`;
@@ -116,7 +122,7 @@ function readout(id, value) {
   if (id === 'balance') return value ? `${value < 0 ? 'L' : 'R'} ${Math.abs(value)}%` : '0';
   if (id === 'speed') return `${number(value / 100, 2)}×`;
   if (id === 'limit') return `${value} ${seconds}`;
-  if (id === 'mix') return `${value}%`;
+  if (id === 'mix' || id === 'compression') return `${value}%`;
   return `${value > 0 ? '+' : ''}${value} dB`;
 }
 function range(id, label, value, min, max, resetValue, lock = false) {
@@ -242,14 +248,15 @@ function apo() {
       <div class="device-head">
         ${button('move-device', '', t('Drag device or use Alt + arrows', 'Перетащи устройство или нажми Alt + стрелки'), disabled(active().devices.length < 2))}
         ${button('fold', icon('fold', 16), foldLabel(d.folded), `aria-expanded="${!d.folded}"`)}
-        ${button('power', icon('devicePower', 16), 'APO', pressed(d.enabled))}
-        <div class="endpoint">${select('endpoint', d.out ? output : input, d.out ? outputs : inputs, d.index)}
+        ${button('power', icon('devicePower', 16), d.app ? 'SFX' : 'APO', pressed(d.enabled))}
+        <div class="endpoint">${d.app ? select('endpoint', t('App', 'Прил.'), apps, d.index, false, [0])
+          : select('endpoint', d.out ? output : input, d.out ? outputs : inputs, d.index)}
           ${d.enabled ? meter('dB') : ''}</div>
         ${profileSelect(d)}
         ${button('delete-device', icon('close', 16), remove)}
       </div>
       <div class="fold-body" ${d.folded ? 'inert' : ''}><div>
-        <div class="apo-info">48 000 ${hz} · ${t('Channels', 'Каналы')}: 2 · 480 (${number(10)} ${ms})</div>${effects(d)}
+        <div class="apo-info">${d.app ? 'Studio Headphones · SFX' : `48 000 ${hz} · ${t('Channels', 'Каналы')}: 2 · 480 (${number(10)} ${ms})`}</div>${effects(d)}
       </div></div>
     </div>`).join('') || `<p>${t('Add an input or output above.', 'Добавь вход или выход кнопкой сверху.')}</p>`;
 }
@@ -385,7 +392,7 @@ function panel(id) {
     cables: [t('Cables', 'Кабели'), cableRows], mix: [t('Cable settings', 'Настройки кабеля'), cableMix],
     engine: [t('Cable engine', 'Движок кабелей'), enginePanel],
     audio: [devices, () => audioPanel(false)], asio: ['ASIO', () => audioPanel(true)],
-    monitor: [t('Monitoring', 'Мониторинг'), monitor], apo: [devices, apo],
+    monitor: [t('Monitoring', 'Мониторинг'), monitor], apo: [t('Devices and applications', 'Устройства и приложения'), apo],
     voice: [tabs[3], voicePanel], signal: [t('Signal', 'Сигнал'), signal],
     chain: [t('Effect chain', 'Цепочка эффектов'), effects], catalog: [plugins, pluginPanel]
   };
@@ -445,7 +452,8 @@ function render(direction = 0) {
       ${manager ? `<div class="apo-tools">${button('back', t('← Back to effects', '← К обработке'))}
         ${button('add-cable', '＋ ' + addCable, '', disabled(s.devices.length >= 64))}${cableMute()}${button('sound', soundSettings)}</div>` : ''}
       ${page === 1 ? `<div class="apo-tools">${button('add-input', t('＋ Add input', '＋ Добавить вход'))}
-        ${button('add-output', t('＋ Add output', '＋ Добавить выход'))}${run()}${mute()}</div>` : ''}
+        ${button('add-output', t('＋ Add output', '＋ Добавить выход'))}
+        ${button('add-app', t('＋ Add application', '＋ Добавить приложение'))}${run()}${mute()}</div>` : ''}
       <div class="board">${columnsHTML(s.columns, panel)}</div>
     </div>
     <div class="status">${[...status(), `${t('Dropouts', 'Пропуски')}: 0`].map(text => `<span>${text}</span>`).join('')}
@@ -524,7 +532,7 @@ function showSettings() {
     ${check('auto', t('Start processing automatically', 'Автоматически запускать обработку'), preferences.auto)}
     ${pair(select('inChannels', t('Input channels', 'Каналы входа'), channels, preferences.inChannels),
       select('outChannels', t('Output channels', 'Каналы выхода'), channels, preferences.outChannels))}
-    <p>VST Connector 0.6.1 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
+    <p>VST Connector 0.7.0 · ${t('Preview settings only. Changes last until reload.', 'Настройки демо действуют до обновления страницы.')}</p>
   </div>`);
 }
 function updateDelay() {
@@ -585,7 +593,8 @@ preview.addEventListener('change', ({ target }) => {
     return;
   }
   if (dialog.open && id !== 'profile') {
-    preferences[id] = value;
+    if (id === 'makeup') chain()[dialog.dataset.fx].makeup = value;
+    else preferences[id] = value;
     return;
   }
   if (page === cablePage) {
@@ -612,11 +621,22 @@ preview.addEventListener('change', ({ target }) => {
   if (id === 'source') s.listen = false;
   render();
 });
+function effectControls(fx) {
+  if (fx.name === compressor)
+    return range('compression', t('Compression', 'Сжатие'), fx.compression ?? 55, 0, 100, 55)
+      + check('makeup', t('Auto make-up gain', 'Компенсировать громкость'), fx.makeup ?? true);
+  if (fx.name === equalizer)
+    return range('bass', t('Bass', 'Низкие'), fx.bass ?? 0, -12, 12, 0)
+      + range('mid', t('Midrange', 'Средние'), fx.mid ?? 0, -12, 12, 0)
+      + range('treble', t('Treble', 'Высокие'), fx.treble ?? 0, -12, 12, 0);
+  if (fx.name === limiter) return range('ceiling', t('Ceiling', 'Предел'), fx.ceiling ?? -3, -30, 0, -3);
+  return range('mix', 'Mix', fx.mix, 0, 100, 100) + range('gain', t('Gain', 'Усиление'), fx.gain, -24, 24, 0);
+}
 function openEffect(index, edit) {
   const fx = chain()[index];
   dialog.dataset.fx = index;
   show(fx.name, edit ? `<div class="options">
-      ${range('mix', 'Mix', fx.mix, 0, 100, 100)}${range('gain', t('Gain', 'Усиление'), fx.gain, -24, 24, 0)}
+      ${effectControls(fx)}
       <p>${t('Example controls. No plugin is loaded.', 'Пример регуляторов. Плагин не загружается.')}</p></div>`
     : `<div class="options">
       ${button('bypass-one', fx.on ? t('Bypass', 'Обойти') : t('Enable', 'Включить'))}
@@ -885,7 +905,7 @@ preview.addEventListener('click', event => {
     case 'clear': voice().delay = 0; break;
     case 'diagnostics': return show('ASIO', `<p>${status().join(' · ')}</p>`);
     case 'folders': return show(folders, '<p>C:\\VSTPlugins</p><p>C:\\Program Files\\Common Files\\VST3</p>');
-    case 'scan': return show(plugins, `<p>${t('Example plugins', 'Примеры плагинов')}: ${names.length} · VST2 / VST3</p>`);
+    case 'scan': return show(plugins, `<p>${builtIn}: ${builtins.length} · VST2 / VST3: ${names.length - builtins.length}</p>`);
     case 'maker': {
       if (s.query.trim()) return;
       const maker = btn.dataset.maker;
@@ -918,12 +938,14 @@ preview.addEventListener('click', event => {
     case 'duplicate': chain().splice(index, 0, { ...chain()[index] }); dialog.close(); break;
     case 'bypass-one': chain()[index].on = !chain()[index].on; dialog.close(); break;
     case 'add-input':
+    case 'add-app':
     case 'add-output': {
-      const out = action === 'add-output';
-      const endpoints = out ? outputs : inputs;
-      const free = endpoints.findIndex((_, i) => !s.devices.some(d => d.out === out && d.index === i));
+      const out = action === 'add-output', isApp = action === 'add-app';
+      const endpoints = isApp ? apps : out ? outputs : inputs;
+      const free = endpoints.findIndex((_, i) => (!isApp || i > 0)
+        && !s.devices.some(d => !!d.app === isApp && d.out === out && d.index === i));
       if (free < 0) return show(devices, t('All example devices have been added.', 'Все устройства из примера уже добавлены.'));
-      s.selected = s.devices.push(device(out, free)) - 1;
+      s.selected = s.devices.push(isApp ? { ...device(false, free, free === 1 ? 'Discord' : 'Browser'), app: true } : device(out, free)) - 1;
       currentRack().folded = false;
       render();
       return revealDevice(app.querySelector('.device.selected'));

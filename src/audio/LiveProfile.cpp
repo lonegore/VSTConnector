@@ -1,4 +1,5 @@
 #include "audio/LiveProfile.h"
+#include "app/Strings.h"
 #include "state/ProfileStore.h"
 
 namespace liveProfile
@@ -8,10 +9,11 @@ namespace
 using Key = juce::uint64;
 Key key (const juce::String& id) { return Key (id.hashCode64()) | (Key (1) << 63); }
 constexpr size_t capacity = 4 * 1024 * 1024;
+enum class Mode : int { unchanged = -1, active, bypassed, unloaded, loadBypassed };
 struct Slot
 {
     std::atomic<Key> effect {};
-    std::atomic<int> bypass { -1 };
+    std::atomic<Mode> mode { Mode::unchanged };
     std::atomic<DWORD> open {};
     unsigned size {}, version {};
 };
@@ -22,6 +24,7 @@ struct Controls
     std::atomic<unsigned> revision {}, capture {}, complete {}, published {};
     std::atomic<DWORD> editor {};
     std::atomic<bool> all {}, error {};
+    std::atomic<bool> russian {};
     Slot slots[512];
     std::atomic_flag busy {};
     std::byte states[capacity];
@@ -99,8 +102,17 @@ bool Channel::failed() const { return data->error.load(); }
 bool Channel::bypass (const juce::String& id, bool value)
 {
     if (id.isEmpty()) data->all = value;
-    else if (auto* slot = data->find (key (id), true)) slot->bypass = int (value);
+    else if (auto* slot = data->find (key (id), true)) slot->mode = value ? Mode::bypassed : Mode::active;
     else return false;
+    ++data->revision;
+    return true;
+}
+
+bool Channel::unload (const juce::String& id, bool value)
+{
+    auto* slot = data->find (key (id), true);
+    if (! slot) return false;
+    slot->mode = value ? Mode::unloaded : Mode::loadBypassed;
     ++data->revision;
     return true;
 }
@@ -110,7 +122,7 @@ bool Channel::apply (const EffectRecord& effect)
     auto* slot = data->find (key (effect.id), true);
     auto bytes = effect.state;
     unsigned version {};
-    if (! slot || ! PluginHost::isKnownState (effect.plugin.pluginFormatName, bytes)
+    if (! slot || ! PluginHost::isKnownState (effect.plugin, bytes)
         || ! data->transfer (*slot, bytes, version, true)) return false;
     ++data->revision;
     return true;
@@ -122,6 +134,7 @@ bool Channel::open (const juce::String& id, DWORD host)
     auto* slot = data->find (key (id), true);
     if (! slot) return false;
     AllowSetForegroundWindow (host);
+    data->russian = currentLanguage() == Language::russian;
     data->editor = host;
     slot->open = host;
     ++data->revision;
@@ -154,7 +167,7 @@ bool Channel::collect (std::vector<EffectRecord>& records, bool flush)
             unsigned serial {};
             if (! data->transfer (*s, bytes, serial, false)) return false;
             if (bytes.isEmpty() || bytes == effect.state) continue;
-            if (! PluginHost::isKnownState (effect.plugin.pluginFormatName, bytes)) return false;
+            if (! PluginHost::isKnownState (effect.plugin, bytes)) return false;
             effect.state = std::move (bytes);
             effect.verifyState = false;
         }
@@ -194,7 +207,7 @@ bool Host::ensureLoaded (int index)
     if (fx.isLoaded()) return true;
     const auto* plugin = catalog.resolve (fx.record.plugin);
     if (! plugin || fx.record.suspended || (! fx.record.state.isEmpty()
-        && ! PluginHost::isKnownState (plugin->pluginFormatName, fx.record.state))) return false;
+        && ! PluginHost::isKnownState (*plugin, fx.record.state))) return false;
     rack.reload (fx.record.id, *plugin);
     return fx.isLoaded() && fx.problem.isEmpty();
 }
@@ -256,21 +269,34 @@ void Host::update()
         auto* s = controls.find (keys[size_t (i)]);
         if (! s) continue;
         const auto& fx = rack[i];
-        const auto bypass = s->bypass.load();
+        const auto mode = s->mode.load();
         DWORD requested = pid;
         const bool open = s->open.compare_exchange_strong (requested, 0);
-        if ((open || bypass == 0) && ! ensureLoaded (i))
+        if (mode == Mode::unloaded)
+        {
+            if (! fx.record.unloaded)
+            {
+                if (! rack.setBypassed (fx.record.id, true)) { controls.error = true; continue; }
+                const bool editing = fx.editorWindow != nullptr;
+                if (editing) capture();
+                if (controls.error || ! rack.setUnloaded (fx.record.id, true)) { controls.error = true; continue; }
+                applied[size_t (i)] = 0;
+                if (editing || open) capture();
+            }
+            continue;
+        }
+        if ((open || mode == Mode::active || mode == Mode::loadBypassed) && ! ensureLoaded (i))
         {
             controls.error = true;
             if (open) controls.editor = 0;
             continue;
         }
-        if (bypass >= 0 && ! rack.setBypassed (fx.record.id, bypass != 0)) controls.error = true;
+        if (mode != Mode::unchanged && ! rack.setBypassed (fx.record.id, mode != Mode::active)) controls.error = true;
         if (fx.isLoaded() && ! fx.editorWindow)
         {
             juce::MemoryBlock bytes;
             if (! controls.transfer (*s, bytes, applied[size_t (i)], false)) revision = next - 1;
-            else if (! bytes.isEmpty() && PluginHost::isKnownState (fx.record.plugin.pluginFormatName, bytes))
+            else if (! bytes.isEmpty() && PluginHost::isKnownState (fx.record.plugin, bytes))
                 if (! engine.editChain ([&] (EffectChain&)
                     {
                         fx.processor()->setStateInformation (bytes.getData(), int (bytes.getSize()));
@@ -279,6 +305,7 @@ void Host::update()
         }
         if (open)
         {
+            setCurrentLanguage (controls.russian ? Language::russian : Language::english);
             if (! rack.openApplicationEditor (fx.record.id))
             {
                 controls.editor = 0;

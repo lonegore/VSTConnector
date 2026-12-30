@@ -2,6 +2,8 @@
 
 #include "app/Strings.h"
 #include "plugins/PluginHost.h"
+#include "plugins/BuiltinEffect.h"
+#include "plugins/PluginCatalog.h"
 #include "ui/EditorWindow.h"
 
 #include <algorithm>
@@ -67,7 +69,7 @@ bool EffectRack::setRecords (std::vector<EffectRecord> records)
 std::vector<EffectRack::Spare>::const_iterator EffectRack::findSpare (const EffectRecord& record) const
 {
     // Without a state to load, a used plugin would keep the settings of the other profile.
-    if (record.state.isEmpty() || ! PluginHost::isKnownState (record.plugin.pluginFormatName, record.state))
+    if (record.state.isEmpty() || ! PluginHost::isKnownState (record.plugin, record.state))
         return spares.end();
 
     return std::find_if (spares.begin(), spares.end(), [&wanted = record.plugin] (const Spare& spare)
@@ -174,7 +176,8 @@ void EffectRack::load (EffectInstance& effect)
     juce::String error;
     auto plugin = takeSpare (effect.record);
 
-    if (plugin == nullptr && juce::File::isAbsolutePath (description.fileOrIdentifier) && juce::File (description.fileOrIdentifier).exists())
+    if (plugin == nullptr && (BuiltinEffect::resolve (description)
+        || (juce::File::isAbsolutePath (description.fileOrIdentifier) && juce::File (description.fileOrIdentifier).exists())))
         plugin = host.create (description, sampleRateHz, blockFrames, error);
 
     if (plugin == nullptr)
@@ -221,7 +224,7 @@ void EffectRack::restoreState (EffectInstance& effect)
 
     if (! state.isEmpty())
     {
-        if (PluginHost::isKnownState (effect.record.plugin.pluginFormatName, state))
+        if (PluginHost::isKnownState (effect.record.plugin, state))
         {
             processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
 
@@ -497,7 +500,7 @@ void EffectRack::openEditor (const juce::String& id)
     if (effect == nullptr || ! effect->isLoaded())
         return;
 
-    const auto title = effect->record.plugin.name;
+    const auto title = displayName (effect->record.plugin);
     if (effect->editorWindow == nullptr)
     {
         risky ("editor", effect);

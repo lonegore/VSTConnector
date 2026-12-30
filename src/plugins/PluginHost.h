@@ -27,7 +27,7 @@ public:
                    juce::OwnedArray<juce::PluginDescription>& results);
 
     /** Checks the container around a saved state, before a plugin has to parse it. */
-    static bool isKnownState (const juce::String& formatName, const juce::MemoryBlock& state);
+    static bool isKnownState (const juce::PluginDescription&, const juce::MemoryBlock& state);
 
     /** The name shown to the user: JUCE calls the VST2 format plain "VST". */
     static juce::String displayFormat (const juce::PluginDescription& description);

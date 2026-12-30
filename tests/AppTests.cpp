@@ -3,6 +3,7 @@
 #include "app/DirectRoutes.h"
 #include "app/Strings.h"
 #include "audio/LiveProfile.h"
+#include "plugins/BuiltinEffect.h"
 #include "ui/EditorWindow.h"
 
 #include <windows.h>
@@ -239,11 +240,27 @@ private:
 
         test::pumpMessages (100);
         expect (window (0) != nullptr && window (1) != nullptr && window (2) != nullptr && window (1) != window (2));
+        const auto checkHover = [this] (juce::DocumentWindow& editor)
+        {
+            for (auto* button : { editor.getMinimiseButton(), editor.getCloseButton() })
+            {
+                if (! button) return expect (false, "Missing title button");
+                const auto now = juce::Time::getCurrentTime();
+                juce::MouseEvent move (juce::Desktop::getInstance().getMainMouseSource(), { 5, 5 }, {}, 0, 0, 0, 0, 0,
+                                       button, button, now, {}, now, 0, false);
+                juce::Component& target = *button;
+                target.mouseEnter (move);
+                expect (button->getState() == juce::Button::buttonOver, "Title button hover survives focus changes");
+                target.mouseExit (move);
+                expect (button->getState() == juce::Button::buttonNormal);
+            }
+        };
         const auto* second = window (1);
         if (auto* editor = dynamic_cast<juce::DocumentWindow*> (window (1)))
         {
             expectEquals (editor->getName(), app->chain()[1].record.plugin.name);
             expect (! editor->isUsingNativeTitleBar() && editor->getTitleBarHeight() == 34);
+            checkHover (*editor);
             editor->setMinimised (true);
         }
         window (0)->toFront (true);
@@ -254,6 +271,7 @@ private:
         {
             expect (editor->isVisible() && ! editor->isMinimised() && ! editor->isAlwaysOnTop());
             expect (GetActiveWindow() == editor->getWindowHandle(), "active editor on the UI thread");
+            checkHover (*editor);
             if (ownedForeground)
                 expect (GetForegroundWindow() == editor->getWindowHandle(), "foreground follows the open command");
             wchar_t caption[512] {};
@@ -368,9 +386,59 @@ private:
         left.update();
         right.update();
         expect (first.run (0.25f) == 0.25f && second.run (0.5f) == 0.5f);
+        beginTest ("Unload closes a bypassed live editor, preserving the last edit across grouped apps");
+        auto* bypassedWindow = open (ui, left);
+        if (! bypassedWindow) return expect (false, "Bypassed editor missing");
+        juce::Component::SafePointer<juce::Component> weakWindow (bypassedWindow);
+        auto* bypassedEditor = dynamic_cast<juce::AudioProcessorEditor*> (bypassedWindow->getContentComponent());
+        if (! bypassedEditor) return expect (false);
+        bypassedEditor->getAudioProcessor()->getParameters()[0]->setValueNotifyingHost (0.125f);
+        expect (ui.unload (profile.effects[0].id, true));
+        left.update();
+        right.update();
+        expect (! weakWindow && ! ui.editing() && ui.changed() && ui.collect (profile.effects, false));
+        expect (ui.unload (profile.effects[0].id, false));
+        left.update();
+        right.update();
+        expect (first.run (0.25f) == 0.25f && second.run (0.5f) == 0.5f, "Load keeps bypass");
+        expect (ui.bypass (profile.effects[0].id, false));
+        left.update();
+        right.update();
+        expectWithinAbsoluteError (first.run (0.5f), 0.125f, 0.0001f);
+        expectWithinAbsoluteError (second.run (0.75f), 0.1875f, 0.0001f);
+        expect (! ui.failed());
         left.release();
         right.release();
         other.release();
+
+        beginTest ("Built-in editors monitor their application even when another app uses the same profile");
+        for (const auto& builtin : BuiltinEffect::list())
+        {
+            profile.effects.clear();
+            profile.effects.emplace_back().plugin = builtin;
+            expect (ProfileStore (paths.profiles()).save (profile).wasOk());
+            Runner one, two;
+            liveProfile::Host active (one, a), independent (two, c);
+            if (! active.load (paths, profile.id, 128) || ! independent.load (paths, profile.id, 128))
+                return expect (false, "Loading built-in from profile");
+            auto* window = open (ui, active);
+            if (! window) return expect (false, "Built-in editor missing");
+            auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (window->getContentComponent());
+            auto* processor = editor ? dynamic_cast<BuiltinEffect*> (editor->getAudioProcessor()) : nullptr;
+            if (! processor) return expect (false, "Editor is not attached to the live instance");
+            two.run (0.9f);
+            one.run (0.25f);
+            expectEquals (processor->takePeaks().input, 0.25f);
+            auto settings = processor->settings();
+            --settings.first;
+            processor->change (settings);
+            window->closeButtonPressed();
+            expect (test::pumpUntil ([&] { return ui.editing() == 0; }, 1000));
+            expect (ui.changed() && ui.collect (profile.effects, false));
+            expect (BuiltinEffect::validState (builtin, profile.effects.front().state));
+            active.release();
+            independent.release();
+        }
     }
 
     void verifyProfiles()

@@ -127,7 +127,7 @@ public:
         const auto& effects = result.drafts[0].effects;
         expect (result.drafts[0].groupId.isNotEmpty() && result.drafts[0].groupId == result.drafts[1].groupId);
         expect (effects[0].id != result.drafts[1].effects[0].id && effects[0].plugin.name == "Gain");
-        expect (effects[0].state.getSize() == 63 && PluginHost::isKnownState ("VST", effects[0].state));
+        expect (effects[0].state.getSize() == 63 && PluginHost::isKnownState (effects[0].plugin, effects[0].state));
         expect (effects[1].bypassed && ! effects[1].state.isEmpty());
         expect (effects[2].suspended && effects[2].plugin.fileOrIdentifier.isEmpty());
 

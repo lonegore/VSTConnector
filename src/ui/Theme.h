@@ -39,6 +39,7 @@ enum class Icon
     search,
     sliders,
     folder,
+    save,
     refresh,
     headphones,
     microphoneOff,

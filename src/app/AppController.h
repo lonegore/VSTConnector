@@ -36,6 +36,7 @@ struct ChainController
     virtual juce::String loadingEffect() const { return {}; }
     virtual bool effectsStopped() const noexcept { return false; }
     virtual bool loadsOnDemand() const { return true; }
+    virtual bool hasRemoteHost() const { return false; }
     bool canOpen (const EffectInstance& effect) const
     {
         return ! effect.record.unloaded && (effect.isAvailable() || (loadsOnDemand() && ! effect.record.suspended && effect.problem.isEmpty()));

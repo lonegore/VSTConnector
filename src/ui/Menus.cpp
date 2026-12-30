@@ -37,7 +37,7 @@ juce::PopupMenu effectMenu (ChainController& controller)
         commands.addItem (tr (Text::moveDown), index + 1 < chain.size(), false, command ([id, index] (auto& target) { target.moveEffect (id, index + 1); }));
         commands.addSeparator();
         commands.addItem (tr (Text::removeEffect), command ([id] (auto& target) { target.removeEffect (id); }));
-        menu.addSubMenu (effect.record.plugin.name, std::move (commands), true, nullptr, effect.isAvailable() && ! isBypassed);
+        menu.addSubMenu (displayName (effect.record.plugin), std::move (commands), true, nullptr, effect.isAvailable() && ! isBypassed);
     }
 
     return menu;
@@ -168,7 +168,7 @@ juce::PopupMenu menus::tray (AppController& controller, MainView& view, const st
                   [&controller, isListening] { controller.setListening (! isListening); });
     menu.addSubMenu (tr (Text::profile), std::move (profiles), ! controller.profiles().empty());
     menu.addSubMenu (tr (Text::activeEffects), effectMenu (controller), controller.chain().size() > 0);
-    menu.addSubMenu (tr (Text::availablePlugins), catalogMenu (controller), ! controller.catalog().isEmpty());
+    menu.addSubMenu (tr (Text::availablePlugins), catalogMenu (controller));
     menu.addSeparator();
     menu.addItem (tr (Text::settings), view.canOpenSheet(), false, [&view, showWindow]
     {

@@ -54,7 +54,7 @@ public:
     /** Forgets every module whose path is not in the list. */
     void keepOnly (const std::vector<PluginCandidate>& present);
 
-    /** Vendors and plugins in alphabetical order. The search text matches either name. */
+    /** Built-ins first, then scanned vendors and plugins in alphabetical order. */
     std::vector<Vendor> vendors (const juce::String& searchText = {}) const;
 
     /** Files the user may want to know about: crashed, hung or 32-bit. */

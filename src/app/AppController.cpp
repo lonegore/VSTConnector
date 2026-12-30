@@ -7,6 +7,7 @@
 #include "audio/AppOutputs.h"
 #include "audio/Wasapi.h"
 #include "plugins/Vst3Factory.h"
+#include "plugins/BuiltinEffect.h"
 #include "state/LightHostImport.h"
 
 #include <algorithm>
@@ -970,6 +971,12 @@ juce::Result AppController::loadFromCatalog (EffectRack& target, const juce::Str
     if (factoryTask && original.pluginFormatName == PluginHost::vst3FormatName)
         return juce::Result::fail (tr (Text::loadingEffect, { factoryName }));
 
+    // Built-ins have no module on disk and must match a factory identifier.
+    if (const auto* builtin = BuiltinEffect::resolve (original))
+    {
+        target.reload (id, *builtin);
+        return effect.isLoaded() ? juce::Result::ok() : juce::Result::fail (effect.problem);
+    }
     // An imported profile can name any file. Only what a scan has found may be loaded.
     const auto match = lighthost::match ({ .original = original }, pluginCatalog);
     const auto isInstalled = ! match.candidates.empty()

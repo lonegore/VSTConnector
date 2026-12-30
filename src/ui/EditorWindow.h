@@ -14,6 +14,7 @@ public:
 
 private:
     void closeButtonPressed() override;
+    void activeWindowStatusChanged() override;
 
     std::function<void()> onClosed;
 

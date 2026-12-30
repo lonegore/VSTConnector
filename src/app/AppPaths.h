@@ -12,6 +12,7 @@ struct AppPaths
 
     juce::File settings() const { return root.getChildFile ("settings.json"); }
     juce::File profiles() const { return root.getChildFile ("profiles"); }
+    juce::File presets() const { return root.getChildFile ("effect-presets.json"); }
     juce::File directDrafts() const { return root.getChildFile ("apo-drafts.json"); }
     juce::File cables() const { return root.getChildFile ("cables.json"); }
     juce::File applications() const { return root.getChildFile ("applications.json"); }

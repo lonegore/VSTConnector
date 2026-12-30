@@ -106,7 +106,7 @@ void readState (const Values& values, const juce::String& key, lighthost::Effect
     if (! text.has_value() || text->isEmpty())
         return;
 
-    effect.stateStatus = decodeState (*text, effect.state) && PluginHost::isKnownState (effect.original.pluginFormatName, effect.state)
+    effect.stateStatus = decodeState (*text, effect.state) && PluginHost::isKnownState (effect.original, effect.state)
                            ? lighthost::StateStatus::present
                            : lighthost::StateStatus::damaged;
 }

@@ -66,5 +66,6 @@ private:
 
     GroupAnimation unrolling { theme::panel };
     std::vector<Row> rows;
+    bool showBuiltins = true;
     std::set<juce::String> expandedVendors; // lower case
 };

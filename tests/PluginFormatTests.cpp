@@ -6,6 +6,13 @@
 #include "plugins/EffectChain.h"
 #include "plugins/EffectRack.h"
 #include "plugins/PluginHost.h"
+#include "plugins/PluginCatalog.h"
+#include "plugins/BuiltinEffect.h"
+#include "state/BuiltinPresets.h"
+#include "ui/DropDown.h"
+#include "app/Strings.h"
+#include "ui/Widgets.h"
+#include "Snapshot.h"
 
 namespace
 {
@@ -21,6 +28,7 @@ public:
 
     void runTest() override
     {
+        verifyBuiltins();
         verifyFormat (PluginHost::vst2FormatName, juce::File (TEST_VST2_DIR).getChildFile ("TestGain.dll"));
         verifyFormat (PluginHost::vst3FormatName, juce::File (TEST_VST3_PATH));
         verifyRestoredVst3();
@@ -31,6 +39,374 @@ public:
     }
 
 private:
+    void verifyToggle (juce::ToggleButton& toggle)
+    {
+        const auto middle = toggle.getHeight() / 2;
+        const auto end = 22 + juce::GlyphArrangement::getStringWidthInt (theme::font(), toggle.getButtonText());
+        const auto hit = [&] (int x, int y) { return toggle.getLocalBounds().contains (x, y) && toggle.hitTest (x, y); };
+        expect (hit (6, middle) && hit (28, middle), "Square and label are clickable");
+        expect (hit (6, middle - 6) && hit (6, middle + 4)
+                && ! hit (6, middle - 7) && ! hit (6, middle + 5), "Hit area follows the raised 11px square");
+        expect (! hit (16, middle) && ! hit (end + 3, middle) && ! hit (28, 1),
+                "Empty space must not toggle an effect setting");
+        expect (! toggle.getMouseClickGrabsKeyboardFocus() && toggle.getWantsKeyboardFocus(),
+                "Mouse clicks do not latch the keyboard highlight");
+    }
+
+    void verifyCompressorControls (juce::AudioProcessorEditor& editor, BuiltinEffect& fx)
+    {
+        juce::TextButton* details = nullptr;
+        for (auto* child : editor.getChildren())
+        {
+            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (child)) verifyToggle (*toggle);
+            if (auto* b = dynamic_cast<juce::TextButton*> (child); b && b->getButtonText() == tr (Text::compressorDetails))
+                details = b;
+        }
+        if (! details) return expect (false, "Missing compressor controls");
+        const auto initial = fx.settings();
+        details->onClick();
+        expect (fx.settings() == initial, "Opening details leaves simple compression unchanged");
+        const Text titles[] { Text::threshold, Text::ratio, Text::attack, Text::release, Text::makeupGain };
+        const char* values[] { "-30", "10", "0.1", "50,1", "0" };
+        for (auto* child : editor.getChildren())
+            for (auto* item : child->getChildren())
+            {
+                if (auto* slider = dynamic_cast<TrackSlider*> (item); slider && slider->getName() == tr (Text::release))
+                    expect (slider->getInterval() == 1);
+                if (auto* toggle = dynamic_cast<juce::ToggleButton*> (item))
+                {
+                    verifyToggle (*toggle);
+                    toggle->setToggleState (true, juce::sendNotificationSync);
+                }
+                if (auto* label = dynamic_cast<juce::Label*> (item))
+                    for (int i = 0; i < 5; ++i)
+                        if (label->getName() == tr (titles[i]))
+                        {
+                            label->showEditor();
+                            if (auto* field = label->getCurrentTextEditor()) field->setText (values[i]);
+                            label->hideEditor (false);
+                        }
+            }
+        expect (fx.settings().dynamics == BuiltinEffect::Compression { -3000, 1000, 1, 50, 0, 220 });
+        test::pumpMessages (40);
+        expect (test::snapshotNow (editor, currentLanguage() == Language::russian ? "Compression-ru" : "Compression-en"));
+        details->onClick();
+    }
+
+    void verifyPresetLibrary (juce::AudioProcessorEditor& editor, BuiltinEffect& fx)
+    {
+        DropDown::ActionButton* manage = nullptr;
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<DropDown::ActionButton*> (child)) manage = button;
+        if (! manage || manage->actions().size() != 1) return expect (false, "Missing Save As");
+        juce::Component window;
+        window.setBounds (-30000, -30000, editor.getWidth(), editor.getHeight());
+        window.addToDesktop (juce::ComponentPeer::windowIsTemporary);
+        window.addAndMakeVisible (editor);
+        window.setVisible (true);
+        const auto checkFocus = [&]
+        {
+            expect (test::pumpUntil ([&] { return editor.hasKeyboardFocus (false); }, 250),
+                    "Closing a preset sheet returns focus to the editor without highlighting Save");
+            expect (! manage->hasKeyboardFocus (false) && manage->getWantsKeyboardFocus());
+        };
+        const auto name = [&] (const juce::String& text)
+        {
+            for (auto* child : editor.getChildren())
+                for (auto* item : child->getChildren())
+                    if (auto* field = dynamic_cast<juce::TextEditor*> (item))
+                    {
+                        field->setText (text);
+                        field->onReturnKey();
+                        return;
+                    }
+            expect (false, "Missing preset name editor");
+        };
+        manage->actions().front().invoke();
+        name ("Voice");
+        checkFocus();
+        manage->grabKeyboardFocus();
+        expect (manage->hasKeyboardFocus (false), "Save remains accessible by keyboard");
+        editor.grabKeyboardFocus();
+        if (manage->actions().size() != 4) return expect (false, "Saved preset actions");
+        const auto id = fx.selection.id;
+        expect (! id.isNull());
+        BuiltinEffect other (fx.kind);
+        std::unique_ptr<juce::AudioProcessorEditor> second (other.createEditorAndMakeActive());
+        juce::ComboBox* box = nullptr;
+        for (auto* child : second->getChildren())
+            if (auto* menu = dynamic_cast<juce::ComboBox*> (child)) box = menu;
+        if (! box || box->getItemText (4) != "Voice") return expect (false, "Presets are shared between instances");
+        box->setSelectedId (5, juce::sendNotificationSync);
+        expect (other.settings() == fx.settings() && other.selection.id == id);
+        const auto original = other.settings();
+        juce::MemoryBlock state;
+        other.getStateInformation (state);
+        BuiltinEffect restored (fx.kind);
+        restored.setStateInformation (state.getData(), int (state.getSize()));
+        expect (restored.settings() == original && restored.selection == other.selection,
+                "A chain opened from a saved preset retains both its sound and preset ID");
+        auto modified = original;
+        ++modified.first;
+        fx.change (modified);
+        manage->actions()[0].invoke();
+        manage->actions()[2].invoke();
+        name ("Speech");
+        checkFocus();
+        BuiltinPresets::List saved;
+        expect (BuiltinPresets::load (saved) && saved.size() == 1 && saved[0].name == "Speech"
+                && saved[0].values == modified && saved[0].id == id);
+        expect (other.settings() == original, "Saving does not overwrite another chain");
+        manage->actions()[3].invoke();
+        juce::TextButton* confirm = nullptr;
+        for (auto* child : editor.getChildren())
+            for (auto* item : child->getChildren())
+                if (auto* b = dynamic_cast<juce::TextButton*> (item); b && b->getButtonText() == tr (Text::remove))
+                    confirm = b;
+        if (! confirm) return expect (false, "Missing delete confirmation");
+        confirm->onClick();
+        checkFocus();
+        expect (BuiltinPresets::load (saved) && saved.empty() && fx.selection.id.isNull() && fx.settings() == modified);
+        fx.change (original);
+    }
+
+    void verifyBuiltins()
+    {
+        test::TemporaryFolder root;
+        juce::ScopedValueSetter<juce::File> library (BuiltinPresets::file, root.path.getChildFile ("effect-presets.json"));
+        beginTest ("Factory effects are available on a clean installation without scanning");
+        const PluginCatalog catalog;
+        const auto groups = catalog.vendors();
+        expect (groups.size() == 1 && groups.front().plugins.size() == 3);
+        using FX = BuiltinEffect;
+        const auto& plugins = FX::list();
+        const auto language = currentLanguage();
+        theme::LookAndFeel look;
+        for (const auto& d : plugins)
+        {
+            beginTest (d.name + ": editor, signal isolation and state");
+            expect (catalog.resolve (d) == &d);
+            auto source = create (d);
+            auto* fx = dynamic_cast<FX*> (source.get());
+            if (! fx) return expect (false);
+            FX other (fx->kind);
+            other.prepareToPlay (sampleRateHz, blockFrames);
+            other.monitor (true);
+            expectEquals (fx->getLatencySamples(), 0);
+            for (auto lang : { Language::russian, Language::english })
+            {
+                setCurrentLanguage (lang);
+                expect (catalog.vendors (fx->getName()).size() == 1);
+                std::unique_ptr<juce::AudioProcessorEditor> editor (fx->createEditorAndMakeActive());
+                if (! editor) return expect (false, "Editor must reopen on the same processor");
+                editor->setLookAndFeel (&look);
+                int sliders = 0;
+                for (auto* child : editor->getChildren())
+                    if (auto* slider = dynamic_cast<TrackSlider*> (child))
+                    {
+                        if (! sliders++) slider->setValue (fx->kind == FX::compressor ? 60 : -6, juce::sendNotificationSync);
+                    }
+                expectEquals (sliders, fx->kind == FX::equalizer ? 3 : 1);
+                expect (fx->settings().first == (fx->kind == FX::compressor ? 60 : -6));
+                const auto signal = processConstant ({ fx }, 0.9f);
+                const auto peaks = fx->takePeaks();
+                expect (peaks.input == 0.9f && peaks.output > 0 && other.takePeaks().input == 0);
+                if (fx->kind == FX::equalizer)
+                {
+                    FX::SpectrumFrame frame;
+                    expect (fx->readSpectrum (frame) && ! other.readSpectrum (frame));
+                    expectWithinAbsoluteError (signal, 0.9f * juce::Decibels::decibelsToGain (-6.0f), 0.001f);
+                }
+                else expect (peaks.reduction > 0 && signal < 0.55f);
+                juce::AudioBuffer<float> audio (2, FX::fftSize);
+                juce::MidiBuffer midi;
+                for (int block = 0; block < 7; ++block)
+                {
+                    for (int i = 0; i < audio.getNumSamples(); ++i)
+                    {
+                        const auto sample = float (0.8 * std::sin (i * 0.065) + 0.12 * std::cos (i * 0.53));
+                        audio.setSample (0, i, sample);
+                        audio.setSample (1, i, -sample * 0.5f);
+                    }
+                    fx->processBlock (audio, midi);
+                    test::pumpMessages (35);
+                }
+                expect (test::snapshotNow (*editor, d.name + (lang == Language::russian ? "-ru" : "-en")));
+                if (fx->kind == FX::equalizer)
+                {
+                    juce::TextButton* details = nullptr;
+                    for (auto* child : editor->getChildren())
+                        if (auto* b = dynamic_cast<juce::TextButton*> (child); b && b->getButtonText() == tr (Text::eqFrequencies))
+                            details = b;
+                    if (! details) return expect (false, "Missing frequency settings");
+                    const int compact = editor->getHeight();
+                    details->onClick();
+                    expect (editor->getHeight() > compact);
+                    int bands = 0, cuts = 0;
+                    for (auto* child : editor->getChildren())
+                        for (auto* item : child->getChildren())
+                        {
+                            if (auto* slider = dynamic_cast<TrackSlider*> (item))
+                            {
+                                expect (slider->getMinimum() == 20 && slider->getMaximum() == 20000);
+                                ++bands;
+                            }
+                            if (auto* toggle = dynamic_cast<juce::ToggleButton*> (item))
+                            {
+                                verifyToggle (*toggle);
+                                toggle->setToggleState (true, juce::sendNotificationSync);
+                                ++cuts;
+                            }
+                            if (auto* label = dynamic_cast<juce::Label*> (item); label && label->getName() == tr (Text::lowCut))
+                            {
+                                label->showEditor();
+                                if (auto* field = label->getCurrentTextEditor())
+                                    field->setText ("250");
+                                label->hideEditor (false);
+                            }
+                        }
+                    expect (bands == 5 && cuts == 2 && fx->settings().hz[3] == 250 && fx->settings().cuts == 3);
+                    fx->processBlock (audio, midi);
+                    test::pumpMessages (40);
+                    expect (test::snapshotNow (*editor, lang == Language::russian ? "Frequencies-ru" : "Frequencies-en"));
+                    details->onClick();
+                    expect (editor->getHeight() == compact && fx->settings().cuts == 3);
+                }
+                if (fx->kind == FX::compressor) verifyCompressorControls (*editor, *fx);
+                verifyPresetLibrary (*editor, *fx);
+                for (auto* child : editor->getChildren())
+                    if (auto* menu = dynamic_cast<juce::ComboBox*> (child))
+                    {
+                        const auto manual = fx->settings();
+                        menu->setSelectedId (3, juce::sendNotificationSync);
+                        expect (fx->settings() != FX::defaults (fx->kind));
+                        expect (menu->getItemText (menu->indexOfItemId (4)) == tr (Text::presetCustom),
+                                "The last manual settings must remain selectable");
+                        menu->setSelectedId (4, juce::sendNotificationSync);
+                        expect (fx->settings() == manual, "Switching back must restore all manual parameters");
+                        menu->setSelectedId (1, juce::sendNotificationSync);
+                        expect (fx->settings() == FX::defaults (fx->kind));
+                        menu->setSelectedId (2, juce::sendNotificationSync);
+                    }
+                editor->setLookAndFeel (nullptr);
+            }
+            juce::MemoryBlock state;
+            fx->getStateInformation (state);
+            expect (PluginHost::isKnownState (d, state));
+            expect (! PluginHost::isKnownState (plugins[d.uniqueId % 3], state));
+            other.setStateInformation (state.getData(), int (state.getSize()));
+            expect (other.settings() == fx->settings() && other.selection == fx->selection);
+            state[5] = 127;
+            expect (! PluginHost::isKnownState (d, state));
+            other.setStateInformation (state.getData(), int (state.getSize()));
+            expect (other.settings() == fx->settings());
+        }
+        setCurrentLanguage (language);
+
+        beginTest ("Compressor ratio and detector-only low cut");
+        FX compressor (FX::compressor);
+        compressor.prepareToPlay (sampleRateHz, blockFrames);
+        auto dynamics = FX::defaults (FX::compressor);
+        dynamics.dynamics = { -3000, 1000, 1, 50, 0, 0 };
+        compressor.change (dynamics);
+        expectWithinAbsoluteError (processConstant ({ &compressor }, 1), juce::Decibels::decibelsToGain (-27.0f), 0.0001f);
+        dynamics.dynamics[5] = 220;
+        compressor.change (dynamics);
+        expectWithinAbsoluteError (processConstant ({ &compressor }, 1, 60), 1.0f, 0.001f);
+
+        beginTest ("EQ accepts old three-band profiles and extended frequency settings");
+        const auto& eq = plugins[1];
+        const uint8_t legacy[] { 'V', 'C', 'F', '1', 2, 0, 3, 0 };
+        expect (PluginHost::isKnownState (eq, juce::MemoryBlock (legacy, sizeof (legacy))));
+        const uint8_t extended[] { 'V', 'C', 'F', '2', 2, 0, 3, 0, 180, 0, 176, 4, 136, 19, 250, 0, 224, 46, 3 };
+        expect (PluginHost::isKnownState (eq, juce::MemoryBlock (extended, sizeof (extended))));
+        FX filter (FX::equalizer);
+        filter.prepareToPlay (48000, 256);
+        filter.setStateInformation (extended, sizeof (extended));
+        expect (filter.settings().hz[3] == 250 && filter.settings().cuts == 3);
+        juce::MemoryBlock encoded;
+        filter.getStateInformation (encoded);
+        expect (encoded == juce::MemoryBlock (extended, sizeof (extended)));
+        encoded[9] = 255;
+        expect (! PluginHost::isKnownState (eq, encoded));
+        filter.setStateInformation (legacy, sizeof (legacy));
+        expect (filter.settings().hz[3] == 80 && ! filter.settings().cuts);
+        filter.getStateInformation (encoded);
+        expect (encoded == juce::MemoryBlock (legacy, sizeof (legacy)));
+
+        beginTest ("Low and high cuts attenuate opposite ends of the spectrum; the mid band follows its centre");
+        const auto measure = [&] (FX::Settings p, double hz)
+        {
+            filter.change (p);
+            filter.reset();
+            juce::AudioBuffer<float> b (2, 256);
+            juce::MidiBuffer events;
+            double energy = 0;
+            for (int k = 0; k < 60; ++k)
+            {
+                b.clear();
+                for (int n = 0; n < 256; ++n)
+                    b.setSample (0, n, float (std::sin (juce::MathConstants<double>::twoPi * hz * (k * 256 + n) / 48000)));
+                filter.processBlock (b, events);
+                if (k >= 30)
+                    for (int n = 0; n < 256; ++n)
+                        energy += juce::square (b.getSample (0, n));
+            }
+            return std::sqrt (2 * energy / (30 * 256));
+        };
+        auto p = FX::defaults (FX::equalizer);
+        p.hz = { 100, 2500, 9000, 250, 4000 };
+        p.cuts = 1;
+        expectWithinAbsoluteError (measure (p, 250), 0.707, 0.001);
+        expect (measure (p, 50) < 0.05 && measure (p, 8000) > 0.99);
+        p.cuts = 2;
+        expectWithinAbsoluteError (measure (p, 4000), 0.707, 0.001);
+        expect (measure (p, 16000) < 0.05 && measure (p, 50) > 0.99);
+        p.cuts = 3;
+        expect (measure (p, 50) < 0.05 && measure (p, 1000) > 0.98 && measure (p, 16000) < 0.05);
+        p.cuts = 0;
+        p.second = 6;
+        expectWithinAbsoluteError (measure (p, 2500), juce::Decibels::decibelsToGain (6.0), 0.001);
+
+        beginTest ("Sample limiting links all channels and catches the first transient");
+        juce::String error;
+        auto limiter = host.create (plugins[2], sampleRateHz, 128, error, 8);
+        if (! limiter) return expect (false, error);
+        limiter->prepareToPlay (sampleRateHz, 128);
+        juce::AudioBuffer<float> surround (8, 128);
+        surround.clear();
+        surround.setSample (7, 0, -2.0f);
+        surround.setSample (0, 0, 1.0f);
+        juce::MidiBuffer midi;
+        limiter->processBlock (surround, midi);
+        expectWithinAbsoluteError (surround.getMagnitude (0, 128), juce::Decibels::decibelsToGain (-3.0f), 1.0e-6f);
+        expectEquals (surround.getSample (0, 0), -0.5f * surround.getSample (7, 0));
+        for (int db = 0; db >= -30; --db)
+        {
+            limiter->reset(); // Test the first transient without the previous ceiling's release.
+            static_cast<FX&> (*limiter).change ({ FX::limiter, int8_t (db) });
+            surround.clear();
+            surround.setSample (7, 0, 2.0f);
+            limiter->processBlock (surround, midi);
+            expectWithinAbsoluteError (surround.getMagnitude (0, 128), juce::Decibels::decibelsToGain (float (db)), 1.0e-6f);
+        }
+
+        beginTest ("The limiter graph measures attenuation, not the input level");
+        auto& meter = static_cast<FX&> (*limiter);
+        meter.reset();
+        meter.monitor (true);
+        meter.change ({ FX::limiter, -1 });
+        surround.clear();
+        surround.setSample (0, 0, juce::Decibels::decibelsToGain (-36.9f));
+        meter.processBlock (surround, midi);
+        const auto quiet = meter.takePeaks();
+        expect (quiet.input > 0 && quiet.input == quiet.output && quiet.reduction == 0);
+        meter.change ({ FX::limiter, -6 });
+        surround.setSample (0, 0, juce::Decibels::decibelsToGain (-3.0f));
+        meter.processBlock (surround, midi);
+        expectWithinAbsoluteError (-juce::Decibels::gainToDecibels (1 - meter.takePeaks().reduction), 3.0f, 0.001f);
+    }
+
     using Instance = std::unique_ptr<juce::AudioPluginInstance>;
 
     juce::PluginDescription describe (const juce::String& format, const juce::File& file)

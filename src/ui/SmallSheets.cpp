@@ -71,7 +71,7 @@ void NameSheet::refresh()
 {
     setHeading (tr (headingText).trimCharactersAtEnd (juce::String::charToString (0x2026)));
     label.setText (tr (promptText), juce::dontSendNotification);
-    editor.setTitle (tr (Text::profileName));
+    editor.setTitle (tr (promptText));
     confirmButton.setButtonText (tr (confirmText));
     cancelButton.setButtonText (tr (Text::cancel));
 }

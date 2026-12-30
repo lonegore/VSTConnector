@@ -1,6 +1,7 @@
 #include "state/ConfigArchive.h"
 #include "audio/ApplicationAudio.h"
 #include "state/AtomicFile.h"
+#include "state/BuiltinPresets.h"
 #include "state/CableStore.h"
 #include "state/DirectDrafts.h"
 #include "state/ProfileStore.h"
@@ -11,7 +12,7 @@ using juce::String;
 bool ConfigArchive::save (const AppPaths& paths, const File& output)
 {
     juce::ZipFile::Builder zip;
-    for (const auto& file : { paths.settings(), paths.cables(), paths.directDrafts(), paths.applications() })
+    for (const auto& file : { paths.settings(), paths.cables(), paths.directDrafts(), paths.applications(), paths.presets() })
         if (file.existsAsFile())
             zip.addFile (file, 6, file.getFileName());
     for (const auto& file : paths.profiles().findChildFiles (File::findFiles, false, "*.vcprofile"))
@@ -62,6 +63,11 @@ std::unique_ptr<ConfigArchive> ConfigArchive::read (const File& input)
             CableStore::List list;
             if (CableStore::decode (text, list, nullptr) != CableStore::Status::loaded) return {};
         }
+        else if (name == "effect-presets.json")
+        {
+            BuiltinPresets::List presets;
+            if (! BuiltinPresets::decode (text, presets)) return {};
+        }
         else if (name == "applications.json")
         {
             std::vector<ApplicationAudio::Rule> rules;
@@ -92,7 +98,8 @@ std::unique_ptr<ConfigArchive> ConfigArchive::read (const File& input)
 bool ConfigArchive::restore (const AppPaths& paths) const
 {
     juce::InterProcessLock lock (CableStore::lockName (paths.cables()));
-    if (items.empty() || ! lock.enter (1500) || paths.profiles().isSymbolicLink()) return false;
+    juce::InterProcessLock presets (BuiltinPresets::lockName (paths.presets()));
+    if (items.empty() || ! lock.enter (1500) || ! presets.enter (1500) || paths.profiles().isSymbolicLink()) return false;
     const auto safety = paths.root.getChildFile ("restore-backups");
     if (safety.isSymbolicLink() || safety.createDirectory().failed()
         || ! save (paths, safety.getNonexistentChildFile ("before-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M%S"), ".zip")))

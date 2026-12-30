@@ -10,14 +10,14 @@ Clean up your microphone with plugins and select it as usual in Discord or OBS.<
 You can also create virtual cables and change your voice speed and pitch right in the app.</p>
 
 <p align="center">
-  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.6.1/VST-Connector-0.6.1-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
+  <a href="https://github.com/lonegore/VSTConnector/releases/download/v0.7.0/VST-Connector-0.7.0-x64.zip"><img src="docs/assets/download-en.png" width="298" alt="Download VST Connector for Windows 10 / 11 x64 (ZIP)"></a>
 </p>
 
 <p align="center"><a href="docs/README.ru.md">Русский</a> · <a href="https://lonegore.github.io/VSTConnector/">Website &amp; voice demo</a> · <a href="https://github.com/lonegore/VSTConnector/releases">Releases</a> · <a href="docs/GUIDE.md">User guide</a></p>
 
-![Separate profiles for Discord.exe, chrome.exe, Spotify.exe and a USB microphone with a three-plugin voice chain](docs/screenshots/0.6.1/overview-en.png)
+![Separate profiles for Discord.exe, chrome.exe, Spotify.exe and a USB microphone with a three-plugin voice chain](docs/screenshots/0.7.0/overview-en.png)
 
-*Example setup with simulated devices, plugins and levels. Install your own 64-bit effects.*
+**Compressor, Equalizer and Limiter are built in.** Add them to Discord or your microphone without installing or scanning plugins. The screenshots use simulated devices and levels.
 
 ## What can I do with it?
 
@@ -34,7 +34,7 @@ You can also create virtual cables and change your voice speed and pitch right i
 ## Quick start
 
 1. Extract the ZIP to a writable folder and run `VST Connector.exe`. For SFX, run it as administrator.
-2. Install trusted 64-bit VST2 or VST3 effects. Open **Folders** to add custom locations, then click **Scan**.
+2. Start with **Plugins → Built-in**. For additional 64-bit VST2 or VST3 effects, add trusted **Folders** and click **Scan**.
 3. Open **Cable-free**. Select **+ Add application** for an EXE or **+ Add input** for a microphone.
 4. Choose a profile or create one with **+**. Add effects from **Plugins** and check the level meter.
 
@@ -56,7 +56,7 @@ The app must play through the selected output. A browser EQ affects audio from t
 including its notifications. Other EXEs on the same headphones keep their own sound.
 Use the row's power button to compare. **Disconnect SFX** affects every app on that output.
 
-![Compressor in an application profile](docs/screenshots/0.6.1/application-profile-en.png)
+![Discord with built-in compression, EQ and limiting, and a separate USB microphone chain with Noise Gate, De-Esser and Voice Comp](docs/screenshots/0.7.0/application-profile-en.png)
 
 Click an app name to group several EXEs. They share the profile, output and mode, with separate plugin instances.
 You can select up to 16 EXEs across all rows. [Grouping and output settings](docs/GUIDE.md#process-one-application-without-a-cable)
@@ -70,7 +70,7 @@ You can select up to 16 EXEs across all rows. [Grouping and output settings](doc
 Every app receiving that input through APO hears the processed voice. **RAW streams and unsupported formats
 bypass both effects and mute.** Use hardware mute for privacy. Audio can pass through unchanged while plugins load.
 
-![Microphone effects and monitoring](docs/screenshots/0.6.1/direct-en.png)
+![Microphone effects and monitoring](docs/screenshots/0.7.0/direct-en.png)
 
 ## Via cable
 
@@ -82,7 +82,7 @@ Use an existing virtual audio cable, or create one in VST Connector for a separa
    Match their sample rates, add effects and click **Start**.
 3. In OBS or Discord, choose the cable's **recording** end. To send an app instead, select it in the cable row.
 
-![Virtual cable controls inside Via cable](docs/screenshots/0.6.1/virtual-aligned-en.png)
+![Virtual cable controls inside Via cable](docs/screenshots/0.7.0/virtual-aligned-en.png)
 
 [Cable setup, monitoring and routing](docs/CABLES.md#english) · [Automatic routing for an app](docs/GUIDE.md#automatic-sar)
 
@@ -94,7 +94,7 @@ then click **Start**. No plugin is required. Speed and pitch change together.
 At **0.80×**, four seconds of speech last about five seconds. The app detects pauses and uses them to catch up.
 At **1.25×**, it can buffer speech before playback. Adjust sensitivity and the delay limit while listening.
 
-![Voice speed and delay controls](docs/screenshots/0.6.1/voice-en.png)
+![Voice speed and delay controls](docs/screenshots/0.7.0/voice-en.png)
 
 [Try the voice demo](https://lonegore.github.io/VSTConnector/) · [How buffering works](docs/GUIDE.md#voice-speed)
 
@@ -110,11 +110,14 @@ instrument input and headphone pair. Add amp and cabinet plugins and click **Sta
 To share guitar and voice together, use **Send to microphone** with an APO mic.
 The guitar is mixed in after the voice effects. [ASIO setup and latency](docs/ASIO.md#guitar-through-asio)
 
-![ASIO guitar input with an amp, cabinet, delay and reverb](docs/screenshots/0.6.1/asio-en.png)
+![ASIO guitar input with an amp, cabinet, delay and reverb](docs/screenshots/0.7.0/asio-en.png)
 
 ## Plugins and profiles
 
-Mix VST2 and VST3 in one chain. Drag effects to reorder them and use **Bypass all** to compare.
+Combine built-in effects with VST2 and VST3. Drag effects to reorder them and use **Bypass all** to compare.
+Open a built-in effect and use the disk icon to save a preset. Reuse it in any chain with the same effect.
+The compressor and limiter show gain reduction. The EQ shows the output spectrum and filter curve.
+
 App rows with the same profile share edits. Close the plugin editor to pass changes to the other instances.
 Use **Profiles… → Save as…** for an independent copy. [Import from Light Host](docs/GUIDE.md#moving-from-light-host)
 

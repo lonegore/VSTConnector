@@ -400,14 +400,16 @@ void ApplicationAudio::profileChanged (const Rule& source, const std::vector<Eff
         if (rule.profile != source.profile) continue;
         // A group shares its own control channel. Other rows keep independent power and routing.
         bool restart = reload || previous.size() != effects.size();
-        if (! restart && (local || rule.path != source.path))
+        if (! restart)
             if (auto* worker = workerFor (rule))
                 for (size_t i = 0; i < effects.size(); ++i)
                 {
                     const auto& fx = effects[i];
+                    const bool forward = local || rule.path != source.path;
                     if (previous[i].id != fx.id
-                        || (previous[i].bypassed != fx.bypassed && ! worker->live->bypass (fx.id, fx.bypassed))
-                        || (previous[i].state != fx.state && ! worker->live->apply (fx)))
+                        || (forward && previous[i].bypassed != fx.bypassed && ! worker->live->bypass (fx.id, fx.bypassed))
+                        || (fx.bypassed && previous[i].unloaded != fx.unloaded && ! worker->live->unload (fx.id, fx.unloaded))
+                        || (forward && previous[i].state != fx.state && ! worker->live->apply (fx)))
                     {
                         restart = true;
                         break;

@@ -99,6 +99,17 @@ juce::Path iconOutline (Icon icon)
             path.closeSubPath();
             break;
 
+        case Icon::save:
+            path.startNewSubPath (2, 2);
+            path.lineTo (11, 2);
+            path.lineTo (14, 5);
+            path.lineTo (14, 14);
+            path.lineTo (2, 14);
+            path.closeSubPath();
+            path.addRectangle (5.0f, 2.0f, 5.0f, 4.0f);
+            path.addRectangle (5.0f, 9.0f, 6.0f, 5.0f);
+            break;
+
         case Icon::refresh:
             path.addCentredArc (8.0f, 8.0f, 5.6f, 5.6f, 0.0f, -1.2f, 1.2f, true);
             path.addCentredArc (8.0f, 8.0f, 5.6f, 5.6f, 0.0f, 1.94f, 4.34f, true);

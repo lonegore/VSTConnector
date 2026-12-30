@@ -83,7 +83,7 @@ public:
         expect (scanner.isScanning());
         expect (test::pumpUntil ([&] { return finished == 1; }, 30000));
         expect (! scanner.isScanning());
-        expectEquals (foundEarly, size_t { 1 }, "the others can be used while one plugin hangs");
+        expectEquals (foundEarly, size_t { 2 }, "built-ins and other plugins can be used while one plugin hangs");
 
         const auto outcome = [&catalog] (const juce::File& file)
         {
@@ -100,8 +100,8 @@ public:
 
         beginTest ("Vendors are grouped and searchable");
         const auto vendors = catalog.vendors();
-        expectEquals (vendors.size(), size_t { 1 });
-        expectEquals (vendors.front().plugins.size(), size_t { 2 });
+        expectEquals (vendors.size(), size_t { 2 });
+        expectEquals (vendors.back().plugins.size(), size_t { 2 });
         expectEquals (catalog.vendors ("test vendor").size(), size_t { 1 });
         expectEquals (catalog.vendors ("GAIN").size(), size_t { 1 });
         expect (catalog.vendors ("nothing like this").empty());
@@ -138,7 +138,7 @@ public:
         expect (catalog.save (cache).wasOk());
         const auto loaded = PluginCatalog::load (cache);
         expectEquals (loaded.modules().size(), catalog.modules().size());
-        expectEquals (loaded.vendors().front().plugins.size(), size_t { 2 });
+        expectEquals (loaded.vendors().back().plugins.size(), size_t { 2 });
         cache.replaceWithText ("<CATALOG version=\"1\"><MODULE");
         expect (PluginCatalog::load (cache).isEmpty());
 
@@ -202,11 +202,11 @@ private:
         add ("Pro 9", "Acme");
 
         const auto vendors = catalog.vendors();
-        expectEquals (vendors.size(), size_t { 3 });
-        expectEquals (vendors[0].name, juce::String ("Acme"));
-        expectEquals (shortName (vendors[0].plugins[1]), juce::String ("Pro 10"));
-        expectEquals (vendors[1].plugins.size(), size_t { 2 });
-        expect (vendors[2].name.isEmpty());
+        expectEquals (vendors.size(), size_t { 4 });
+        expectEquals (vendors[1].name, juce::String ("Acme"));
+        expectEquals (shortName (vendors[1].plugins[1]), juce::String ("Pro 10"));
+        expectEquals (vendors[2].plugins.size(), size_t { 2 });
+        expect (vendors[3].name.isEmpty());
     }
 };
 

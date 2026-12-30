@@ -19,6 +19,7 @@ public:
     HANDLE handle() const { return mapping.get(); }
     explicit operator bool() const { return data != nullptr; }
     bool bypass (const juce::String& id, bool value);
+    bool unload (const juce::String& id, bool value);
     bool apply (const EffectRecord& effect);
     bool open (const juce::String& id, DWORD host);
     bool collect (std::vector<EffectRecord>&, bool flush);

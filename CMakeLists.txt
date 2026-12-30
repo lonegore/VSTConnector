@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(VSTConnector VERSION 0.6.1 LANGUAGES C CXX)
+project(VSTConnector VERSION 0.7.0 LANGUAGES C CXX)
 set(VSTC_RELEASE "${PROJECT_VERSION}")
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
@@ -88,6 +88,7 @@ target_sources(vstc_core PRIVATE
     src/plugins/EffectChain.cpp
     src/plugins/EffectRack.cpp
     src/plugins/PluginCatalog.cpp
+    src/plugins/BuiltinEffect.cpp
     src/plugins/PluginHost.cpp
     src/plugins/PluginScanner.cpp
     src/plugins/ScanProcess.cpp
@@ -95,6 +96,7 @@ target_sources(vstc_core PRIVATE
     src/state/AtomicFile.cpp
     src/state/CableStore.cpp
     src/state/ConfigArchive.cpp
+    src/state/BuiltinPresets.cpp
     src/state/DirectDrafts.cpp
     src/state/EqualizerImport.cpp
     src/state/LightHostImport.cpp
@@ -126,6 +128,7 @@ target_sources(vstc_core PRIVATE
     src/ui/StatusBar.cpp
     src/ui/Theme.cpp
     src/ui/TrayIcon.cpp
+    src/ui/BuiltinEditor.cpp
     src/ui/Widgets.cpp)
 
 target_include_directories(vstc_core
@@ -155,6 +158,7 @@ target_link_libraries(vstc_core
     PRIVATE
         juce::juce_audio_processors
         juce::juce_audio_devices
+        juce::juce_dsp
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags

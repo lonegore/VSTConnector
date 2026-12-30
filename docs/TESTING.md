@@ -9,13 +9,13 @@ real startup folder is not touched. A single group: `ctest --preset release -R S
 | Group | Covers |
 |---|---|
 | Asio | Simulated JUCE driver, mono input 2, two output pairs, 64/128/256 frames, real VST2/VST3 effects, mute, unload, busy device, latency estimates, disconnect, silence after failure and manual restart. Capture also verifies guitar plus voice with the separate APO engine at 44.1 and 48 kHz, paused and muted mix states, live guitar level changes without affecting voice or headphones, independent mute and no second monitor. |
-| PluginFormats | Both formats: scan, create, process, editor, state, second instance, release. VST3: saved latency before the first block in both startup orders and after a stream format change |
+| PluginFormats | VST2/VST3: scan, create, process, editor, state, second instance, release. VST3: saved latency before the first block in both startup orders and after a stream format change. Built-ins: empty catalogue, editor reopening in both languages, manual settings and saved presets across instances, state validation, signal levels, compressor ratio, whole-millisecond release and detector low cut, EQ spectrum, adjustable frequencies, both cuts, old EQ profiles and linked eight-channel limiting. |
 | Signal | Transparency, bypass with a sine, listening does not alter the main output, clock drift, mute, editing under load, a hanging plugin, NaN, every buffer size on 10 ms packets |
 | Sar | In-memory SAR: stereo PCM, connection order, silence, restarts, invalid registers, ring wrap, notifications, clock stalls, delayed clients, paced catch-up, queue limits, packet timing, streaming verification, shared-client patterns, late drops and injected crosstalk. Exercises the reconnect worker on one of seven pairs, transient activation, cancellation, failure and Windows events without a driver. See the [optional accelerated simulation and manual Windows tests](../tests/sar/README.md). |
 | Scanner | Duplicates, crash, timeout, results while a plugin hangs, 32-bit files, cancelling, unchanged files, no leftover processes |
 | Import | Light Host order and key rules, damaged and hostile files, matching, states of both formats |
 | State | Profiles, backup, newer versions, failed writes, settings, interrupted runs, texts. Virtual cable IDs, order, UTF-16 names, recovery of `cables.json`, device properties, default changes, duplicate endpoints, the 500 ms safety check and asynchronous removal before ID reuse. |
-| App | Chain, latency, profiles and taking over plugins, independent copies for devices, repeated saving of locked files, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
+| App | Chain, latency, profiles and taking over plugins, independent copies for devices, editor title button hover before and after restoring focus, per-application built-in meters with two instances of one profile, unloading and reloading bypassed effects in grouped apps, repeated saving of locked files, missing plugins, waiting for devices, 20 start and exit cycles, release metadata and ZIP verification |
 | Capture | Capture and playback on isolated registry keys, simultaneous streams, overlapping microphone sessions, conflict names, confirmed Equalizer APO replacement and restoration, updates, refusals, safe start, mute, status and tray menu. Seven simulated cables in a separate process with no APO, exact stereo data and peak readings, transfer permission and silence, single-pair replacement, UI reconnect, restart, backup confirmation, feedback checks and coexistence with a running APO route. |
 | Ui | Both languages, all dialogs, small window, 125 to 200 % scaling, keyboard, tray menu, drop-down lists, level display, moving rows and panels, clearing the selection, notice overlays preserving list sizes and scroll positions. Virtual cable: navigation from Via cable and back by button or Escape, independent panel layout, add, duplicate name, unchanged name, cancel, confirm recreation with a new saved ID, delete, eighth cable, Listen preference and simulated app output controls. |
 | Process | The real program: eight startup combinations, second start, closing to the tray, simulated cable continuity through UI exit and restart, end of session, killed process, replacement and restart of a disposable executable |
@@ -27,8 +27,8 @@ within one CTest invocation.
 Set `VSTC_SNAPSHOTS` to an existing folder to keep the pictures rendered by Ui and Capture. The documentation
 uses `overview`, `main`, `direct`, `asio`, `asio-mix`, `voice`, `voice-cable`, `settings`, `folders`, `import`,
 `application-profile`, `application-group` and `virtual-aligned` in English and Russian.
-Review all 26 PNGs in `docs/screenshots/0.6.1` before packaging. Check the version in Settings,
-the Compressor example in the app chain and the green and grey selection squares in the group menu.
+Review all 26 PNGs in `docs/screenshots/0.7.0` before packaging. Check the version in Settings,
+both expanded chains and the three built-in effects in the Discord profile and the green and grey selection squares in the group menu.
 The test uses simulated devices, levels, application activity and example effect names. Check minimum-size layouts separately.
 `virtual-devices-ru.png` and `virtual-devices-en.png` show the seven simulated cables.
 Open **+ Add cable**. Check `virtual-create`, `virtual-duplicate` and `virtual-create-offline`
@@ -646,7 +646,7 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - A read-only import check loaded 20 instances including bypassed and linked copies. All 18 VST2 program
   chunks matched on readback. The other two used named controls. Listening equivalence remains unverified.
 
-## 0.6.1 compatibility and release checks
+## 0.7.0 compatibility and release checks
 
 - Reproduce the `Clear.vst3` crash seen on exit of an earlier device APO engine. Test normal exit,
   update and restart with the editor both open and closed. Check Windows Application events and
@@ -654,7 +654,7 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
 - Repeat the seven-pair SAR hardware run. An earlier run lost 144 frames after 15 min 9 s.
   Record discontinuities, late wakeups, clock drift and CPU load over several hours, including
   the default VST buffer and the optional 5 ms setting. Keep the hardware results separate from simulation.
-- Use clean Windows 10 and 11 x64 machines. Check first run and upgrades from 0.5.0 and 0.6.0 with existing
+- Use clean Windows 10 and 11 x64 machines. Check first run and upgrades from 0.5.0, 0.6.0 and 0.6.1 with existing
   profiles, startup settings and routes. Test driver and service setup, SFX connection, cancellation,
   removal and recovery after sleep, reboot and a process crash. Verify original driver effects,
   recording and playback defaults, app assignments, levels and monitoring after cleanup.
@@ -664,8 +664,8 @@ packets of 480 frames, the host with ordinary user rights, the DLL inside `audio
   and all 26 screenshots. Build and test the release commit in CI. Unpack the ZIP in a clean folder
   and check the EXE version, both READMEs, images, local links, licenses and SHA-256.
 - Verify that both READMEs and the English and Russian website pages link to
-  `VST-Connector-0.6.1-x64.zip` under `v0.6.1`. Compare the downloaded ZIP with the local build.
-  Check the social previews, interactive demo and the update from 0.6.0 against the published asset.
+  `VST-Connector-0.7.0-x64.zip` under `v0.7.0`. Compare the downloaded ZIP with the local build.
+  Check the social previews, interactive demo and the update from 0.6.1 against the published asset.
 
 ## Additional coverage needed
 

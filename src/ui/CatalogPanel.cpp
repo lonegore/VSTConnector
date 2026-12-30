@@ -1,4 +1,5 @@
 #include "ui/CatalogPanel.h"
+#include "plugins/BuiltinEffect.h"
 
 #include "app/Strings.h"
 #include "ui/ChainPanel.h"
@@ -78,7 +79,7 @@ void CatalogPanel::rebuildRows()
 
     for (auto& vendor : controller.catalog().vendors (searchBox.getText()))
     {
-        const auto isExpanded = isSearching || expandedVendors.contains (vendor.name.toLowerCase());
+        const auto isExpanded = isSearching || (vendor.name == tr (Text::builtins) ? showBuiltins : expandedVendors.contains (vendor.name.toLowerCase()));
         rows.push_back ({ vendor.name.isEmpty() ? tr (Text::unknownVendor) : vendor.name, static_cast<int> (vendor.plugins.size()), {}, isExpanded });
 
         if (isExpanded)
@@ -113,7 +114,9 @@ void CatalogPanel::resized()
 
 void CatalogPanel::setExpanded (const juce::String& vendor, bool expanded)
 {
-    if (expanded)
+    if (vendor == tr (Text::builtins))
+        showBuiltins = expanded;
+    else if (expanded)
         expandedVendors.insert (vendor.toLowerCase());
     else
         expandedVendors.erase (vendor.toLowerCase());
@@ -250,6 +253,7 @@ juce::String CatalogPanel::getTooltipForRow (int row)
         return {};
 
     const auto& plugin = *rows[static_cast<size_t> (row)].plugin;
+    if (BuiltinEffect::resolve (plugin)) return displayName (plugin) + " · VST Connector";
     return displayName (plugin) + " " + plugin.version + "\n" + plugin.fileOrIdentifier;
 }
 

@@ -176,11 +176,12 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setFont (theme::font (17.0f, true));
     g.drawText (windowTitle, 14, 0, statusX - 14, getHeight(), juce::Justification::centredLeft, false);
 
-    const auto square = juce::Rectangle<float> (static_cast<float> (statusX), static_cast<float> (getHeight()) * 0.5f - 5.0f, 10.0f, 10.0f);
+    // Match the visible centre of the bold title and snap the indicator to whole pixels.
+    const auto square = juce::Rectangle<int> (statusX, getHeight() / 2 + 2 - 5, 10, 10).toFloat();
     theme::drawSquare (g, square, statusIsActive, statusColour);
     g.setColour (statusColour);
     g.setFont (theme::font());
     const auto textX = statusX + 18;
     const auto space = (profileLabel.isVisible() ? profileLabel.getX() : settingsButton.getX()) - textX - 8;
-    g.drawText (statusText, textX, 0, space, getHeight(), juce::Justification::centredLeft, true);
+    g.drawText (statusText, textX, 1, space, getHeight(), juce::Justification::centredLeft, true);
 }

@@ -69,7 +69,7 @@ body:has(.vc.wide) { overflow: hidden }
 }
 .vc .tabs button[aria-pressed=true]::after { transform: scaleX(1) }
 .vc .workspace { position: relative; padding: 12px 16px 16px; --height: 527px }
-.vc .mode-1 { --height: 625px }
+.vc .mode-1 { --height: 760px }
 .vc .board { position: relative; display: flex; gap: 16px; overflow: clip }
 .vc .column { display: flex; flex-direction: column; gap: 24px; min-width: 0; padding-top: 10px }
 @container (min-width: 921px) {
@@ -200,7 +200,7 @@ body:has(.vc.wide) { overflow: hidden }
 .vc .apo-tools :is([data-action=run], [data-action=cable-mute]) { margin-left: auto }
 .vc .apo-tools :is([data-action=cables], [data-action=back]) { min-width: 185px }
 .vc .apo { min-height: 446px }
-.vc .mode-1 .catalog { height: 615px }
+.vc .mode-1 .catalog { height: var(--height) }
 .vc .apo > .scroll { position: relative; overflow-anchor: none; isolation: isolate }
 .vc .device { position: relative; background: var(--surface) }
 .vc .device.lifted { z-index: 1; box-shadow: 0 2px 8px #000b }

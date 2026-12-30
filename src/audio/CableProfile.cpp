@@ -112,7 +112,7 @@ int ProfileEffects::load (const AppPaths& paths, const juce::String& id, double 
         plugin->prepareToPlay (rate, frames);
         if (! effect.state.isEmpty())
         {
-            if (! PluginHost::isKnownState (found->pluginFormatName, effect.state)) return 5;
+            if (! PluginHost::isKnownState (*found, effect.state)) return 5;
             plugin->setStateInformation (effect.state.getData(), static_cast<int> (effect.state.getSize()));
             plugin->reset();
         }

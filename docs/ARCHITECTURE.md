@@ -361,6 +361,31 @@ Opening an editor loads just that position; starting the cable loads the rest.
 An explicitly unloaded position stays bypassed and is skipped by both loading queues. Unload closes
 the editor and captures the state before releasing the instance. Load restores it in bypass.
 
+**Built-in effects.** `BuiltinEffect` provides three `AudioPluginInstance` types. The catalogue
+resolves them by format, ID and identifier without looking up a file. Profiles store a `VCF1`
+header, effect kind and three signed bytes. An EQ with custom frequencies or active cuts uses
+`VCF2` and appends five little-endian 16-bit frequencies (bass, mids, treble, low cut, high cut)
+and a two-bit enable mask in one byte. Older `VCF1` records use the original band centres with
+both cuts off. The detailed compressor uses `VCF2` with six signed 16-bit values: threshold,
+ratio and makeup in hundredths, attack in tenths of a millisecond, release in whole milliseconds
+and detector low cut in Hz (zero disables it). The detector filter leaves the sound path intact.
+`VCF3` stores the current and last manual settings plus the selected preset UUID. A chain can
+therefore reopen with the same sound after a library entry is changed or deleted.
+
+`effect-presets.json` is shared by the main window and worker editors. `BuiltinPresets` rereads
+it under an interprocess lock and checks the previous entry before replacing the file atomically.
+The configuration archive includes this library. Each instance reads its own atomic settings once
+per block. The compressor and sample limiter link the channels; the EQ maintains separate
+filter histories per channel, slews frequencies and fades cuts in and out. None uses lookahead.
+While the editor is open it reads peak
+levels from that instance. The EQ passes complete 2048-sample frames through a bounded FIFO;
+the editor calculates the spectrum on the message thread. If the editor falls behind, the
+processor skips visualization data and continues processing audio.
+
+For application chains, the UI flushes editor changes before requesting unload. Each worker
+detaches the bypassed effect, captures its settings and closes the editor. Loading again keeps
+the effect bypassed; enabling it loads and activates it in one step.
+
 **Editing the running chain.** The message thread creates a `SignalPath::ScopedEdit`. The audio thread
 fades out, acknowledges and does not touch the chain until the edit is over; both outputs are silent
 meanwhile. The unprocessed microphone therefore never leaks through a half-built chain. If a plugin

@@ -23,6 +23,7 @@ EditorWindow::EditorWindow (juce::AudioPluginInstance& plugin, const juce::Strin
     setTitleBarHeight (34);
     setResizable (editor->isResizable(), false);
     setContentOwned (editor.release(), true);
+    activeWindowStatusChanged();
     if (overHost)
     {
         const auto& displays = juce::Desktop::getInstance().getDisplays();
@@ -52,6 +53,14 @@ void EditorWindow::showEditor (const juce::String& title)
         SetForegroundWindow (handle);
     if (handle && GetForegroundWindow() == handle && ! hasKeyboardFocus (true))
         getContentComponent()->grabKeyboardFocus();
+}
+
+void EditorWindow::activeWindowStatusChanged()
+{
+    DocumentWindow::activeWindowStatusChanged();
+    // Windows accepts caption clicks even while JUCE considers the plugin window inactive.
+    for (auto* button : { getMinimiseButton(), getCloseButton() })
+        if (button) button->setEnabled (true);
 }
 
 void EditorWindow::closeButtonPressed()

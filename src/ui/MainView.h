@@ -50,15 +50,6 @@ public:
     static constexpr int minimumWidth = 960, minimumHeight = 524; // the audio panel fits without scrolling
 
 private:
-    /** Dims the window behind a sheet and keeps clicks away from it. */
-    class Backdrop final : public juce::Component
-    {
-    public:
-        std::function<void()> onClick;
-        void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black.withAlpha (0.6f)); }
-        void mouseUp (const juce::MouseEvent&) override { onClick(); }
-    };
-
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refresh(); }
     void timerCallback() override;
     void closeSheet();

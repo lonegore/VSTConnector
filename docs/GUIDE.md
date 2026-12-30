@@ -2,7 +2,17 @@
 
 [Overview](../README.md) · [Русский](GUIDE.ru.md)
 
-Extract the ZIP and run `VST Connector.exe`. For SFX, run it as administrator. Install your own 64-bit plugins and click **Scan**. The screenshots show example devices and effects.
+Extract the ZIP and run `VST Connector.exe`. For SFX, run it as administrator. Start with **Plugins → Built-in** or scan your own trusted 64-bit plugins. The screenshots show example devices and effects.
+
+## Built-in effects
+
+Click **+** beside an effect, then **Open** in the chain. Each editor follows the signal at that point in the chain.
+
+- **Compressor** evens out voices. Start with the amount and auto make-up gain. **Advanced** exposes threshold, ratio, attack, release, make-up gain and a low cut for the detector.
+- **Equalizer** adjusts bass, midrange and treble. Expand the frequency controls to move each band or cut lows and highs independently.
+- **Limiter** caps sample peaks. Its gain reduction graph stays at zero while the input stays below the ceiling.
+
+Use the disk icon to save, rename or delete your presets. Choose **Custom** to return to the last manual settings in this instance. To free resources, bypass an effect and click **Unload**. Re-enabling it loads it again.
 
 ## Process one application without a cable
 
@@ -14,11 +24,11 @@ With [**Cable-free SFX**](#cable-free-sfx), you can add a compressor to voice ch
 
 Use the **power button in the row** to turn processing on or off. Hover over it or expand the row to check the output and processing status. The meter shows the level after effects. Drag apps and devices by the handle on the left. The order persists across restarts.
 
-![Compressor in a shared application profile](screenshots/0.6.1/application-profile-en.png)
+![Three built-in effects for Discord and a separate microphone chain](screenshots/0.7.0/application-profile-en.png)
 
 To group apps, click the app name in a row and select the EXEs. A green square means selected, a grey square means unselected. The status on the right shows which apps are **Playing**, can play audio or are closed. Click a selected app again to remove it. Each row keeps at least one app. You can select up to 16 EXEs across all rows, with each EXE in just one row. The apps in a row share the profile, output and mode. Each app has its own audio processing chain.
 
-![Adding and removing apps from a group](screenshots/0.6.1/application-group-en.png)
+![Adding and removing apps from a group](screenshots/0.7.0/application-group-en.png)
 
 **Shared profiles.** Rows using the same profile share the effects, their order, individual bypass switches and plugin settings. Each row keeps its own output, power and whole-chain bypass. Chain edits save automatically. Close the plugin editor to pass parameter changes to the other instances. Choose **Profiles… → Save as…** for an independent copy. Use **+** beside the profile for an empty profile.
 
@@ -46,7 +56,7 @@ The power button turns off processing for one row. **Disconnect SFX** removes th
 3. Use the device and check for **Running** in the header. The latency estimate includes plugins and one Windows packet.
    Load shows the share of packet time spent processing, not total CPU usage.
 
-![Microphone level, per-device power switch and a collapsed output group](screenshots/0.6.1/direct-en.png)
+![Microphone level, per-device power switch and a collapsed application row](screenshots/0.7.0/direct-en.png)
 
 <details>
 <summary>Device settings, monitoring and troubleshooting</summary>
@@ -156,12 +166,12 @@ Choose a source on **Voice speed**:
 Select the recording end in Discord or OBS. This route has its own device choices and runs without the
 first tab or its VST profile. A microphone with APO already includes its Windows effects.
 
-![Independent microphone and cable selection on the Voice speed tab](screenshots/0.6.1/voice-cable-en.png)
+![Independent microphone and cable selection on the Voice speed tab](screenshots/0.7.0/voice-cable-en.png)
 
 **APO:** select a microphone with APO installed and click **Enable effect**. All apps using that input receive
 the result. Speed changes after the VST chain and before the ASIO guitar is mixed in.
 
-![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.6.1/voice-en.png)
+![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.7.0/voice-en.png)
 
 **Listen** plays the outgoing signal. Speed changes pitch, too. The delay bar shows queued speech,
 excluding the roughly 30 ms used to detect pauses when changing speed.
@@ -199,7 +209,7 @@ Manual mode requires WASAPI process loopback and a single active output. Switchi
 1. Open **Via cable**. Using an existing cable requires no administrator rights. If you need a cable, [create one](#virtual-cable).
 2. Set **Input** to your microphone and **Output** to the **playback** end of the cable.
    Set both devices to the same sample rate in Windows, for example 48 kHz.
-3. Press **Scan**. Find an effect by name or maker and click **+** to add it.
+3. Click **+** beside a built-in effect or use **Scan** to find a VST plugin by name or maker.
 4. Press **Start** and speak. Check both meters. To hear yourself, select headphones under
    **Monitoring** and press **Listen**. Using speakers can cause feedback.
 5. In Discord, open **Settings → Voice & Video** and choose the **recording** end of the cable
@@ -213,7 +223,7 @@ If you hear a doubled voice, check whether another host is sending the microphon
 If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
 the corresponding options in Discord.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.6.1/main-en.png)
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.7.0/main-en.png)
 
 ## Virtual cable
 
@@ -231,7 +241,7 @@ interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz 
 if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
 **Send to microphone** off. You won't need APO or a virtual cable.
 
-![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.6.1/asio-en.png)
+![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.7.0/asio-en.png)
 
 ### Share guitar and voice in Discord or OBS
 
@@ -239,7 +249,7 @@ if available. Add your amp and cabinet plugins, then press **Start**. For headph
 2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
 3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
 
-![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.6.1/asio-mix-en.png)
+![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.7.0/asio-mix-en.png)
 
 The guitar goes through its VST chain to your headphones. The background APO engine receives
 a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
@@ -273,11 +283,11 @@ The original file stays untouched. Importing does not start audio.
 <details>
 <summary>View the import preview, plugin folders and startup settings</summary>
 
-![Light Host import preview with plugin versions and saved settings](screenshots/0.6.1/import-en.png)
+![Light Host import preview with plugin versions and saved settings](screenshots/0.7.0/import-en.png)
 
-![Plugin folders and scan report](screenshots/0.6.1/folders-en.png)
+![Plugin folders and scan report](screenshots/0.7.0/folders-en.png)
 
-![Startup options, audio channels, language and updates](screenshots/0.6.1/settings-en.png)
+![Startup options, audio channels, language and updates](screenshots/0.7.0/settings-en.png)
 
 </details>
 

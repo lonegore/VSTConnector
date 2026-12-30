@@ -253,6 +253,11 @@ void PushButton::paintButton (juce::Graphics& g, bool isOver, bool isDown)
     getLookAndFeel().drawButtonBackground (g, *this, {}, isOver, isDown);
     constexpr auto iconSize = 16, spacing = 7;
     const auto colour = ! isEnabled() ? theme::disabledText : getToggleState() ? theme::accent : theme::text;
+    if (getButtonText().isEmpty())
+    {
+        theme::drawIcon (g, icon, getLocalBounds().toFloat().withSizeKeepingCentre (iconSize, iconSize), colour);
+        return;
+    }
     const auto textWidth = juce::jmin (juce::GlyphArrangement::getStringWidthInt (theme::font(), getButtonText()) + 2,
                                        getWidth() - iconSize - spacing - 12);
     auto area = getLocalBounds().withSizeKeepingCentre (iconSize + spacing + textWidth, getHeight());

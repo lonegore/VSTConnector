@@ -3,6 +3,7 @@
 #include "Studio.h"
 #include "app/AppController.h"
 #include "app/Strings.h"
+#include "plugins/BuiltinEffect.h"
 #include "ui/CablePage.h"
 #include "ui/ApplicationSheet.h"
 #include "ui/CableTools.h"
@@ -136,23 +137,29 @@ private:
         if (scene != Scene::tests)
         {
             ApplicationAudio audio (AppPaths { data });
-            const auto example = [&] (const juce::String& exe, const juce::String& presetName, const juce::String& effect)
+            const auto example = [&] (const juce::String& exe, const juce::String& presetName, const juce::String& effect = {})
             {
                 Profile preset;
                 preset.name = presetName;
-                preset.effects = { profile.effects[0] };
-                auto& plugin = preset.effects.front().plugin;
-                plugin.name = plugin.descriptiveName = effect;
+                if (effect.isEmpty())
+                    for (const auto& plugin : BuiltinEffect::list())
+                        preset.effects.emplace_back().plugin = plugin;
+                else
+                {
+                    preset.effects = { profile.effects[0] };
+                    auto& plugin = preset.effects.front().plugin;
+                    plugin.name = plugin.descriptiveName = effect;
+                }
                 expect (ProfileStore (data.getChildFile ("profiles")).save (preset).wasOk());
                 expect (audio.save ({ "C:\\Apps\\" + exe, studio.phones.id, preset.id, false, false, true }));
             };
-            example ("Discord.exe", "Discord", "Compressor");
+            example ("Discord.exe", "Discord");
             if (scene == Scene::overview)
             {
                 example ("chrome.exe", "Browser EQ", "Dynamic EQ");
                 example ("Spotify.exe", "Music", "Stereo Width");
-                profile.effects = { profile.effects[1], profile.effects[3], profile.effects[7] };
             }
+            profile.effects = { profile.effects[4], profile.effects[6], profile.effects[3] };
         }
         expect (ProfileStore (data.getChildFile ("profiles")).save (profile).wasOk());
         if (scene == Scene::tests)
@@ -223,16 +230,28 @@ private:
                 // Simulate playback only in the preview widgets. Never launch workers for the example EXEs.
                 float peak = 0.6f;
                 int apps = 0;
+                IconButton* unfold = nullptr;
                 const auto preview = [&] (auto& self, juce::Component& parent) -> void
                 {
                     for (auto* child : parent.getChildren())
                     {
+                        if (auto* label = dynamic_cast<TextLabel*> (child))
+                        {
+                            const auto off = ApplicationSheet::describe ({ ApplicationAudio::State::off });
+                            if (label->getText().endsWith (off))
+                                label->setText (label->getText().dropLastCharacters (off.length())
+                                    + ApplicationSheet::describe ({ ApplicationAudio::State::playing }), juce::dontSendNotification);
+                        }
                         if (auto* box = dynamic_cast<DropDown*> (child); box && box->getTitle() == tr (Text::appSource))
                             for (auto* sibling : parent.getChildren())
-                                if (auto* icon = dynamic_cast<IconButton*> (sibling); icon && icon->getTitle() == tr (Text::appEnable, { box->getText() }))
+                                if (auto* icon = dynamic_cast<IconButton*> (sibling))
                                 {
-                                    icon->setToggleState (true, juce::dontSendNotification);
-                                    ++apps;
+                                    if (icon->getTitle() == tr (Text::unfoldGroup)) unfold = icon;
+                                    if (icon->getTitle() == tr (Text::appEnable, { box->getText() }))
+                                    {
+                                        icon->setToggleState (true, juce::dontSendNotification);
+                                        ++apps;
+                                    }
                                 }
                         if (auto* meter = dynamic_cast<LevelMeter*> (child); meter && meter->isVisible())
                         {
@@ -250,6 +269,18 @@ private:
                 expectEquals (apps, scene == Scene::overview ? 3 : 1);
                 // A controller refresh would replace the simulated states with the disabled rules.
                 expect (test::snapshotNow (view, juce::String (scene == Scene::overview ? "overview-" : "direct-") + code));
+                if (scene == Scene::microphone)
+                {
+                    if (! unfold) return expect (false, "Missing application fold button");
+                    view.setSize (1247, 1000);
+                    unfold->onClick();
+                    controller.dispatchPendingMessages();
+                    peak = 0.6f;
+                    apps = 0;
+                    preview (preview, *direct);
+                    expect (direct->selectedApplication().endsWith ("Discord.exe"));
+                    expect (test::snapshotNow (view, "application-profile-" + juce::String (code)));
+                }
             }
         });
     }
@@ -779,9 +810,6 @@ private:
                 auto compressor = controller.chain()[9].record.plugin;
                 compressor.name = compressor.descriptiveName = "Compressor";
                 page->catalog().onAdd (compressor);
-                view.setSize (1247, 620);
-                snapshot (view, "application-profile-" + code);
-                view.setSize (MainView::minimumWidth, MainView::minimumHeight);
                 chain.removeEffect (chain.chain()[0].record.id);
                 page->catalog().onAdd (controller.chain()[9].record.plugin);
                 expect (page->canEditApplication (page->selectedApplication()));
@@ -799,6 +827,19 @@ private:
                 const auto count = controller.profiles().size();
                 expect (checkHeader (true) && page->selectedProfile() == created);
                 const auto id = chain.chain()[0].record.id;
+                chain.setBypassed (id, true);
+                test::pumpMessages (40);
+                auto* unload = findButton (row, tr (Text::unloadEffect));
+                expect (unload && unload->isVisible(), "Application drafts expose Unload without a local instance");
+                if (unload && unload->isVisible())
+                {
+                    unload->onClick();
+                    expect (store.load (created, saved, warning).wasOk() && saved.effects[0].unloaded);
+                    chain.setUnloaded (id, false);
+                    expect (store.load (created, saved, warning).wasOk() && ! saved.effects[0].unloaded && saved.effects[0].bypassed);
+                }
+                chain.setBypassed (id, false);
+                expect (store.load (created, saved, warning).wasOk());
                 const auto before = ProfileStore::serialise (saved);
                 const auto edit = [&] (bool change)
                 {
@@ -1349,13 +1390,16 @@ private:
                 expectEquals (view.getViewPositionY(), 5, "a manual position overrides wheel motion");
                 expectEquals (devices.getViewPositionY(), 0);
                 view.setViewPosition (0, 0);
+                const auto expanded = plugins->getListBoxModel()->getNumRows();
+                catalog.setExpanded (tr (Text::builtins), false);
                 const auto before = plugins->getListBoxModel()->getNumRows();
+                expectEquals (expanded - before, 3, "the three built-ins start expanded");
                 if (auto* vendor = plugins->getComponentAt (60, 16))
                 {
                     sendMouse (*vendor, &juce::Component::mouseDown, 16, 16);
                     sendMouse (*vendor, &juce::Component::mouseUp, 16, 16);
                 }
-                expect (plugins->getListBoxModel()->getNumRows() > before, "the vendor still opens on click");
+                expectEquals (plugins->getListBoxModel()->getNumRows(), expanded, "the vendor still opens on click");
                 expectEquals (plugins->getSelectedRow(), 0);
             }
         {

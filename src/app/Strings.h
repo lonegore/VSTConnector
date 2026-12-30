@@ -24,6 +24,11 @@ enum class Text
     enableEffect, emptyChain, dragHint, chainOutput, effectMenu, reload,
     // Catalogue
     plugins, searchHint, unknownVendor, folders, scan, cancel, scanProgress, emptyCatalog, nothingFound,
+    builtins, compressor, equalizer, limiter, compression, autoMakeup, bass, mids, treble, ceiling,
+    eqFrequencies, eqHideFrequencies, lowCut, highCut,
+    effectPresets, presetName, presetDelete, presetDuplicate, presetError, presetChanged,
+    compressorDetails, hideDetails, simpleCompression, threshold, ratio, attack, release, makeupGain, detectorCut, detectorHint,
+    reduction, spectrum, gentle, strong, clearVoice, warm, night, peakGuard,
     // Status bar
     buffer, pluginLatency, dropouts, milliseconds, audioDetails, resetCounters,
     // Tray

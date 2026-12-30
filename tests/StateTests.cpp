@@ -10,6 +10,7 @@
 #include "state/AtomicFile.h"
 #include "state/CableStore.h"
 #include "state/ConfigArchive.h"
+#include "state/BuiltinPresets.h"
 #include "state/DirectDrafts.h"
 #include "state/ProfileStore.h"
 #include "state/SessionGuard.h"
@@ -268,11 +269,22 @@ private:
         expect (DirectDrafts::save (paths.directDrafts(), {}, false).wasOk());
         const ApplicationAudio::Rule appRule { "C:\\Music.exe", "speakers", normal.id, false };
         expect (ApplicationAudio (paths).save (appRule));
+        const juce::ScopedValueSetter<juce::File> library (BuiltinPresets::file, paths.presets());
+        const BuiltinPresets::Entry first { juce::Uuid(), "Voice", BuiltinEffect::defaults (BuiltinEffect::equalizer) };
+        auto second = first;
+        second.id = juce::Uuid();
+        second.name = "VOICE";
+        expect (BuiltinPresets::edit (nullptr, &first).wasOk());
+        expect (BuiltinPresets::edit (nullptr, &second).failed());
+        second.values = BuiltinEffect::defaults (BuiltinEffect::limiter);
+        expect (BuiltinPresets::edit (nullptr, &second).wasOk());
         auto file = folder.path.getChildFile ("test.zip");
         expect (ConfigArchive::save (paths, file));
         auto archive = ConfigArchive::read (file);
         if (! archive) return expect (false, "Archive should load");
         expectEquals (archive->profileCount, 2);
+        expect (BuiltinPresets::edit (&first, nullptr).wasOk());
+        expect (BuiltinPresets::edit (&first, &second).failed(), "Stale editor cannot overwrite another edit");
         normal.name = "Changed";
         expect (store.save (normal).wasOk() && store.save (makeProfile ("Keep")).wasOk());
         expect (CableStore::save (paths.cables(), {}).wasOk());
@@ -280,6 +292,8 @@ private:
         settings.bufferFrames = 256;
         expect (settings.save (paths.settings()).wasOk());
         expect (archive->restore (paths));
+        BuiltinPresets::List restoredPresets;
+        expect (BuiltinPresets::load (restoredPresets) && restoredPresets == BuiltinPresets::List { first, second });
         expect (ApplicationAudio (paths).rules() == std::vector<ApplicationAudio::Rule> { appRule });
         juce::String warning;
         Profile restored;
@@ -303,7 +317,7 @@ private:
         auto oldArchive = ConfigArchive::read (file);
         expect (oldArchive && oldArchive->profileCount == 0 && oldArchive->restore (paths));
         expect (store.list().size() == 3 && store.load (legacy.id, restored, warning).wasOk() && restored.name == "Two");
-        for (auto invalid : { "../settings.json", "profiles/../test.vcprofile", "settings.json", "apo-drafts.json", "applications.json" })
+        for (auto invalid : { "../settings.json", "profiles/../test.vcprofile", "settings.json", "apo-drafts.json", "applications.json", "effect-presets.json" })
         {
             juce::ZipFile::Builder zip;
             zip.addFile (paths.settings(), 6, "settings.json");

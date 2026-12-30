@@ -1,4 +1,6 @@
 #include "plugins/PluginCatalog.h"
+#include "plugins/BuiltinEffect.h"
+#include "app/Strings.h"
 
 #include "state/AtomicFile.h"
 
@@ -34,6 +36,7 @@ const ScannedModule* PluginCatalog::find (const juce::String& path) const
 
 const juce::PluginDescription* PluginCatalog::resolve (const juce::PluginDescription& wanted) const
 {
+    if (wanted.pluginFormatName == BuiltinEffect::format) return BuiltinEffect::resolve (wanted);
     const auto* original = find (wanted.fileOrIdentifier);
     const juce::PluginDescription* moved = nullptr;
     for (const auto& module : scanned)
@@ -117,6 +120,11 @@ std::vector<PluginCatalog::Vendor> PluginCatalog::vendors (const juce::String& s
 
         return a.name.compareNatural (b.name) < 0;
     });
+    Vendor builtins { tr (Text::builtins), {} };
+    for (const auto& plugin : BuiltinEffect::list())
+        if (wanted.isEmpty() || contains (plugin, wanted) || builtins.name.containsIgnoreCase (wanted))
+            builtins.plugins.push_back (plugin);
+    if (! builtins.plugins.empty()) result.insert (result.begin(), std::move (builtins));
     return result;
 }
 
@@ -179,6 +187,7 @@ PluginCatalog PluginCatalog::load (const juce::File& file)
 
 juce::String displayName (const juce::PluginDescription& plugin)
 {
+    if (BuiltinEffect::resolve (plugin)) return BuiltinEffect::name (BuiltinEffect::Kind (plugin.uniqueId));
     return plugin.name.isNotEmpty() ? plugin.name : plugin.descriptiveName;
 }
 

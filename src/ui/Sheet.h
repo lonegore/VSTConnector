@@ -2,6 +2,15 @@
 
 #include "ui/Widgets.h"
 
+/** Dims the window behind a sheet and keeps clicks away from it. */
+class Backdrop final : public juce::Component
+{
+public:
+    std::function<void()> onClick;
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black.withAlpha (0.6f)); }
+    void mouseUp (const juce::MouseEvent&) override { onClick(); }
+};
+
 /** A dialog inside the main window. Escape or a click beside it closes it. */
 class Sheet : public juce::Component
 {

@@ -1,4 +1,5 @@
 #include "plugins/PluginHost.h"
+#include "plugins/BuiltinEffect.h"
 
 #include "app/Strings.h"
 
@@ -53,7 +54,13 @@ PluginHost::PluginHost()
 std::unique_ptr<juce::AudioPluginInstance> PluginHost::create (const juce::PluginDescription& description,
                                                                double sampleRateHz, int blockFrames, juce::String& error, int width)
 {
-    auto plugin = formats.createPluginInstance (description, sampleRateHz, blockFrames, error);
+    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    if (description.pluginFormatName == BuiltinEffect::format)
+    {
+        if (BuiltinEffect::resolve (description))
+            plugin = std::make_unique<BuiltinEffect> (BuiltinEffect::Kind (description.uniqueId));
+    }
+    else plugin = formats.createPluginInstance (description, sampleRateHz, blockFrames, error);
 
     if (plugin == nullptr)
         return nullptr;
@@ -75,8 +82,10 @@ void PluginHost::describe (const juce::String& formatName, const juce::String& p
         format->findAllTypesForFile (results, path);
 }
 
-bool PluginHost::isKnownState (const juce::String& formatName, const juce::MemoryBlock& state)
+bool PluginHost::isKnownState (const juce::PluginDescription& description, const juce::MemoryBlock& state)
 {
+    const auto& formatName = description.pluginFormatName;
+    if (formatName == BuiltinEffect::format) return BuiltinEffect::validState (description, state);
     // Both containers are written by JUCE's hosting code: an FXB/FXP file for VST2 and
     // binary XML for VST3.
     if (formatName == vst2FormatName)
@@ -88,6 +97,7 @@ bool PluginHost::isKnownState (const juce::String& formatName, const juce::Memor
 
 juce::String PluginHost::displayFormat (const juce::PluginDescription& description)
 {
+    if (description.pluginFormatName == BuiltinEffect::format) return "DSP";
     return description.pluginFormatName == vst2FormatName ? "VST2" : description.pluginFormatName;
 }
 

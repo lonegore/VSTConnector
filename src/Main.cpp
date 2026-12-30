@@ -8,6 +8,7 @@
 #include "app/Strings.h"
 #include "app/Updates.h"
 #include "plugins/ScanProcess.h"
+#include "state/BuiltinPresets.h"
 #include "ui/MainWindow.h"
 #include "ui/Menus.h"
 #include "ui/TrayIcon.h"
@@ -183,11 +184,13 @@ JUCE_MAIN_FUNCTION
     if (arguments.joinIntoString (" ").contains (testFolderSwitch) && testFolder() == juce::File())
         return 1;
 
+    const auto folder = testFolder();
+    const auto paths = folder == juce::File() ? AppPaths::forCurrentUser() : AppPaths { folder.getChildFile ("data") };
+    BuiltinPresets::file = paths.presets();
     if (arguments[0] == streamAudio::command)
         return streamAudio::host (arguments);
     if (arguments[0] == ApplicationAudio::command)
-        return ApplicationAudio::run (arguments, testFolder() == juce::File() ? AppPaths::forCurrentUser()
-                                      : AppPaths { testFolder().getChildFile ("data") });
+        return ApplicationAudio::run (arguments, paths);
     if (arguments[0] == CaptureSetup::commandLineSwitch)
         return CaptureSetup::runSetup (arguments);
 
@@ -201,8 +204,6 @@ JUCE_MAIN_FUNCTION
     // An unattended start must not retry the plugin that crashed the engine.
     if (isEngine())
     {
-        const auto folder = testFolder();
-        const auto paths = folder == juce::File() ? AppPaths::forCurrentUser() : AppPaths { folder.getChildFile ("data") };
         if (folder == juce::File() && cableService::installed())
         {
             cableService::pauseCables (false);
