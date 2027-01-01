@@ -11,7 +11,7 @@ namespace streamAudio { struct OutputCheck; }
 /** Puts our effect into the signal path of one audio device and takes it out again.
 
     An explicit replacement can first save and detach Equalizer APO's legacy pair on one device.
-    Only empty places are filled, and every value that was added is noted. Removing
+    Compatible playback devices can also share their existing endpoint effect list. Removing
     the effect deletes exactly those values, unless someone else has changed them meanwhile. To let Windows load
     the unsigned DLL, enabling APO or SFX also turns off the Protected Audio check for the whole system, keeping the
     previous setting and restoring it when the last effect is removed. Nothing else is ever overwritten and no
@@ -50,7 +50,8 @@ public:
     };
 
     enum class Action { install, uninstall, replaceEqualizer, restartEndpoint, move, restartAudio, streamOn, streamOff, streamOnWithEffects,
-                        streamCreate, streamCreateWithEffects, streamSingle, streamComposite, streamLegacy, restoreLegacy };
+                        streamCreate, streamCreateWithEffects, streamSingle, streamComposite, streamLegacy, restoreLegacy,
+                        joinOutput, joinOutputWithEffects };
     enum class Trial { none, composite, compositeWithLegacy, single, legacy };
     Trial streamTrial (const juce::String& endpointId) const;
     juce::String streamReport (const juce::String& endpointId) const;
@@ -73,6 +74,8 @@ public:
         Obstacle obstacle = Obstacle::none;
         juce::String conflictingEffects;
         juce::File replaceableEqualizer;
+        std::optional<Action> joinOutput;
+        bool compositeOutput = false;
     };
 
     struct Outcome
@@ -120,6 +123,8 @@ public:
 
 private:
     static juce::MemoryBlock embeddedDll();
+    struct OutputRefresh;
+    Outcome joinOutput (const juce::String&, const juce::String& user, Action) const;
     Outcome changeStream (const juce::String&, Action) const;
     Outcome selectStream (const juce::String&) const;
     Outcome changeDirectly (const juce::StringArray& endpointIds, Action, const juce::String& user) const;
@@ -129,7 +134,7 @@ private:
     bool isActive (const juce::String& endpointId) const;
     Outcome restartEndpoint (const juce::String& endpointId) const;
     juce::uint32 registerDll() const;
-    juce::uint32 disableProtectedAudio() const;
+    juce::uint32 disableProtectedAudio (std::function<juce::uint32()>* undo = nullptr) const;
     juce::uint32 restoreProtectedAudio() const;
     juce::uint32 unregisterUnused() const;
     bool classesInUse (juce::StringArray& result) const;

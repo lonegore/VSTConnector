@@ -117,6 +117,7 @@ struct Shared
     std::atomic<int> dropouts { 0 };
     std::atomic<ULONGLONG> heartbeat { GetTickCount64() };
     std::atomic<DWORD> editorHost {};
+    std::atomic<ApplicationAudio::VoiceOutput> voiceOutput { ApplicationAudio::VoiceOutput::none };
 };
 struct Unmap { void operator() (Shared* data) const { UnmapViewOfFile (data); } };
 using View = std::unique_ptr<Shared, Unmap>;
@@ -440,7 +441,9 @@ ApplicationAudio::Reading ApplicationAudio::read (const String& path) const
             if (! w->child.isRunning() && d.state != State::profileError && d.state != State::routingConflict)
                 return { State::failed };
             if (w->live->failed()) return { State::profileError };
-            return { d.state.load(), d.input.load(), d.output.load(), d.dropouts.load(), d.editorHost.load() };
+            const auto state = d.state.load();
+            return { state, d.input.load(), d.output.load(), d.dropouts.load(), d.editorHost.load(),
+                     state == State::playing ? d.voiceOutput.load() : VoiceOutput::none };
         }
     for (const auto& r : saved)
         if (r.enabled && r.includes (path))
@@ -458,7 +461,12 @@ ApplicationAudio::Reading ApplicationAudio::read (const Rule& rule) const
     for (const auto& path : rule.others)
     {
         const auto next = read (path);
-        if (next.state == State::playing) result.state = next.state;
+        if (next.state == State::playing)
+        {
+            result.state = next.state;
+            if (next.voiceOutput == VoiceOutput::fallback || result.voiceOutput == VoiceOutput::none)
+                result.voiceOutput = next.voiceOutput;
+        }
         if (next.editorHost && (next.editorHost == editing || ! result.editorHost
             || (result.editorHost != editing && next.input > loudest)))
         {
@@ -482,7 +490,7 @@ ApplicationAudio::State ApplicationAudio::check (const Rule& rule, const appOutp
     if (source->multipleProcesses) return State::ambiguous;
     // The Discord worker captures only the dedicated communications endpoint.
     // Its normal notifications may keep a second session active on the speakers.
-    if (rule.automatic && appOutputs::communicationsOnly (rule.path))
+    if (rule.usesVoiceOutput())
     {
         if (sink.isEmpty() || sink.equalsIgnoreCase (rule.output)) return State::switching;
         return source->activeDevices.contains (sink, true) ? State::playing : State::ready;
@@ -494,6 +502,15 @@ ApplicationAudio::State ApplicationAudio::check (const Rule& rule, const appOutp
             ? State::playing : State::switching;
     if (source->activeDevices[0].equalsIgnoreCase (rule.output)) return State::sameOutput;
     return muted ? State::playing : State::audible;
+}
+
+ApplicationAudio::VoiceOutput ApplicationAudio::voiceOutputFor (const Rule& rule, const appOutputs::Session& source,
+                                                                const String& sink, VoiceOutput current)
+{
+    // A muted communications stream can still cause Windows to turn other apps down.
+    if (! rule.usesVoiceOutput() || check (rule, &source, false, sink) != State::playing)
+        return VoiceOutput::none;
+    return current == VoiceOutput::fallback ? current : VoiceOutput::communications;
 }
 
 int ApplicationAudio::run (const juce::StringArray& args, const AppPaths& paths)
@@ -572,6 +589,7 @@ int ApplicationAudio::run (const juce::StringArray& args, const AppPaths& paths)
             plugins.reset();
         }
         data->input = data->output = 0;
+        data->voiceOutput = VoiceOutput::none;
     };
     while (! data->stop && WaitForSingleObject (parent.get(), 0) == WAIT_TIMEOUT)
     {
@@ -647,15 +665,20 @@ int ApplicationAudio::run (const juce::StringArray& args, const AppPaths& paths)
         if (profileFailed) state = State::profileError;
         else if (target.output.isEmpty()) state = State::deviceError;
         else if (state == State::audible && (! live || ! endpoint)) state = State::deviceError;
+        const auto currentVoice = data->voiceOutput.load();
+        const auto voice = automatic ? voiceOutputFor (*rule, source, automatic->id, currentVoice) : VoiceOutput::none;
+        if (voice != currentVoice && engine.isOpen()) stop();
         if (state != State::playing && state != State::switching) stop();
         else if (! engine.isOpen() && now >= retry)
         {
             data->state = State::starting;
             AudioRoute route;
-            if (automatic && appOutputs::communicationsOnly (rule->path))
+            if (automatic && rule->usesVoiceOutput())
             {
                 route.inputId = automatic->id;
                 route.renderLoopback = true;
+                if (voice == VoiceOutput::communications)
+                    route.playbackMode = WasapiStream::Mode::communications;
             }
             else route.processId = source.pid;
             route.outputId = rule->output;
@@ -678,7 +701,13 @@ int ApplicationAudio::run (const juce::StringArray& args, const AppPaths& paths)
                     continue;
                 }
                 engine.setMuted (automatic != nullptr, true);
-                engine.start();
+                if (engine.start().wasOk()) data->voiceOutput = voice;
+            }
+            // Retry once with ordinary playback. Revalidate the session before unmuting.
+            if (voice == VoiceOutput::communications && ! engine.isOpen() && ! engine.hasHangingPlugin() && profileLoaded)
+            {
+                data->voiceOutput = VoiceOutput::fallback;
+                continue;
             }
         }
         if ((state == State::playing || state == State::switching) && ! engine.isRunning())

@@ -32,10 +32,10 @@ String probeResult (streamAudio::Probe result)
 
 }
 
-bool ApplicationSheet::isWarning (ApplicationAudio::State state, const ApplicationAudio::Rule& rule)
+bool ApplicationSheet::isWarning (ApplicationAudio::Reading r, const ApplicationAudio::Rule& rule)
 {
     using State = ApplicationAudio::State;
-    switch (state)
+    switch (r.state)
     {
         case State::off:
         case State::starting:
@@ -43,7 +43,7 @@ bool ApplicationSheet::isWarning (ApplicationAudio::State state, const Applicati
         case State::switching:
         case State::ready:
         case State::sfxWaiting: return false;
-        case State::playing: return rule.bypassed || rule.profile.isEmpty();
+        case State::playing: return rule.bypassed || rule.profile.isEmpty() || r.voiceOutput == ApplicationAudio::VoiceOutput::fallback;
         default: return true;
     }
 }
@@ -73,11 +73,17 @@ String ApplicationSheet::describe (ApplicationAudio::Reading r, const Applicatio
         case State::sameOutput: return text ("Выбери другой выход для оригинала: сейчас он совпадает с выходом VST.", "Choose another output for the original. It matches the VST output.");
         case State::audible: return text ("Заглуши запасной выход в Windows. Громкость приложения оставь включённой.", "Mute the spare output in Windows. Leave the app unmuted.");
         case State::playing:
+        {
+            const auto mode = r.voiceOutput == ApplicationAudio::VoiceOutput::communications ? text ("Связь · ", "Communications · ")
+                            : r.voiceOutput == ApplicationAudio::VoiceOutput::fallback ? text ("Обычный вывод · ", "Standard output · ") : String();
             if (rule.enabled && rule.profile.isEmpty())
-                return text ("Звук без эффектов. Выбери профиль VST.", "Audio is passing through. Choose a VST profile.");
+                return mode + text ("Звук без эффектов. Выбери профиль VST.", "Audio is passing through. Choose a VST profile.");
             if (rule.bypassed)
-                return text ("Звук без эффектов. Отключи «Обойти все».", "Effects are bypassed. Turn off Bypass all.");
-            return text ("Обработка включена   ·   Прерываний: ", "Processing   ·   Dropouts: ") + String (r.dropouts);
+                return mode + text ("Звук без эффектов. Отключи «Обойти все».", "Effects are bypassed. Turn off Bypass all.");
+            if (r.voiceOutput == ApplicationAudio::VoiceOutput::fallback)
+                return mode + text ("Голос может попасть в трансляцию", "Screen sharing may include voices");
+            return mode + text ("Обработка включена   ·   Прерываний: ", "Processing   ·   Dropouts: ") + String (r.dropouts);
+        }
         case State::deviceError: return text ("Нет доступа к захвату или выходу. Повторяем подключение…", "Capture or output unavailable. Retrying…");
         case State::profileError: return text ("Проверь профиль и включённые плагины, затем нажми «Применить».", "Check the profile and enabled plug-ins, then click Apply.");
         case State::failed: return text ("Обработчик остановился. Для повтора нажми «Применить».", "Worker stopped. Click Apply to retry.");
@@ -353,7 +359,7 @@ void ApplicationSheet::refresh()
     install.setTooltip (installerOpen ? install.getButtonText() : tr (Text::driverHint));
     mixer.setVisible (true);
     const bool linked = draft.path.isNotEmpty() && File (draft.path).getFileName().equalsIgnoreCase ("LiveChanger.exe");
-    const bool voice = draft.automatic && appOutputs::communicationsOnly (draft.path);
+    const bool voice = draft.usesVoiceOutput();
     step2.setText (draft.automatic ? text ("Выбери приложение, профиль и выход. Нажми «Применить».", "Choose an app, a profile and an output, then click Apply.")
                                    : text ("Вручную: направь приложение на запасной выход и заглуши его в Windows.", "Manual: route the app to a spare device and mute that device in Windows."), quiet);
     step3.setText (draft.automatic ? (linked ? text ("LiveChanger временно передаст звук через служебный выход.", "LiveChanger will temporarily use a dedicated output.")
@@ -569,7 +575,7 @@ void ApplicationSheet::timerCallback()
         if (draft.sfx && r.state == ApplicationAudio::State::sfxMissing)
             message = probe.isVisible() ? text ("Нажми «Применить», чтобы запустить обработку.", "Click Apply to start processing.")
                                         : text ("Выбери выход и подключи SFX.", "Choose an output and connect SFX.");
-        if (isWarning (r.state, draft)) colour = theme::warning;
+        if (isWarning (r, draft)) colour = theme::warning;
         else if (r.state == ApplicationAudio::State::playing) colour = theme::accent;
         else if (r.state == ApplicationAudio::State::ready) colour = theme::text;
     }

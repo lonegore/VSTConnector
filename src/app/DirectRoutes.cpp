@@ -248,6 +248,7 @@ static juce::String problemFor (const CaptureSetup::State& state)
     switch (state.obstacle)
     {
         case CaptureSetup::Obstacle::occupied:
+            if (state.joinOutput) return tr (Text::joinOutputHint);
             return state.conflictingEffects.isEmpty() ? tr (Text::captureOccupied)
                                                       : tr (Text::occupiedBy, { state.conflictingEffects });
         case CaptureSetup::Obstacle::effectsOff:     return tr (Text::captureEffectsOff);

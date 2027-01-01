@@ -24,11 +24,11 @@ With [**Cable-free SFX**](#cable-free-sfx), you can add a compressor to voice ch
 
 Use the **power button in the row** to turn processing on or off. Hover over it or expand the row to check the output and processing status. The meter shows the level after effects. Drag apps and devices by the handle on the left. The order persists across restarts.
 
-![Three built-in effects for Discord and a separate microphone chain](screenshots/0.7.1/application-profile-en.png)
+![Three built-in effects for Discord and a separate microphone chain](screenshots/0.7.2/application-profile-en.png)
 
 To group apps, click the app name in a row and select the EXEs. A green square means selected, a grey square means unselected. The status on the right shows which apps are **Playing**, can play audio or are closed. Click a selected app again to remove it. Each row keeps at least one app. You can select up to 16 EXEs across all rows, with each EXE in just one row. The apps in a row share the profile, output and mode. Each app has its own audio processing chain.
 
-![Adding and removing apps from a group](screenshots/0.7.1/application-group-en.png)
+![Adding and removing apps from a group](screenshots/0.7.2/application-group-en.png)
 
 **Shared profiles.** Rows using the same profile share the effects, their order, individual bypass switches and plugin settings. Each row keeps its own output, power and whole-chain bypass. Chain edits save automatically. Close the plugin editor to pass parameter changes to the other instances. Choose **Profiles… → Save as…** for an independent copy. Use **+** beside the profile for an empty profile.
 
@@ -46,7 +46,7 @@ The source app must play through the selected output. For example, switch Discor
 
 If the check fails, you can **Copy report**. Review it before sharing: it includes the EXE filename, output name and Windows diagnostics. It contains no audio or full file paths.
 
-The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output, turns system effects back off if VST Connector enabled them, and restores Protected Audio DG when the last VST Connector effect is gone.
+The power button turns off processing for one row. **Disconnect SFX** removes the component for every app on the output. If VST Connector enabled system effects, it turns them back off when both SFX and the output APO are disconnected on that device. Protected Audio DG is restored when the last VST Connector effect is gone.
 
 ## Cable-free APO
 
@@ -62,7 +62,7 @@ The power button turns off processing for one row. **Disconnect SFX** removes th
 3. Use the device and check for **Running** in the header. The latency estimate includes plugins and one Windows packet.
    Load shows the share of packet time spent processing, not total CPU usage.
 
-![Microphone level, per-device power switch and a collapsed application row](screenshots/0.7.1/direct-en.png)
+![Microphone level, per-device power switch and a collapsed application row](screenshots/0.7.2/direct-en.png)
 
 <details>
 <summary>Device settings, monitoring and troubleshooting</summary>
@@ -84,6 +84,10 @@ The power button turns off processing for one row. **Disconnect SFX** removes th
   Windows can open devices with the APO without recording or playing audio. Repeated `0x887C003A` errors
   offer **Restore audio**. Finish calls and recordings first: after confirmation, restarting the Windows Audio
   service briefly interrupts audio in all apps.
+- If **Fix APO** appears in the **Output** row, click it and confirm. The app turns on Windows enhancements
+  if needed, keeps the driver effects and checks that Windows loaded the APO. Audio briefly stops. If the
+  check fails, the app tries to undo the changes. **Uninstall APO** restores the enhancements switch if the
+  app changed it. If VST Connector SFX still uses that output, the switch is restored when SFX disconnects.
 - If another APO blocks installation, the row shows its name when available. For the legacy Equalizer APO
   Pre-Mix and Post-Mix pair, **Manage APO → Replace APO** switches just this device to VST Connector.
   **Uninstall APO** restores the pair if Equalizer APO is still installed and the slots are free.
@@ -172,12 +176,12 @@ Choose a source on **Voice speed**:
 Select the recording end in Discord or OBS. This route has its own device choices and runs without the
 first tab or its VST profile. A microphone with APO already includes its Windows effects.
 
-![Independent microphone and cable selection on the Voice speed tab](screenshots/0.7.1/voice-cable-en.png)
+![Independent microphone and cable selection on the Voice speed tab](screenshots/0.7.2/voice-cable-en.png)
 
 **APO:** select a microphone with APO installed and click **Enable effect**. All apps using that input receive
 the result. Speed changes after the VST chain and before the ASIO guitar is mixed in.
 
-![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.7.1/voice-en.png)
+![Voice speed, sensitivity and delay limit for an APO microphone](screenshots/0.7.2/voice-en.png)
 
 **Listen** plays the outgoing signal. Speed changes pitch, too. The delay bar shows queued speech,
 excluding the roughly 30 ms used to detect pauses when changing speed.
@@ -203,6 +207,8 @@ Leave the app and Windows mixer outputs on Default. VST Connector assigns the ap
 Some apps need a restart. VST Connector clears its own mixer assignment on normal shutdown while the source app is running. If the app has already closed or a crash occurs, check the mixer the next time it starts.
 
 **Discord.** Automatic routing switches only the communications output. Sounds on the main output bypass VST. If voice chat bypasses VST, open Voice & Video in Discord and select **VST Connector - Discord** as the output. Effects apply to everything on that output, including streams or notifications if Discord sends them there too. Keep this output reserved for Discord.
+
+**Screen sharing.** During a call, **Communications** means the processed audio is marked as voice so capture apps can exclude it. If that mode fails, VST Connector switches to **Standard output** on the same device. Capturing the entire device can still include the call. If listeners hear themselves, try sharing just the game window.
 
 If the headphones or dedicated output disconnect, VST Connector retries after 2 seconds, then 5 seconds, then every 30 seconds. Stop retries with the power button in the app's row.
 
@@ -231,7 +237,7 @@ If you hear a doubled voice, check whether another host is sending the microphon
 If your effects already handle noise suppression, echo cancellation or automatic gain, turn off
 the corresponding options in Discord.
 
-![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.7.1/main-en.png)
+![USB microphone routed to a virtual cable, with a voice effects chain and plugins grouped by maker](screenshots/0.7.2/main-en.png)
 
 ## Virtual cable
 
@@ -249,7 +255,7 @@ interface's 64-bit ASIO driver, instrument input and headphone pair. Try 48 kHz 
 if available. Add your amp and cabinet plugins, then press **Start**. For headphones only, leave
 **Send to microphone** off. You won't need APO or a virtual cable.
 
-![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.7.1/asio-en.png)
+![ASIO driver, mono input, headphone pair, meters and effects](screenshots/0.7.2/asio-en.png)
 
 ### Share guitar and voice in Discord or OBS
 
@@ -257,7 +263,7 @@ if available. Add your amp and cabinet plugins, then press **Start**. For headph
 2. Stop ASIO, select that input under **Send to microphone**, then press **Start** again.
 3. Select the same microphone in Discord or OBS. Adjust **Guitar level** to balance it against your voice.
 
-![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.7.1/asio-mix-en.png)
+![Sending guitar to Studio USB Microphone at −6 dB](screenshots/0.7.2/asio-mix-en.png)
 
 The guitar goes through its VST chain to your headphones. The background APO engine receives
 a copy, matches the microphone's sample rate and mixes it in **after the voice effects**.
@@ -291,11 +297,11 @@ The original file stays untouched. Importing does not start audio.
 <details>
 <summary>View the import preview, plugin folders and startup settings</summary>
 
-![Light Host import preview with plugin versions and saved settings](screenshots/0.7.1/import-en.png)
+![Light Host import preview with plugin versions and saved settings](screenshots/0.7.2/import-en.png)
 
-![Plugin folders and scan report](screenshots/0.7.1/folders-en.png)
+![Plugin folders and scan report](screenshots/0.7.2/folders-en.png)
 
-![Startup options, audio channels, language and updates](screenshots/0.7.1/settings-en.png)
+![Startup options, audio channels, language and updates](screenshots/0.7.2/settings-en.png)
 
 </details>
 

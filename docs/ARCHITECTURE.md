@@ -418,6 +418,8 @@ If the destination, the SAR output or the connection to the source app becomes u
 
 Automatic rules own a render-only SAR endpoint. The worker starts muted and enables playback only after observing the process on that endpoint. For a player that supports direct switching, the worker shares the endpoint ID and a heartbeat through a per-PID local mapping. The player verifies the SAR identity before switching. Discord, PTB and Canary use only the per-app communications role and WASAPI loopback of their dedicated SAR endpoint. A concurrent ordinary session on speakers is allowed. Windows cannot separate individual sounds mixed on that endpoint. Other apps use checked per-app console, multimedia and available communications roles. Explicit mixer assignments are preserved. Cleanup can reset a matching assignment only while the same process is alive. Manual rules retain the separate muted source requirement.
 
+While a Discord session is active on its dedicated SAR endpoint, the worker requests `AudioCategory_Communications` for processed playback. This is separate from the `eCommunications` routing role. It lets capture clients that omit communications streams leave the call out of a screen share. Capturing the entire playback endpoint can still include the call. If opening or starting fails, the worker retries ordinary playback on the same device and reports the fallback. It returns to ordinary standby when the dedicated session goes idle to avoid keeping Windows communications ducking active.
+
 Automatic workers can prepare before playback by locating a unique same-EXE process tree in the current Windows session. The child checks creation time, excludes its own ancestors and rechecks after activation and periodically while running. Detection is asynchronous: brief transitions and lost initial audio are possible. Outside the Discord exception, WASAPI captures the PID **and its descendants** via `ActivateAudioInterfaceAsync` at 48 kHz float stereo. `AudioEngine` uses the normal output clock bridge.
 
 An output of `*` follows the Windows console playback role. A fixed endpoint ID stays pinned. Workers resolve the selected default before playback and recheck it every 250 ms, excluding SAR endpoints. A change between usable devices reopens playback while keeping the automatic source assignment. The SFX observer instead releases the old stream hosts and checks the new endpoint's existing SFX registration. It never routes the source or installs an effect on a default change.
@@ -554,7 +556,7 @@ in **Audio details**. Only repeated `0x887C003A` errors offer service recovery. 
 the helper verifies that the APO is still installed and the error persists before restarting `Audiosrv`.
 The UI then checks the devices again. Other failures never trigger a service restart.
 
-**Recovery.** The notes say what the user wants, place 7 says what Windows does. If only the notes are left, Windows or a
+**Recovery.** The notes record the requested state. Slot 7 or the CompositeFX endpoint list in slot 15 records the installed effect. If only the notes are left, Windows or a
 driver has reset the device: the program reports it once and offers to enable all such devices again with one
 request for rights. If only our effect is left, it can still be removed. Notes go last, so a refused removal can be
 repeated. A device that is enabled for this user but has no saved chain gets an empty one, so that it never works
@@ -569,7 +571,15 @@ request can detach the legacy Equalizer APO Pre-Mix/Post-Mix pair on one endpoin
 point to the same EqualizerAPO.dll. The elevated process rechecks the slots, saves the original IDs before
 removing either and restores them on rollback or uninstall if Equalizer APO is still installed and
 no other effects have taken their place.
-Ordinary installation and repair never replace conflicting effects. Disabled enhancements block installation.
+Ordinary installation and repair never replace conflicting effects or turn on disabled enhancements.
+
+**Fix APO** can join an existing CompositeFX endpoint list on a playback device with the default processing
+mode. The elevated helper checks the layout again, saves the original list and inserts our class before
+the driver effects in one registry transaction. Only `join-output-with-effects` can also enable enhancements.
+The helper refreshes the output, restores default playback roles and checks for a Windows Audio session
+for this APO while opening a shared stream. Failure triggers rollback if the list still matches. Removal
+subtracts our class from the current list to preserve later driver changes. SFX and the endpoint APO share
+the saved enhancements setting until the last one disconnects on that output.
 
 **Signature.** By default Windows Audio is a protected process and loads only APOs with a Microsoft signature.
 Ours has none. Installing APO or connecting SFX therefore sets `DisableProtectedAudioDG` to 1 for the whole system,

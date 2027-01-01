@@ -190,6 +190,22 @@ private:
         both.activeDevices.add ("voice");
         expect (ApplicationAudio::check (discord, &both, false, "voice") == State::playing);
         expect (! appOutputs::communicationsOnly ("C:\\OtherDiscord.exe") && appOutputs::communicationsOnly (discord.path.toUpperCase()));
+        beginTest ("Only the dedicated Discord SAR route requests communications playback");
+        expect (discord.usesVoiceOutput() && discord.individual ("C:\\DiscordPTB.exe").usesVoiceOutput()
+                && discord.individual ("C:\\DiscordCanary.exe").usesVoiceOutput());
+        expect (! discord.individual ("C:\\OtherDiscord.exe").usesVoiceOutput());
+        auto manual = discord;
+        manual.automatic = false;
+        expect (! manual.usesVoiceOutput() && ! ApplicationAudio::Rule::forNewApplication (discord.path).usesVoiceOutput());
+        using Voice = ApplicationAudio::VoiceOutput;
+        expect (ApplicationAudio::voiceOutputFor (discord, chat, "voice", Voice::none) == Voice::none,
+                "A notification on the speakers must not start a communications stream");
+        expect (ApplicationAudio::voiceOutputFor (discord, both, "voice", Voice::none) == Voice::communications);
+        expect (ApplicationAudio::voiceOutputFor (discord, both, "voice", Voice::fallback) == Voice::fallback,
+                "Do not retry a rejected category on every tick");
+        for (auto active : { Voice::communications, Voice::fallback })
+            expect (ApplicationAudio::voiceOutputFor (discord, chat, "voice", active) == Voice::none);
+        expect (ApplicationAudio::voiceOutputFor (manual, both, "voice", Voice::none) == Voice::none);
         tree.push_back ({ 4, 0, 104, discord.path });
         expect (appOutputs::processTree (session, tree).multipleProcesses);
         rule.path = s.path;

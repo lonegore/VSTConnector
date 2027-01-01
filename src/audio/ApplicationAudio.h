@@ -29,6 +29,7 @@ public:
             return rule;
         }
         bool needsProfile() const { return sfx && profile.isEmpty(); }
+        bool usesVoiceOutput() const { return automatic && ! sfx && appOutputs::communicationsOnly (path); }
         bool followsWindows() const { return output == windowsDefault; }
         juce::String resolveOutput (const std::vector<Endpoint>& devices) const;
         juce::String currentOutput() const;
@@ -79,12 +80,14 @@ public:
         size_t attempt = 0;
         juce::uint64 healthySince = 0;
     };
+    enum class VoiceOutput { none, communications, fallback };
     struct Reading
     {
         State state = State::off;
         float input = 0, output = 0;
         int dropouts = 0;
         unsigned editorHost = 0;
+        VoiceOutput voiceOutput = VoiceOutput::none;
     };
     explicit ApplicationAudio (const AppPaths&);
     ~ApplicationAudio() override;
@@ -101,6 +104,7 @@ public:
     void profileChanged (const Rule& source, const std::vector<EffectRecord>& previous,
                          const std::vector<EffectRecord>& effects, bool reload, bool local);
     static State check (const Rule&, const appOutputs::Session*, bool muted, const juce::String& sink = {});
+    static VoiceOutput voiceOutputFor (const Rule&, const appOutputs::Session&, const juce::String& sink, VoiceOutput current);
     static bool decode (const juce::String&, std::vector<Rule>&);
     // Read without starting the session watcher or assigning any Windows outputs.
     static std::optional<Rule> streamRule (const AppPaths&, const juce::String& executable, const juce::String& endpoint);

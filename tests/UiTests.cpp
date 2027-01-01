@@ -717,13 +717,21 @@ private:
             expect (! ApplicationSheet::describe ({ ApplicationAudio::State::ready }, ApplicationAudio::Rule::forNewApplication ("C:\\Music.exe")).contains ("Discord"));
             const ApplicationAudio::Reading playing { ApplicationAudio::State::playing };
             const auto dry = ApplicationSheet::describe (playing, discord);
-            expect (ApplicationSheet::isWarning (playing.state, discord));
+            expect (ApplicationSheet::isWarning (playing, discord));
             discord.profile = "voice";
             const auto wet = ApplicationSheet::describe (playing, discord);
-            expect (! ApplicationSheet::isWarning (playing.state, discord));
+            expect (! ApplicationSheet::isWarning (playing, discord));
+            auto call = playing;
+            call.voiceOutput = ApplicationAudio::VoiceOutput::fallback;
+            const auto ordinary = ApplicationSheet::describe (call, discord);
+            expect (ordinary != wet && ApplicationSheet::isWarning (call, discord), "Warn on fallback to ordinary playback");
+            call.voiceOutput = ApplicationAudio::VoiceOutput::communications;
+            const auto voice = ApplicationSheet::describe (call, discord);
+            expect (voice != ordinary && voice != wet && voice.contains ("0") && ! ApplicationSheet::isWarning (call, discord),
+                    "Show communications playback and keep the dropout count");
             discord.bypassed = true;
             const auto bypass = ApplicationSheet::describe (playing, discord);
-            expect (ApplicationSheet::isWarning (playing.state, discord));
+            expect (ApplicationSheet::isWarning (playing, discord));
             expect (dry.contains ("VST") && wet != dry && bypass != wet && bypass != dry, "Distinguish no profile and chain bypass from processing");
             if (exe)
                 for (auto* child : exe->getParentComponent()->getChildren())

@@ -159,6 +159,24 @@ void CaptureHost::setMuted (bool shouldBeMuted) noexcept
     SetEvent (nudged.get());
 }
 
+bool CaptureHost::hasOutputSession (const juce::String& endpointId)
+{
+    const std::wstring id (endpointId.toWideCharPointer());
+    if (id.empty() || id.size() >= apo::Exchange::maxIdLength) return false;
+    const auto name = apo::systemPrefix + id;
+    for (int slot = 0; slot < apo::sessionSlots; ++slot)
+    {
+        const apo::SessionNames names (name.c_str(), slot);
+        const apo::Handle mapping (OpenFileMappingW (FILE_MAP_WRITE | READ_CONTROL, FALSE, names.block));
+        if (! mapping || ! belongsToWindowsAudio (mapping.get())) continue;
+        const apo::View view (static_cast<apo::Exchange*> (MapViewOfFile (mapping.get(), FILE_MAP_WRITE, 0, 0, sizeof (apo::Exchange))));
+        if (view && view->version.load() == apo::Exchange::currentVersion && view->size == sizeof (apo::Exchange)
+            && ! view->closed.load() && std::wmemcmp (view->endpointId, id.c_str(), id.size() + 1) == 0
+            && apo::isSupported (view->format)) return true;
+    }
+    return false;
+}
+
 std::unique_ptr<CaptureHost::Connection> CaptureHost::connect (int slot)
 {
     const std::wstring id (endpoint.toWideCharPointer());

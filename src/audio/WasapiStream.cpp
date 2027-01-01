@@ -76,14 +76,22 @@ double WasapiStream::nowSeconds() noexcept
     return juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks());
 }
 
-juce::Result WasapiStream::open (const juce::String& endpointId, int periodFrames, bool loopback)
+juce::Result WasapiStream::open (const juce::String& endpointId, int periodFrames, Mode mode)
 {
     close();
+    const bool loopback = mode == Mode::loopback;
     auto candidate = std::make_unique<Device>();
     wasapi::ComPtr<IAudioClient3> audio;
 
     if (const auto code = wasapi::activateClient (endpointId, audio); FAILED (code))
         return wasapi::failure (Text::audioOpen, code);
+
+    if (mode == Mode::communications)
+    {
+        AudioClientProperties options { sizeof (AudioClientProperties), FALSE, AudioCategory_Communications, AUDCLNT_STREAMOPTIONS_NONE };
+        if (const auto code = audio->SetClientProperties (&options); FAILED (code))
+            return wasapi::failure (Text::audioOpen, code);
+    }
 
     wasapi::MixFormat mix;
 

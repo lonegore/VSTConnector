@@ -294,6 +294,20 @@ constexpr std::array table {
     Entry { Text::captureUnavailable, "Нет доступа к настройкам устройства", "The device settings are not accessible" },
     Entry { Text::captureOccupied, "Место занято другим эффектом", "Another effect already uses this place" },
     Entry { Text::occupiedBy, "Уже установлен: %1", "APO already installed: %1" },
+    Entry { Text::joinOutput, "Исправить APO", "Fix APO" },
+    Entry { Text::joinOutputHint, "Нажми «Исправить APO», чтобы сохранить эффекты драйвера и добавить обработку выхода.",
+            "Click Fix APO to add output processing alongside the driver effects." },
+    Entry { Text::joinOutputQuestion,
+            "Подключить VST Connector к выходу «%1» вместе с эффектами драйвера? %2"
+            "Программа сохранит список эффектов и проверит выход. Если проверка не пройдёт, программа попробует отменить изменения.\n\n"
+            "Windows запросит права администратора. Звук ненадолго прервётся. Отключение системной защиты Protected Audio DG может повлиять на DRM-аудио. "
+            "Обработка продолжится после выхода и запустится при входе в Windows.",
+            "Connect VST Connector alongside the driver effects on \"%1\"? %2"
+            "The app will save the effects list and check the output. If the check fails, it will try to undo the changes.\n\n"
+            "Windows will request administrator rights. Audio will briefly stop. Disabling system-wide Protected Audio DG may affect DRM playback. "
+            "Processing continues after exit and starts at Windows sign-in." },
+    Entry { Text::joinEnableEffects, "Программа включит улучшения звука Windows для этого выхода. Это может изменить звучание. ",
+            "The app will turn on Windows audio enhancements for this output. This may change the sound. " },
     Entry { Text::manageApo, "Управление APO", "Manage APO" },
     Entry { Text::replaceApo, "Заменить APO", "Replace APO" },
     Entry { Text::replaceApoQuestion,

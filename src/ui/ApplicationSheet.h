@@ -10,7 +10,7 @@ class ApplicationSheet final : public Sheet, private juce::Timer
 public:
     ApplicationSheet (AppController&, ApplicationAudio&, const juce::String& path = {});
     static juce::String describe (ApplicationAudio::Reading, const ApplicationAudio::Rule& = {});
-    static bool isWarning (ApplicationAudio::State, const ApplicationAudio::Rule&);
+    static bool isWarning (ApplicationAudio::Reading, const ApplicationAudio::Rule&);
     std::function<void (const juce::String&)> onSaved;
     std::function<void (std::function<void (bool)>)> onInstallDriver;
     std::function<std::optional<ApplicationAudio::State>()> checkDriver;

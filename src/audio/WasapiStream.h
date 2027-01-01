@@ -48,8 +48,9 @@ public:
     /** Keeps an idle input's APO running while its meter is visible. Destroy the client to close it. */
     static std::unique_ptr<Client> openMeter (const juce::String& endpointId);
 
+    enum class Mode { standard, loopback, communications };
     /** Prepares the device without starting it, so the caller can size its buffers. */
-    juce::Result open (const juce::String& endpointId, int periodFrames, bool loopback = false);
+    juce::Result open (const juce::String& endpointId, int periodFrames, Mode mode = Mode::standard);
     juce::Result openProcess (unsigned pid);
     juce::Result start();
 

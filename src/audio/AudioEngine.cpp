@@ -112,11 +112,12 @@ juce::Result AudioEngine::open (const AudioRoute& newRoute)
     if (capturePeriod == 0)
         return juce::Result::fail (tr (Text::bufferUnsupported, { juce::String (route.bufferFrames) }));
 
+    const auto inputMode = route.renderLoopback ? WasapiStream::Mode::loopback : WasapiStream::Mode::standard;
     if (const auto result = route.processId ? capture.openProcess (route.processId)
-                                            : capture.open (route.inputId, capturePeriod, route.renderLoopback); result.failed())
+                                            : capture.open (route.inputId, capturePeriod, inputMode); result.failed())
         return result;
 
-    if (const auto result = playback.open (route.outputId, playbackPeriodFor (output, route.bufferFrames)); result.failed())
+    if (const auto result = playback.open (route.outputId, playbackPeriodFor (output, route.bufferFrames), route.playbackMode); result.failed())
     {
         capture.close();
         return result;

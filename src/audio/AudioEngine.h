@@ -15,6 +15,7 @@ struct AudioRoute
     bool voiceOnly = false;
     unsigned processId = 0;
     bool renderLoopback = false;
+    WasapiStream::Mode playbackMode = WasapiStream::Mode::standard;
 };
 
 /** The buffer sizes on offer: common ones, and the device's own periods.

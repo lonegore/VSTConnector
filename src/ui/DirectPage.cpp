@@ -280,9 +280,10 @@ public:
         const auto action = setupAction();
         enable.setButtonText (tr (action));
         enable.setTooltip (action == Text::manageApo ? route.setup().replaceableEqualizer.getFullPathName()
+                           : action == Text::joinOutput ? route.setup().conflictingEffects
                            : route.needsRepair() ? juce::String() : tr (isEnabled ? Text::uninstallApoHint : Text::installApoHint));
         // Taking the effect out must always be possible.
-        const auto canInstall = connected && (action == Text::manageApo || route.setup().obstacle == CaptureSetup::Obstacle::none);
+        const auto canInstall = connected && (action == Text::manageApo || action == Text::joinOutput || route.setup().obstacle == CaptureSetup::Obstacle::none);
         enable.setEnabled (! isBusy && ! route.isDuplicate() && (isEnabled || canInstall));
 
         if (recheck || connected != check.isEnabled() || language != currentLanguage())
@@ -424,6 +425,7 @@ private:
 
     Text setupAction() const
     {
+        if (route.setup().joinOutput) return Text::joinOutput;
         if (route.setup().replaceableEqualizer != juce::File())
             return Text::manageApo;
         if (route.needsRepair())
@@ -438,11 +440,14 @@ private:
         using Action = CaptureSetup::Action;
         const auto action = setupAction();
         const auto isRepair = route.needsRepair();
-        const auto change = action == Text::manageApo ? Action::replaceEqualizer
+        const auto change = action == Text::joinOutput ? *route.setup().joinOutput
+                          : action == Text::manageApo ? Action::replaceEqualizer
                           : action == Text::uninstallApo ? Action::uninstall : Action::install;
         const auto name = isRepair ? owner.routes.namesToRepair().joinIntoString (", ") : route.device().label;
         const auto& file = route.setup().replaceableEqualizer;
-        const auto question = change == Action::replaceEqualizer
+        const auto question = action == Text::joinOutput
+                            ? tr (Text::joinOutputQuestion, { name, change == Action::joinOutputWithEffects ? tr (Text::joinEnableEffects) : juce::String() })
+                            : change == Action::replaceEqualizer
                             ? tr (Text::replaceApoQuestion, { file.getVersion(), file.getFullPathName(), name })
                             : tr (change == Action::uninstall ? Text::uninstallApoQuestion : Text::captureEnableQuestion, { name });
         owner.onQuestion (action, question, change == Action::replaceEqualizer ? Text::replaceApo : action,
@@ -817,8 +822,9 @@ public:
         const auto edited = pending();
         const auto notify = edited == profiles.isEnabled() && owner.selectedApp == this;
         const bool idleVoice = reading.state == State::ready && appOutputs::communicationsOnly (rule.path);
-        const bool problem = ApplicationSheet::isWarning (reading.state, rule);
-        details.setText (edited ? tr (Text::appDraft) : (problem || idleVoice) ? status : text, quiet);
+        const bool problem = ApplicationSheet::isWarning (reading, rule);
+        const bool call = reading.voiceOutput != ApplicationAudio::VoiceOutput::none;
+        details.setText (edited ? tr (Text::appDraft) : (problem || idleVoice || call) ? status : text, quiet);
         details.setColour (juce::Label::textColourId, edited || problem ? theme::warning : idleVoice ? theme::text : theme::secondaryText);
         details.setTooltip (edited ? details.getText() : text);
         power.setEnabled (! edited);

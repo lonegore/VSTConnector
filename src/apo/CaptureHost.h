@@ -28,6 +28,7 @@ public:
     std::function<void()> onChange;
 
     void start (const juce::String& endpointId);
+    static bool hasOutputSession (const juce::String& endpointId);
     std::shared_ptr<CableInsert> cableInsert() const { return insert; }
     bool usingCable() const noexcept { return fromCable.load(); }
     const juce::String& mixToken() const { return guitar.token(); }

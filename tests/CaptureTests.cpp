@@ -227,6 +227,7 @@ public:
         verifySharedProtection();
         verifyProtectedAudio();
         verifyForeignEffects();
+        verifyCompositeOutput();
         verifyEqualizerReplacement();
         verifyUpdates();
         verifyRefusals();
@@ -690,6 +691,108 @@ private:
             expect (outcome.kind == Kind::blocked && static_cast<Obstacle> (outcome.code) == Obstacle::occupied);
             expect (occupied.content() == untouched && ! occupied.places.folder.exists() && occupied.restarts == 0);
         }
+    }
+
+    void verifyCompositeOutput()
+    {
+        beginTest ("Share a driver EFX list and enable enhancements only with confirmation");
+        const test::TemporaryFolder folder;
+        TestRegistry registry (folder.path.getChildFile ("Program"));
+        const auto fx = registry.effects (speakers);
+        const auto slot = juce::String (effectName) + "15";
+        const auto modes = juce::String (modesName) + "7";
+        const auto off = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5";
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        registry.setNumber (fx, off, 1);
+        for (int i = 0; i < 3; ++i)
+        {
+            registry.setList (fx, effectName + juce::String (13 + i), foreign);
+            registry.setList (fx, modesName + juce::String (5 + i), defaultMode);
+        }
+        bool refuse = false;
+        registry.places.setEndpointEnabled = [&] (const auto& id, bool enabled) { return id == speakers && (enabled || ! refuse); };
+        juce::uint32 probe = 0;
+        registry.places.checkStream = [&] (const auto&) { return probe; };
+        const CaptureSetup setup (registry.places, dll ("one"));
+        const auto change = [&] (Action action) { return setup.changeTask ({ speakers }, action)().kind; };
+        const auto before = registry.content();
+        expect (setup.state (speakers).joinOutput == Action::joinOutputWithEffects);
+        expect (change (Action::install) == Kind::blocked && change (Action::joinOutput) == Kind::blocked && registry.content() == before);
+        refuse = true;
+        expect (change (Action::joinOutputWithEffects) == Kind::failed && registry.content() == before);
+        refuse = false;
+        probe = CaptureSetup::graphFailure;
+        expect (change (Action::joinOutputWithEffects) == Kind::failed && registry.content() == before);
+        expect (setup.change (firstMicrophone, true).kind == Kind::done);
+        registry.setNumber ("Audio", "DisableProtectedAudioDG", 0);
+        const auto withMic = registry.content();
+        expect (change (Action::joinOutputWithEffects) == Kind::failed && registry.content() == withMic);
+        expect (setup.change (firstMicrophone, false).kind == Kind::done && registry.content() == before);
+        probe = 0;
+        {
+            test::Studio devices (firstMicrophone, speakers);
+            AppController controller ({ { folder.path.getChildFile ("data") }, folder.path.getChildFile ("startup"), juce::File (TEST_APP_PATH),
+                                        60.0, registry.places, "Local\\VstcTest-" + juce::Uuid().toString() + "-", &devices });
+            controller.launch();
+            auto& routes = controller.directRoutes();
+            const auto& route = routes.add (EndpointDirection::render, { speakers, devices.phones.name });
+            DirectPage page (controller, routes);
+            page.setSize (1000, 500);
+            page.refresh (true);
+            std::function<void()> accept;
+            page.onQuestion = [&] (Text heading, const juce::String& text, Text confirmation, std::function<void()> action)
+            {
+                expect (heading == Text::joinOutput && confirmation == heading);
+                expect (text.contains (devices.phones.name) && text.contains (tr (Text::joinEnableEffects)) && text.contains ("Protected Audio DG"));
+                accept = std::move (action);
+            };
+            expectEquals (route.setupProblem(), tr (Text::joinOutputHint));
+            auto* button = find (page, tr (Text::joinOutput));
+            expect (button && button->isVisible() && button->isEnabled());
+            if (button && button->onClick) button->onClick();
+            expect (accept && registry.content() == before);
+            if (accept) accept();
+            expect (test::pumpUntil ([&] { return ! routes.isChangingSetup(); }, 5000));
+            expect (route.setup().installed && registry.number (fx, off) == 0);
+            page.refresh (true);
+            expect (find (page, tr (Text::uninstallApo)) != nullptr);
+            expect (change (Action::uninstall) == Kind::done && registry.content() == before);
+        }
+        expect (change (Action::joinOutputWithEffects) == Kind::done);
+        const auto state = setup.state (speakers);
+        expect (state.installed && ! state.outdated && ! state.joinOutput && state.obstacle == Obstacle::none);
+        expect (registry.number (fx, off) == 0 && registry.text (fx, slot).startsWith (ours));
+        expect (registry.text (juce::String ("Own\\") + speakers, "OriginalEndpointEffects") == foreign);
+        const CaptureSetup updated (registry.places, dll ("two"));
+        expect (updated.change (speakers, true).kind == Kind::done && ! updated.state (speakers).outdated);
+        expect (updated.change (speakers, false).kind == Kind::done && registry.content() == before);
+
+        beginTest ("SFX and EFX keep enhancements until the last disconnect, in either order");
+        for (bool streamFirst : { false, true })
+        {
+            expect (change (streamFirst ? Action::streamOnWithEffects : Action::joinOutputWithEffects) == Kind::done);
+            expect (change (streamFirst ? Action::joinOutput : Action::streamOn) == Kind::done);
+            expect (change (streamFirst ? Action::streamOff : Action::uninstall) == Kind::done);
+            expect (registry.number (fx, off) == 0 && registry.number ("Audio", "DisableProtectedAudioDG") == 1);
+            expect (change (streamFirst ? Action::uninstall : Action::streamOff) == Kind::done && registry.content() == before);
+        }
+
+        beginTest ("Reject changed, ambiguous or malformed driver layouts");
+        registry.setText (fx, slot, foreign);
+        expect (! setup.state (speakers).joinOutput);
+        registry.setList (fx, slot, foreign);
+        registry.setText (fx, juce::String (effectName) + "7", foreign);
+        expect (! setup.state (speakers).joinOutput);
+        registry.removeValue (fx, juce::String (effectName) + "7");
+        registry.setList (fx, modes, foreign);
+        expect (! setup.state (speakers).joinOutput);
+        registry.setList (fx, modes, defaultMode);
+        registry.setNumber (fx, off, 0);
+        const auto on = registry.content();
+        expect (change (Action::joinOutputWithEffects) == Kind::blocked && registry.content() == on);
+        expect (change (Action::joinOutput) == Kind::done);
+        registry.setList (fx, slot, "{12222222-3333-4444-5555-666666666666}");
+        expect (change (Action::uninstall) == Kind::done && registry.text (fx, slot).startsWith ("{12222222") && registry.number (fx, off) == 0);
     }
 
     void verifyEqualizerReplacement()
